@@ -485,28 +485,64 @@ fn run_via_mcp(command: &str, flag_value: &dyn Fn(&str) -> Option<String>) -> ! 
     if let Err(e) = writeln!(stdin, "{request}") {
         die_json("mcp_write_failed", &format!("write request: {e}"));
     }
-    // 关 stdin 触发 EOF 收尾（rmcp transport 读到 EOF 收尾，进程退出 0）。
-    drop(stdin);
-
+    // stdin 必须在**收到响应之后**才关：rmcp transport 读到 stdin EOF 即收尾
+    // 服务循环（实测 `[rp-mcp] service closed: Closed`），此前的写法在写完
+    // 请求就 drop(stdin)，只有秒回的元数据调用（list_tools 等）能侥幸拿到
+    // 响应；任何真跑几十秒的 `rip.run_tool`（nuclei/sqlmap/httpx）都会以
+    // `mcp_no_reply` 失败而实际执行已经在后台跑完 —— 这是把「慢」误报成
+    // 「无响应」。改为：保留 stdin 句柄，边读边等，读线程 + 墙钟上限。
     let Some(stdout) = child.stdout.take() else {
         die_json("mcp_spawn_failed", "rp-mcp stdout unavailable");
     };
+    let (tx, rx) = std::sync::mpsc::channel::<Value>();
+    let reader = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if tx.send(msg).is_err() {
+                break;
+            }
+        }
+    });
+    // 墙钟上限：`RP_MCP_WAIT_SECS`（秒，缺省 900）。工具自身预算由
+    // tool_run.budget_json 承载并在 Adapter 侧强制；这里是客户端兜底，只为
+    // 避免「服务端逻辑挂死 → CLI 永久阻塞」。
+    let wait_secs: u64 = std::env::var("RP_MCP_WAIT_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .filter(|n: &u64| *n > 0)
+        .unwrap_or(900);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
     let mut reply: Option<Value> = None;
-    for line in std::io::BufReader::new(stdout).lines() {
-        let Ok(line) = line else { break };
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if msg.get("id").and_then(Value::as_i64) == Some(1) {
-            reply = Some(msg);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
             break;
         }
+        match rx.recv_timeout(left) {
+            Ok(msg) => {
+                if msg.get("id").and_then(Value::as_i64) == Some(1) {
+                    reply = Some(msg);
+                    break;
+                }
+                // id=0 的握手响应与 notifications/* 无 id 的通知照常跳过。
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
+    // 拿到响应（或超时）后再关 stdin，让服务端按正常 EOF 收尾退出 0。
+    drop(stdin);
+    let _ = reader.join();
     let _ = child.wait();
     let Some(reply) = reply else {
         die_json(
             "mcp_no_reply",
-            "rp-mcp 未回 id=1 响应（stderr 已静默；可用 RP_MCP_BIN 直跑观测）",
+            &format!(
+                "rp-mcp 在 {wait_secs}s 内未回 id=1 响应（已保留 stdin 直到超时；可用 RP_MCP_BIN 直跑观测，或用 RP_MCP_WAIT_SECS 放大上限）"
+            ),
         );
     };
     if let Some(err) = reply.get("error") {
