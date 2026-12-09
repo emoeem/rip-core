@@ -138,6 +138,9 @@ pub(crate) struct RunRow {
     pub(crate) status: ToolRunStatus,
     /// replay_json.input_sanitized（提交时的规整输入，§4.2 的 task 来源）。
     pub(crate) input_sanitized: Value,
+    /// replay_json.input_defaults_applied（提交期由 schema default 补齐的键）。
+    /// 从行里读回来再写回信封，否则终态 UPDATE 会把提交期记的这一笔冲掉。
+    pub(crate) input_defaults_applied: Vec<String>,
 }
 
 /// 工具引擎。
@@ -171,7 +174,7 @@ impl Engine {
         request: &Value,
         caller_id: Option<&str>,
     ) -> Result<Submitted, EngineError> {
-        let req: SubmitRequest = request::structural_check(request)?;
+        let mut req: SubmitRequest = request::structural_check(request)?;
         // Registry 面：工具存在（Storage = INFRA 系统错误，不误报未注册）。
         let detail = self
             .registry
@@ -229,6 +232,13 @@ impl Engine {
                 tool_registry::RegistryError::Storage(err) => Rejection::Infra(err),
                 other => Rejection::Structural(format!("schema lookup failed: {other}")),
             })?;
+        // input_schema 的 `default` 必须在派发前落到实例上，否则「manifest 声明
+        // 了默认值、工具实际拿到缺席」是静默失配（rip.net.nuclei 的
+        // template_dir 就曾如此：schema 写了 default，全仓零处消费）。
+        // 顺序：先补默认再校验 —— 补进去的值同样要过 schema 断言，不能绕过。
+        // 只补完全缺失的键，显式 null 不改写。
+        let defaults_applied =
+            tool_registry::jsonschema_lite::apply_defaults(&input_schema, &mut req.input);
         tool_registry::jsonschema_lite::validate_instance(&input_schema, &req.input)
             .map_err(Rejection::InputSchemaViolation)?;
 
@@ -244,6 +254,11 @@ impl Engine {
         let replay_json = json!({
             "input_sanitized": req.input,
             "submit_key": req.submit_key,
+            // 由 input_schema 的 default 补齐的键（空数组 = 调用方全都传了）。
+            // 审计口径：input_sanitized 是**实际派发**的输入，本字段说明其中
+            // 哪些键不是调用方给的 —— 不记这一笔，事后无法区分「调用方省略」
+            // 与「调用方显式写了个等于默认值的值」。
+            "input_defaults_applied": defaults_applied,
             "cached": false,
         });
         let input_refs_json = if req.input_refs.is_empty() {
@@ -734,11 +749,27 @@ impl Engine {
                         )
                     })?;
                     let replay_json: Option<String> = r.get(5)?;
-                    let input_sanitized = replay_json
+                    let replay_value = replay_json
                         .as_deref()
                         .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                        .and_then(|v| v.get("input_sanitized").cloned())
                         .unwrap_or_else(|| json!({}));
+                    let input_sanitized = replay_value
+                        .get("input_sanitized")
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    // 提交期由 schema default 补齐的键名；老行没有这个字段时
+                    // 回退空数组（不是"没补过"，而是"这行提交时还没这个口径"，
+                    // 两者在审计上都只能记空）。
+                    let input_defaults_applied = replay_value
+                        .get("input_defaults_applied")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
                     Ok(RunRow {
                         run_id: r.get(0)?,
                         tool_id: r.get(1)?,
@@ -746,6 +777,7 @@ impl Engine {
                         submit_key: r.get(3)?,
                         status,
                         input_sanitized,
+                        input_defaults_applied,
                     })
                 })?;
                 match rows.next() {
@@ -936,6 +968,7 @@ impl Engine {
                 input_sanitized: row.input_sanitized.clone(),
                 submit_key: row.submit_key.clone(),
                 cached: parts.cached,
+                input_defaults_applied: row.input_defaults_applied.clone(),
             },
         };
         envelope::validate(&envelope).map_err(EngineError::Envelope)?;
@@ -955,10 +988,15 @@ impl Engine {
             "worker_protocol_version": envelope.environment.worker_protocol_version,
             "host_fingerprint_hash": envelope.environment.host_fingerprint_hash,
         });
+        // 终态这一笔 **整体覆盖** 提交期写的 replay_json（见下方 UPDATE），所以
+        // 提交期记的 `input_defaults_applied` 必须在这里重新带上，否则跑完就丢。
+        // 真实踩过：字段只加在提交期 json! 与信封 canonical JSON 里，这一处漏了，
+        // DB 查回来永远只有 input_sanitized/submit_key/cached 三键。
         let replay_json = json!({
             "input_sanitized": envelope.replay.input_sanitized,
             "submit_key": envelope.replay.submit_key,
             "cached": envelope.replay.cached,
+            "input_defaults_applied": envelope.replay.input_defaults_applied,
         });
         let error_json = envelope.error.as_ref().map(|e| {
             json!({

@@ -19,6 +19,9 @@
 //! 语义边界（与原实现一致的部分）：
 //! - [`check_schema_document`] 按官方 2020-12 meta-schema 校验文档结构；
 //! - [`validate_instance`] 编译 schema 后对实例做全量校验。
+//! - [`apply_defaults`] 补 `properties.*.default`（`default` 是注解不是断言，
+//!   `validate_instance` 按规范不会写回实例，需要缺省值生效的调用面必须显式
+//!   调用一次）。
 
 use serde_json::Value;
 
@@ -27,6 +30,45 @@ pub fn validate_instance(schema: &Value, instance: &Value) -> Result<(), String>
     let validator =
         jsonschema::validator_for(schema).map_err(|e| format!("schema compile failed: {e}"))?;
     validator.validate(instance).map_err(|e| e.to_string())
+}
+
+/// 按 schema 的 `properties.*.default` 为缺失字段补默认值。
+///
+/// draft 2020-12 的 `default` 是**注解**而非断言，`validate_instance` 按规范
+/// 不会写回实例；需要「schema 写了 default，派发侧就真拿到值」的调用面必须
+/// 显式调用本函数，否则就是静默失配（manifest 声明了默认值，实际跑到工具
+/// 手上的却是缺席）。
+///
+/// 语义刻意收窄，只覆盖本仓实际用到的形态：
+/// * 只处理顶层 `properties` 里直接声明的 `default`；
+/// * 只补**完全缺失**的键，已有值（含 `null`）一律不改写 —— 显式传 null 与
+///   没传是两件事，静默改写会把调用方的意图抹掉；
+/// * 嵌套对象、`items.default`、`$ref`、`allOf/anyOf/oneOf` 下的 default 一概
+///   不展开：展开它们需要完整 resolver，且隐式深填充会让「调用方到底传了
+///   什么」不可追。
+///
+/// 返回补进去的键名（已排序，供日志/审计说明「这一步确实动过手」）；`instance`
+/// 不是 object 或 schema 无 `properties` 时原样不动、返回空列表。
+pub fn apply_defaults(schema: &Value, instance: &mut Value) -> Vec<String> {
+    let mut filled = Vec::new();
+    let (Some(props), Some(obj)) = (
+        schema.get("properties").and_then(Value::as_object),
+        instance.as_object_mut(),
+    ) else {
+        return filled;
+    };
+    for (key, prop_schema) in props {
+        if obj.contains_key(key) {
+            continue;
+        }
+        let Some(default) = prop_schema.get("default") else {
+            continue;
+        };
+        obj.insert(key.clone(), default.clone());
+        filled.push(key.clone());
+    }
+    filled.sort();
+    filled
 }
 
 /// 校验一个 schema 文档本身的结构合法性：按 draft 2020-12 官方 meta-schema
@@ -87,5 +129,52 @@ mod tests {
         assert!(check_schema_document(&json!({"type": "nosuchtype"})).is_err());
         assert!(check_schema_document(&json!({"properties": 1})).is_err());
         assert!(check_schema_document(&json!(true)).is_ok());
+    }
+
+    #[test]
+    fn apply_defaults_fills_missing_keys_only() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "template_dir": {"type": "string", "default": "http/misconfiguration"},
+                "target": {"type": "string"}
+            }
+        });
+        // 缺 template_dir → 补上。
+        let mut input = json!({"target": "https://example.com"});
+        assert_eq!(apply_defaults(&schema, &mut input), vec!["template_dir"]);
+        assert_eq!(input["template_dir"], json!("http/misconfiguration"));
+        // 已有值 → 不改写、返回空。
+        let mut input = json!({"target": "x", "template_dir": "http/cves"});
+        assert!(apply_defaults(&schema, &mut input).is_empty());
+        assert_eq!(input["template_dir"], json!("http/cves"));
+        // 无 default 的键不补。
+        let mut input = json!({});
+        assert_eq!(apply_defaults(&schema, &mut input), vec!["template_dir"]);
+        assert!(input.get("target").is_none());
+    }
+
+    #[test]
+    fn apply_defaults_does_not_rewrite_explicit_null() {
+        // 显式 null 与缺席是两件事：补默认值不能把调用方写下的 null 抹掉。
+        let schema = json!({
+            "properties": {"a": {"type": ["string", "null"], "default": "x"}}
+        });
+        let mut input = json!({"a": null});
+        assert!(apply_defaults(&schema, &mut input).is_empty());
+        assert_eq!(input["a"], Value::Null);
+    }
+
+    #[test]
+    fn apply_defaults_noop_on_non_object_or_schema_without_properties() {
+        let schema = json!({"type": "object"});
+        let mut input = json!({"a": 1});
+        assert!(apply_defaults(&schema, &mut input).is_empty());
+        assert_eq!(input, json!({"a": 1}));
+        // 实例不是 object：原样不动（不能把标量变成对象）。
+        let schema = json!({"properties": {"a": {"default": 1}}});
+        let mut input = json!("scalar");
+        assert!(apply_defaults(&schema, &mut input).is_empty());
+        assert_eq!(input, json!("scalar"));
     }
 }

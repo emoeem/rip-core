@@ -8,4 +8,4 @@
 //! 本模块仅做重导出，保留 `tool_registry::jsonschema_lite::` 既有路径出口，
 //! 使 tool-engine / plugin-registry 等历史调用点零改名。
 
-pub use database::jsonschema_lite::{check_schema_document, validate_instance};
+pub use database::jsonschema_lite::{apply_defaults, check_schema_document, validate_instance};

@@ -96,6 +96,16 @@ pub struct Replay {
     pub submit_key: Option<String>,
     /// 幂等命中标记（python_worker cached=true 透传）。
     pub cached: bool,
+    /// 由 input_schema 的 `default` 在提交期补齐的键名（已排序）。
+    ///
+    /// 审计口径：`input_sanitized` 是**实际派发**的输入，本字段说明其中哪些
+    /// 键不是调用方给的。不记这一笔，事后无法区分「调用方省略」与「调用方
+    /// 显式写了个恰好等于默认值的值」。
+    ///
+    /// 落地教训：本字段最初只写进提交期 `replay_json`，而终态 UPDATE 会用
+    /// 信封的 `replay` 整体重写该列（`lib.rs` 的 finish 分支），于是值在
+    /// 跑完之后消失 —— 必须同时贯通信封。
+    pub input_defaults_applied: Vec<String>,
 }
 
 /// ToolRunResult 信封（§5.1）。
@@ -268,6 +278,7 @@ pub fn to_value(result: &ToolRunResult) -> Value {
             "input_sanitized": result.replay.input_sanitized,
             "submit_key": result.replay.submit_key,
             "cached": result.replay.cached,
+            "input_defaults_applied": result.replay.input_defaults_applied,
         }),
     );
     Value::Object(m)
@@ -361,6 +372,7 @@ mod tests {
                 input_sanitized: json!({}),
                 submit_key: None,
                 cached: false,
+                input_defaults_applied: Vec::new(),
             },
         }
     }
