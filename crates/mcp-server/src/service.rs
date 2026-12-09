@@ -405,14 +405,33 @@ impl ServerHandler for McpServer {
                 }
                 // 注册面调用尝试：rip.<tool_id> 在目录内 = 已通告（执行走
                 // rip.run_tool 通道，目录名直呼不派发）；目录外 = -32602。
-                let tool_id = name.strip_prefix("rip.").unwrap_or(&name).to_string();
-                let filters = RegistryFilters {
-                    keyword: Some(tool_id.clone()),
-                    ..Default::default()
-                };
-                let entries = self.catalog_entries(&filters).map_err(catalog_error)?;
-                let known = entries.iter().any(|e| {
-                    e.tier == "registry" && e.tool_id.as_deref() == Some(tool_id.as_str())
+                //
+                // 名面口径：tool_id 本身已是全限定名（`rip.net.nuclei`），
+                // 目录里的 name 就是 tool_id 原样（见 catalog_entries 的
+                // 去前缀说明），所以这里的解析必须**先认全名**、再退回
+                // 去前缀 —— 反过来会把 `rip.net.nuclei` 剥成 `net.nuclei`，
+                // 用它去比 tool_id 永远不等，导致"目录里明明有、直呼却报
+                // unknown tool"。
+                let bare = name.strip_prefix("rip.").unwrap_or(&name).to_string();
+                // 目录里的 name 与 tool_id 一一对应，但两种形态并存：
+                //   * tool_id 自带 `rip.` 前缀（`rip.net.nuclei`）→ name = tool_id；
+                //   * tool_id 不带前缀（`aaa`）→ name = `rip.aaa`。
+                // 所以要按两个候选各查一次（keyword 是 LIKE 匹配 tool_id，只查
+                // 其中一个形态会漏掉另一种）。查到即认定已通告。
+                let known = [name.as_str(), bare.as_str()].iter().any(|candidate| {
+                    if candidate.is_empty() {
+                        return false;
+                    }
+                    let filters = RegistryFilters {
+                        keyword: Some((*candidate).to_string()),
+                        ..Default::default()
+                    };
+                    match self.catalog_entries(&filters) {
+                        Ok(entries) => entries.iter().any(|e| {
+                            e.tier == "registry" && e.tool_id.as_deref() == Some(*candidate)
+                        }),
+                        Err(_) => false,
+                    }
                 });
                 if known {
                     Ok(registry_direct_call_result(&name).into())

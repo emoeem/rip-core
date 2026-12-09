@@ -353,7 +353,15 @@ fn tools_list_entries_are_standard_tool_objects() {
         .iter()
         .map(|(n, _)| n.to_string())
         .collect();
-    expected.extend(expected_registry_ids().iter().map(|s| format!("rip.{s}")));
+    // 名面口径：tool_id 已是全限定名（`rip.kb.rtis`）时 name 就是它本身，
+    // 只有未带 `rip.` 前缀的异构 tool_id 才补前缀（见 catalog_entries）。
+    expected.extend(expected_registry_ids().iter().map(|s| {
+        if s.starts_with("rip.") {
+            (*s).to_string()
+        } else {
+            format!("rip.{s}")
+        }
+    }));
     assert_eq!(
         names, expected,
         "分页游标遍历不重不漏（能力面前段 + 注册面段）"
@@ -388,7 +396,7 @@ fn tools_list_entries_are_standard_tool_objects() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|t| t["name"] == "rip.rip.kb.rtis")
+            .find(|t| t["name"] == "rip.kb.rtis")
         {
             break tool.clone();
         }

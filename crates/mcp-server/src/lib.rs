@@ -437,12 +437,31 @@ pub struct CatalogEntry {
     /// governance 四态。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub governance: Option<String>,
+    /// 安装状态（manifest 对账产物：NULL / ORPHANED）。
+    ///
+    /// 此前只写进 SQL 投影、不出口：调用方看到一批 ACTIVE 工具却无法分辨
+    /// 哪条是「磁盘 manifest 已删、只剩孤儿行」。孤儿行在派发面会被 manifest
+    /// 解析挡下（`rp-mcp` 的 run_tool 先按磁盘找 manifest，找不到即
+    /// VALIDATION 拒，实测 `rip.web.httpx` 报 `manifest for ... not found`），
+    /// 但这个字段是调用方在**目录里**自查的唯一信号 —— 不必先撞一次派发失败
+    /// 才知道工具已经不在磁盘上了。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_state: Option<String>,
+    /// 健康状态（健康探针结果；NULL = 从未探过，不是"健康"）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health_state: Option<String>,
     /// T0/T1/T2。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission_level: Option<String>,
+    /// 超时秒数（resources.timeout_s；调用方据此决定自己的等待上限）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_s: Option<i64>,
     /// 来源登记面。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_system: Option<String>,
+    /// 登记时刻。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
     /// 更新时刻。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
@@ -463,8 +482,12 @@ impl CatalogEntry {
             kind: None,
             lifecycle: None,
             governance: None,
+            install_state: None,
+            health_state: None,
             permission_level: None,
+            timeout_s: None,
             source_system: None,
+            created_at: None,
             updated_at: None,
             input_schema: Some(capability_input_schema(name)),
         }
@@ -506,14 +529,28 @@ impl McpServer {
         for entry in self.registry_rows(filters)? {
             let row = entry.row;
             entries.push(CatalogEntry {
-                name: format!("rip.{}", row.tool_id),
+                // 名面口径：tool_id 已是全限定名（`rip.net.nuclei`、
+                // `rip.kb.rtis`），MCP 名就该是它本身。此前无脑加 `rip.`
+                // 前缀，产出了 `rip.rip.net.nuclei` 这类双前缀名 —— 调用方
+                // 用 tool_id 直接调用会找不到工具，只能靠猜前缀。
+                // 未带 `rip.` 前缀的 tool_id（异构来路）仍补前缀，保证名面
+                // 命名空间单一。
+                name: if row.tool_id.starts_with("rip.") {
+                    row.tool_id.clone()
+                } else {
+                    format!("rip.{}", row.tool_id)
+                },
                 tier: "registry",
-                tool_id: Some(row.tool_id),
+                tool_id: Some(row.tool_id.clone()),
                 kind: row.kind,
                 lifecycle: row.lifecycle,
                 governance: row.governance,
+                install_state: row.install_state,
+                health_state: row.health_state,
                 permission_level: row.permission_level,
+                timeout_s: row.timeout_s,
                 source_system: row.source_system,
+                created_at: row.created_at,
                 updated_at: row.updated_at,
                 input_schema: entry.input_schema,
             });
