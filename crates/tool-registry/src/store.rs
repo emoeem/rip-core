@@ -178,12 +178,36 @@ pub fn apply_health(
 
 /// 一致性校验（P1-3 改法 2）：把 `tool` 表与磁盘 manifest 目录对账。
 ///
-/// 两个方向都查，但只对「DB 有行、磁盘无 manifest」采取写动作
-/// （`install_state='ORPHANED'`）；「磁盘有文件、DB 无行」只报 warn —— 自动
-/// 注册会让一份刚写好、还没评审的 manifest 直接进可调用面。
+/// 两个方向都查，但只对「DB 有行、磁盘无 manifest」采取写动作；
+/// 「磁盘有文件、DB 无行」只报 warn —— 自动注册会让一份刚写好、还没评审的
+/// manifest 直接进可调用面。
 ///
-/// 返回 `(orphaned, unregistered)`：前者是被标记的 tool_id，后者是仅在磁盘上
-/// 出现过的 manifest id（供调用方打日志）。
+/// 孤儿必须连 lifecycle 一起禁：只写 `install_state='ORPHANED'` 时该行仍是
+/// `lifecycle='VALIDATED'`，而 `discover` / `tools/list` 都按 lifecycle 呈现
+/// 可运行面 —— 目录就会把「manifest 已删」的工具当 VALIDATED 卖出去。
+/// `rip.web.httpx` 正是这样在 manifest 删除后继续以 ACTIVE 身份挂在目录里
+/// （health_state 还空着，连「坏」都看不出来）。
+///
+/// 派发面另有兜底（`rp-mcp` 的 run_tool 先按磁盘解析 manifest，manifest 缺失
+/// 即 VALIDATION 拒，实测 `rip.web.httpx` 报 `manifest for ... not found`），
+/// 所以这里的写不是为了拦派发，而是**让目录状态与磁盘一致**。
+///
+/// 因此：孤儿 → `install_state='ORPHANED'` + `lifecycle='DISABLED'`。
+///   - `DEPRECATED` 是终态，不被对账覆盖；
+///   - manifest 回到磁盘时只清 `install_state`，`lifecycle` 留在 `DISABLED`，
+///     要显式 rp-tool register 才回 `VALIDATED`。故意不自动恢复：健康探针也会
+///     把探不通的工具打成 `DISABLED`（见 [`apply_health`]），两者在 schema 上
+///     同值、无法区分是谁禁的；自动恢复会顺手解除健康探针的封禁，那是把
+///     fail-closed 变成 fail-open。
+///
+/// **不把 lifecycle 接进派发闸**（这是刻意的决定，不是遗漏）：`apply_health`
+/// 会把一次探不通的工具写成 `DISABLED`，若派发按 lifecycle 硬拦，一次探针抖动
+/// 就能把本可运行的工具砖掉，且没有任何自动解封路径。健康态应当影响「目录怎么
+/// 呈现给人」，不该影响「已登记的调用能不能跑」——后者由 manifest 解析、预算帽、
+/// schema 校验三层管。
+///
+/// 返回 `(disabled_now, unregistered)`：前者是本次被禁用的 tool_id（已禁用的
+/// 不重复计），后者是仅在磁盘上出现过的 manifest id（供调用方打日志）。
 pub fn reconcile_manifests(
     pool: &Pool,
     manifest_dirs: &[std::path::PathBuf],
@@ -236,23 +260,37 @@ pub fn reconcile_manifests(
         .map_err(RegistryError::from)?;
 
     let now = now_iso();
-    let mut orphaned = Vec::new();
+    let mut disabled_now = Vec::new();
     for id in &db_ids {
-        if on_disk.contains(id) {
-            continue;
-        }
-        // 只在它还没被标过时写，避免每次启动都刷新 updated_at。
-        let changed = pool
-            .with_conn(|c| {
+        if !on_disk.contains(id) {
+            // 孤儿：连 lifecycle 一起禁，否则派发面照旧放行。
+            let changed = pool
+                .with_conn(|c| {
+                    c.execute(
+                        "UPDATE tool SET install_state = 'ORPHANED', lifecycle = 'DISABLED',
+                         updated_at = ?2
+                         WHERE tool_id = ?1
+                           AND lifecycle <> 'DEPRECATED'
+                           AND (install_state IS NULL OR install_state <> 'ORPHANED'
+                                OR lifecycle <> 'DISABLED')",
+                        database::rusqlite::params![id, now],
+                    )
+                })
+                .map_err(RegistryError::from)?;
+            if changed > 0 {
+                disabled_now.push(id.clone());
+            }
+        } else {
+            // manifest 回来了：只清孤儿标记，lifecycle 留给显式 register
+            // （不能替健康探针解封，理由见函数文档）。
+            pool.with_conn(|c| {
                 c.execute(
-                    "UPDATE tool SET install_state = 'ORPHANED', updated_at = ?2
-                     WHERE tool_id = ?1 AND (install_state IS NULL OR install_state <> 'ORPHANED')",
+                    "UPDATE tool SET install_state = NULL, updated_at = ?2
+                     WHERE tool_id = ?1 AND install_state = 'ORPHANED'",
                     database::rusqlite::params![id, now],
                 )
             })
             .map_err(RegistryError::from)?;
-        if changed > 0 {
-            orphaned.push(id.clone());
         }
     }
     let unregistered: Vec<String> = on_disk
@@ -260,7 +298,7 @@ pub fn reconcile_manifests(
         .filter(|id| !db_ids.contains(id))
         .cloned()
         .collect();
-    Ok((orphaned, unregistered))
+    Ok((disabled_now, unregistered))
 }
 
 fn normalize_field(v: Option<&Value>) -> Option<String> {

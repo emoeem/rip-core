@@ -259,22 +259,22 @@ fn main() {
         match open_main_pool(&main_db) {
             Ok(pool) => {
                 match tool_registry::store::reconcile_manifests(&pool, &chan.manifest_dirs) {
-                    Ok((orphaned, unregistered)) => {
+                    Ok((disabled_now, unregistered)) => {
                         for id in &unregistered {
                             eprintln!(
                                 "[rp-mcp] manifest {id} 在磁盘上但 tool 表无行（未自动注册，须显式 rp-tool register）"
                             );
                         }
-                        if orphaned.is_empty() {
+                        if disabled_now.is_empty() {
                             eprintln!(
                                 "[rp-mcp] tool/manifest 对账完成：无孤儿行（manifest 目录 {} 个）",
                                 chan.manifest_dirs.len()
                             );
                         } else {
                             eprintln!(
-                                "[rp-mcp] tool/manifest 对账完成：{} 行标记 install_state=ORPHANED → {}",
-                                orphaned.len(),
-                                orphaned.join(", ")
+                                "[rp-mcp] tool/manifest 对账完成：{} 行标记 install_state=ORPHANED + lifecycle=DISABLED → {}（manifest 已删；要恢复得把它放回 manifest 目录并 rp-tool register）",
+                                disabled_now.len(),
+                                disabled_now.join(", ")
                             );
                         }
                     }

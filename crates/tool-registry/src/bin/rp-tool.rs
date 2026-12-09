@@ -272,8 +272,9 @@ fn main() {
                 .map(|s| std::path::PathBuf::from(s.trim()))
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect();
-            let (orphaned, unregistered) = tool_registry::store::reconcile_manifests(&pool, &dirs)
-                .unwrap_or_else(|e| die_json("reconcile_failed", &format!("{e}")));
+            let (disabled_now, unregistered) =
+                tool_registry::store::reconcile_manifests(&pool, &dirs)
+                    .unwrap_or_else(|e| die_json("reconcile_failed", &format!("{e}")));
             for id in &unregistered {
                 eprintln!("warn: manifest {id} 在磁盘上但 tool 表无行（未自动注册）");
             }
@@ -283,8 +284,11 @@ fn main() {
                     "ok": true,
                     "command": "reconcile",
                     "manifest_dirs": dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-                    "orphaned": orphaned,
-                    "orphaned_count": orphaned.len(),
+                    // 孤儿行连 lifecycle 一起禁：目录里的 lifecycle 是「可运行面」
+                    // 的唯一呈现，只标 ORPHANED 会让「manifest 已删」的工具继续
+                    // 以 VALIDATED 挂在 tools/list 上。
+                    "disabled": disabled_now,
+                    "disabled_count": disabled_now.len(),
                     "unregistered": unregistered,
                 })
             );
