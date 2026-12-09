@@ -294,7 +294,24 @@ impl NativeRustAdapter {
         run_id: &str,
         input: &Value,
     ) -> Result<NativeWorkspace, AdapterFailure> {
-        let root = self.config.workspace_root.join(run_id);
+        // 工作区根绝对化：`RP_WORKSPACES_ROOT` 缺省值是相对路径
+        // （`rip-data/workspaces`，见 rp-mcp.rs 构造处），而子进程 cwd 被钉在
+        // `ws.root`。相对根 + cwd=ws.root 会让 `{{out_dir}}` 这类**相对** argv
+        // 值在子进程里二次解析：`rip-data/workspaces/<run>/out` 相对
+        // `rip-data/workspaces/<run>` → `rip-data/workspaces/<run>/rip-data/...`
+        // （nuclei 首跑就死在这：`could not create dialer: open
+        // rip-data/workspaces/<run>/tmp: no such file or directory`）。这里统一
+        // 拼成绝对路径，让 argv 里的路径槽位与 cwd 用同一个坐标系。
+        let root = {
+            let joined = self.config.workspace_root.join(run_id);
+            if joined.is_absolute() {
+                joined
+            } else {
+                std::env::current_dir()
+                    .map(|cwd| cwd.join(&joined))
+                    .unwrap_or(joined)
+            }
+        };
         let ws = NativeWorkspace {
             in_dir: root.join("in"),
             out_dir: root.join("out"),
@@ -791,7 +808,14 @@ impl NativeRustAdapter {
                 argv.push(ws.out_dir.display().to_string());
             } else if token == "{{tmp_dir}}" {
                 argv.push(ws.tmp_dir.display().to_string());
-            } else if token.starts_with("{{") && token.ends_with("}}") {
+            } else if token.starts_with("{{")
+                && token.ends_with("}}")
+                // 整 token 槽位必须是**单个**槽位：`{{a}}/{{b}}` 同时满足
+                // 「以 {{ 开头、以 }} 结尾」，若按整 token 处理会把槽位名
+                // 解析成 `a}}/{{b`，报"requires string input.a}}/{{b"。
+                && !token[2..token.len() - 2].contains("{{")
+                && !token[2..token.len() - 2].contains("}}")
+            {
                 let slot = &token[2..token.len() - 2];
                 let v = input.get(slot).and_then(Value::as_str).ok_or_else(|| {
                     PreparingReject::policy(
@@ -866,6 +890,21 @@ impl NativeRustAdapter {
                 return Err(PreparingReject::policy(
                     "NATIVE_ARGV_TEMPLATE_DENIED",
                     format!("slot {slot} value carries NUL byte"),
+                ));
+            }
+            // 槽位用在混合 token 里（`前缀{{slot}}后缀`）：值会被拼进一个路径
+            // 或 flag。这里做与 input_schema 无关的第二道边界检查 —— schema 的
+            // pattern 是第一道，但 manifest 作者可能漏写，而漏写之后
+            // `{{root}}/{{sub}}` 配 `sub=../../../etc` 就能逃出 root。
+            // 保留槽位 out_dir/tmp_dir 是 Adapter 自己生成的 workspace 绝对
+            // 路径，可信，不做这项检查。
+            let reserved = slot == "out_dir" || slot == "tmp_dir";
+            if !reserved && value.split(['/', '\\']).any(|seg| seg == "..") {
+                return Err(PreparingReject::policy(
+                    "NATIVE_ARGV_TEMPLATE_DENIED",
+                    format!(
+                        "slot {{{{{slot}}}}} value {value:?} carries a `..` path segment (no parent-directory escape in mixed argv tokens)"
+                    ),
                 ));
             }
             out.push_str(&value);
@@ -1951,6 +1990,47 @@ mod mixed_token_tests {
         let input = json!({"a": "X"});
         let got = NativeRustAdapter::fill_mixed_token("pre{{a}}post", &input, &ws()).unwrap();
         assert_eq!(got, "preXpost");
+    }
+
+    #[test]
+    fn rejects_parent_escape_in_mixed_token_slot() {
+        // `{{root}}/{{sub}}` + sub=../../../etc：拼出来会逃出 root。schema 的
+        // pattern 是第一道闸，这道是防 manifest 作者漏写 pattern 的第二道。
+        let input = json!({"sub": "../../../etc"});
+        let e = NativeRustAdapter::fill_mixed_token("{{sub}}/passwd", &input, &ws())
+            .expect_err("parent escape must be denied");
+        let msg = format!("{e:?}");
+        assert!(msg.contains("NATIVE_ARGV_TEMPLATE_DENIED"), "{msg}");
+        assert!(msg.contains("`..` path segment"), "{msg}");
+        // 反斜杠形态同样拦（Windows 风格分隔符不能当绕过口）。
+        let input = json!({"sub": r"..\..\etc"});
+        assert!(NativeRustAdapter::fill_mixed_token("{{sub}}", &input, &ws()).is_err());
+    }
+
+    #[test]
+    fn reserved_dir_slots_are_exempt_from_parent_escape_check() {
+        // out_dir/tmp_dir 是 Adapter 自己生成的 workspace 绝对路径，不该被
+        // 当作不可信输入拦下（哪怕将来 workspace 路径里真的出现 `..`）。
+        let input = json!({});
+        let got = NativeRustAdapter::fill_mixed_token("{{out_dir}}/x", &input, &ws()).unwrap();
+        assert_eq!(got, "/r/out/x");
+    }
+
+    #[test]
+    fn normal_dotted_value_still_passes_mixed_token() {
+        // 边界检查不能误伤正常值：带点、带连字符、带下划线都要放行。
+        let input = json!({"template_dir": "http/misconfiguration"});
+        let got = NativeRustAdapter::fill_mixed_token(
+            "{{templates_root}}/{{template_dir}}",
+            &json!({
+                "templates_root": "/usr/share/nuclei-templates",
+                "template_dir": "http/misconfiguration"
+            }),
+            &ws(),
+        )
+        .unwrap();
+        assert_eq!(got, "/usr/share/nuclei-templates/http/misconfiguration");
+        assert!(NativeRustAdapter::fill_mixed_token("{{template_dir}}", &input, &ws()).is_ok());
     }
 
     #[test]

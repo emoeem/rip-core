@@ -2,10 +2,10 @@
  "schema_version": "1",
  "id": "rip.net.nuclei",
  "name": "Nuclei Template Scanner (host)",
- "version": "1.0.6",
+ "version": "1.0.7",
  "kind": "tool",
  "family": "network",
- "description": "ProjectDiscovery nuclei v3：模板化漏洞扫描（CVE/暴露面/配置缺陷/默认口令），宿主原生二进制直跑，宿主模板库 /home/emo/.local/share/nuclei/nuclei-templates；模板库钉死绝对路径 /home/emo/.local/share/nuclei/nuclei-templates（native 执行 HOME 被钉到任务工作区，nuclei 默认目录不可见）",
+ "description": "ProjectDiscovery nuclei v3：模板化漏洞扫描（CVE/暴露面/配置缺陷/默认口令），宿主原生二进制直跑（/usr/bin/nuclei → /usr/share/nuclei/nuclei shim）；模板库经 templates_root 显式传入（宿主包 /usr/share/nuclei-templates），默认值由 input_schema.default 落到 argv，不再硬编码在 argv_template 里（native 执行 HOME 被钉到任务工作区，nuclei 默认 ~/.local/share 目录不可见）",
  "runtime": {
   "type": "native_rust",
   "binary": "/usr/bin/nuclei",
@@ -14,7 +14,7 @@
    "-u",
    "{{target}}",
    "-t",
-   "/home/emo/.local/share/nuclei/nuclei-templates/http/misconfiguration",
+   "{{templates_root}}/{{template_dir}}",
    "-jsonl",
    "-o",
    "{{out_dir}}/nuclei.jsonl",
@@ -45,8 +45,15 @@
    },
    "template_dir": {
     "type": "string",
+    "pattern": "^[A-Za-z0-9_/-]+$",
     "default": "http/misconfiguration",
-    "description": "模板子目录（相对 nuclei-templates 根）"
+    "description": "模板子目录（相对 templates_root，如 http/cves）"
+   },
+   "templates_root": {
+    "type": "string",
+    "default": "/usr/share/nuclei-templates",
+    "pattern": "^(/[A-Za-z0-9._-]+)+$",
+    "description": "nuclei 模板库根目录（默认 Arch 软件包路径；换机器时改这里）"
    }
   }
  },
