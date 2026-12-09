@@ -21,7 +21,8 @@ import { homedir } from 'node:os'
 import { join, basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
-import { DatabaseSync } from 'node:sqlite'
+/* 2026-12-09：不再直接 import DatabaseSync —— 所有读都走 bridge.db()，
+   那里才有「库文件被替换就重开句柄」的失效判定。另开一条直连路径会绕过它。 */
 
 const HOME = homedir()
 /* 2026-11-09 解耦：默认根 = 本文件所在目录（RIP kit），不再依赖 ~/.dsh。
@@ -186,41 +187,54 @@ function firstPara(text) {
 }
 
 /* P1-4 第 3 步：skills/*.md 在磁盘上，关系边在 knowledge.db 的 k_relation 里。
-   两处都要读，所以这里做一次「skill → 推荐 POC code」的反查表，进程内缓存
-   （库是单文件、本进程不长跑重写，缓存到退出即可；RTIS_NO_CACHE=1 可关）。 */
-let SKILL_REL_CACHE = null
+   两处都要读，所以这里做一次「skill → 推荐 POC code」的反查表，进程内缓存。
 
-function skillRelations() {
-  if (SKILL_REL_CACHE !== null && process.env.RTIS_NO_CACHE !== '1') return SKILL_REL_CACHE
+   2026-12-09 调整两处：
+   1) 走 bridge 的 db() 而不是自己开 DatabaseSync —— 句柄失效判定（文件被替换
+      后重开）只在 bridge 里实现了，另开一条路径就等于绕过这道保护。
+   2) 缓存加 60s TTL。原来是「缓存到退出」，可 MCP 是长活进程：新写入的
+      recommends 边要重启才看得见。60s 对读性能没有可感知影响。
+   RTIS_NO_CACHE=1 可完全关掉。 */
+let SKILL_REL_CACHE = null
+let SKILL_REL_AT = 0
+const SKILL_REL_TTL_MS = 60_000
+
+async function skillRelations() {
+  const now = Date.now()
+  const noCache = process.env.RTIS_NO_CACHE === '1'
+  if (!noCache && SKILL_REL_CACHE !== null && now - SKILL_REL_AT < SKILL_REL_TTL_MS) return SKILL_REL_CACHE
   const map = new Map()
-  let db = null
   try {
-    db = new DatabaseSync(DB, { readOnly: true })
-    // dst 存的是 poc.code（稳定键，不随重建漂移）。顺带带上 title，
-    // 让 skill_list 的输出直接可读，不用再逐条 get。
-    const rows = db.prepare(
-      `SELECT r.src AS src, r.dst AS dst, COALESCE(p.title, '') AS title
-         FROM k_relation r LEFT JOIN poc p ON p.code = r.dst
-        WHERE r.type = 'recommends' AND r.src LIKE 'skill:%'`,
-    ).all()
-    for (const r of rows) {
-      const name = String(r.src).slice('skill:'.length)
-      const list = map.get(name) || []
-      if (!list.some((x) => x.code === String(r.dst))) {
-        list.push({ code: String(r.dst), title: String(r.title).slice(0, 80) })
+    // 复用 bridge() 已加载的那个实例：bridge 内部持有 db()
+    // （含「文件被替换就重开」的失效判定），这里再 new 一个实例等于绕过那道保护。
+    const b = await bridge()
+    const db = b === null ? null : b.db()
+    if (db !== null) {
+      // dst 存的是 poc.code（稳定键，不随重建漂移）。顺带带上 title，
+      // 让 skill_list 的输出直接可读，不用再逐条 get。
+      const rows = db.prepare(
+        `SELECT r.src AS src, r.dst AS dst, COALESCE(p.title, '') AS title
+           FROM k_relation r LEFT JOIN poc p ON p.code = r.dst
+          WHERE r.type = 'recommends' AND r.src LIKE 'skill:%'`,
+      ).all()
+      for (const r of rows) {
+        const name = String(r.src).slice('skill:'.length)
+        const list = map.get(name) || []
+        if (!list.some((x) => x.code === String(r.dst))) {
+          list.push({ code: String(r.dst), title: String(r.title).slice(0, 80) })
+        }
+        map.set(name, list)
       }
-      map.set(name, list)
     }
-  } catch { /* 库不可读就退化成空表，不让 skill_list 整个挂掉 */ } finally {
-    try { if (db !== null) db.close() } catch { /* noop */ }
-  }
+  } catch { /* 库不可读就退化成空表，不让 skill_list 整个挂掉 */ }
   SKILL_REL_CACHE = map
+  SKILL_REL_AT = now
   return map
 }
 
-function skillIndex() {
+async function skillIndex() {
   const out = []
-  const rel = skillRelations()
+  const rel = await skillRelations()
   let names = []
   try { names = readdirSync(SKILLS) } catch { return out }
   for (const n of names) {
@@ -337,7 +351,7 @@ async function tStats() {
   try { total = db.prepare('SELECT COUNT(*) AS n FROM poc').get().n } catch { /* noop */ }
   let verified = 0
   try { verified = db.prepare('SELECT COUNT(*) AS n FROM poc WHERE verified = 1').get().n } catch { /* noop */ }
-  return { ok: true, engine: 'rtis-bridge', bridge: BRIDGE_PATH, db: DB, poc_total: total, poc_verified: verified, skills: skillIndex().length, ...st }
+  return { ok: true, engine: 'rtis-bridge', bridge: BRIDGE_PATH, db: DB, poc_total: total, poc_verified: verified, skills: (await skillIndex()).length, ...st }
 }
 
 /* ── 治理闭环（P2-7）───────────────────────────────────────────────────── */
@@ -399,7 +413,7 @@ async function tProposals(a) {
 }
 
 async function tSkillList(a) {
-  const idx = skillIndex()
+  const idx = await skillIndex()
   return { ok: true, count: idx.length, items: idx }
 }
 

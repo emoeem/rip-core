@@ -522,6 +522,35 @@ pub fn get_poc(poc_id: Option<i64>, code: Option<&str>) -> Result<Map<String, Va
     Ok(d)
 }
 
+/// 同步 `poc_fts_v2`（检索实际使用的索引）。
+///
+/// 旧 `fts_refresh` 只写 `poc_fts`，而 `rtis-search` 的检索走 `poc_fts_v2`。
+/// 少了这一步，`rt poc add` 写进去的条目要等下一次全量 `rebuild` 才能被搜到 ——
+/// 实战里就是「刚沉淀的经验检索不到」。
+fn fts_refresh_v2(conn: &Connection, poc_id: i64, row: &Map<String, Value>) -> Result<(), String> {
+    let get = |k: &str| -> String {
+        match row.get(k) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Null) | None => String::new(),
+            Some(v) => v.to_string(),
+        }
+    };
+    let content = {
+        let mut text = get("content");
+        if text.trim().is_empty() {
+            let p = get("path");
+            if !p.is_empty() {
+                if let Ok(s) = std::fs::read_to_string(&p) { text = s; }
+            }
+        }
+        text
+    };
+    rtis_search::refresh_row(
+        conn, poc_id, &get("title"), &get("cve"), &get("component"),
+        &get("versions"), &get("tags"), &get("description"), &content,
+    ).map_err(|e| e.to_string())
+}
+
 /// 重建单行 FTS 索引。
 ///
 /// `poc.content` 可能为空、真实正文在 `path` 指向的文件里（nuclei 之外的 path 型条目
@@ -806,6 +835,7 @@ pub fn add_poc(data: &Map<String, Value>) -> Result<Map<String, Value>, String> 
             .map_err(|e| e.to_string())?
     };
     fts_refresh(&tx, poc_id, &row)?;
+    fts_refresh_v2(&tx, poc_id, &row)?;
     let kmeta = sync_k_meta(&tx, poc_id);
     tx.commit().map_err(|e| e.to_string())?;
 

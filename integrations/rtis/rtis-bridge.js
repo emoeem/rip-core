@@ -31,7 +31,7 @@
  * 这个文件不依赖 Cordis，可被 store-core.js、bin/cli.mjs 与离线脚本直接复用。
  */
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join, basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -60,6 +60,18 @@ function processStartMs() {
 
 /* ── 表探测 ────────────────────────────────────────────────────────────── */
 const RTIS_TABLES = ['k_meta', 'k_negative', 'k_relation', 'k_event', 'k_version']
+
+/** 文件身份签名：dev+ino 抓「换文件」，size+mtime 抓「原地重写」。
+ *  取不到（不存在 / 权限）返回 null。 */
+function statSignature(p) {
+  try {
+    const s = statSync(p, { bigint: true, throwIfNoEntry: false })
+    if (s === undefined || s.isDirectory()) return null
+    return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}`
+  } catch {
+    return null
+  }
+}
 
 /** 一个 knowledge.db 对应一个 bridge 实例（进程内复用，避免重复探表与重复准备语句）。 */
 const INSTANCES = new Map()
@@ -96,11 +108,47 @@ export class RtisBridge {
     try { return this.logEvent(this.runId, event, kid, payload) } catch { return { ok: false } }
   }
 
+  /** 【2026-12-09 修复】句柄不再永久缓存。
+   *
+   * 原来的写法是 `if (this._db !== null) return this._db` —— 一旦打开就永不重开。
+   * 库文件被替换（重建索引、恢复备份、rsync 覆盖）后，进程仍握着**已被删除的
+   * inode**，此后所有查询读的都是幽灵数据：实测 MCP 报 14869 条，磁盘上已是
+   * 14873 条，差额来自替换前的旧快照，正是这个原因。
+   *
+   * 现在每次取句柄前用一个 stat 比对 (dev, ino, size, mtimeMs)：
+   *   - 路径不存在 → 关旧句柄、返回 null；
+   *   - 身份变化（换文件 / 被替换 / 原地被写）→ 关旧句柄、重开。
+   * stat 开销 ~1μs，相对一次 SQLite 查询可忽略，用户已明确接受这点延迟。
+   */
   db() {
-    if (this._db !== null) return this._db
-    if (!this.path || !existsSync(this.path)) return null
-    try { this._db = new DatabaseSync(this.path) } catch { this._db = null }
+    if (!this.path) return null
+    const sig = statSignature(this.path)
+    if (sig === null) {
+      // 文件不见了：不能把已删除的 inode 继续当数据源。
+      this._closeDb()
+      return null
+    }
+    if (this._db !== null && this._dbSig === sig) return this._db
+    this._closeDb()
+    try {
+      this._db = new DatabaseSync(this.path)
+      this._dbSig = sig
+    } catch {
+      this._db = null
+      this._dbSig = null
+    }
     return this._db
+  }
+
+  _closeDb() {
+    if (this._db !== null) {
+      try { this._db.close() } catch { /* noop */ }
+    }
+    this._db = null
+    this._dbSig = null
+    // 换库/换文件后表结构可能不同，schema 缓存必须一起失效。
+    this._schema = null
+    this._schemaAt = 0
   }
 
   /** k_* 表是否齐（30s 缓存：插件进程长活，建表可能发生在运行期）。 */
