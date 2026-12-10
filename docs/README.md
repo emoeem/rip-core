@@ -92,6 +92,12 @@
 
 ## RIP3（平台架构升级，独立阶段账，唯一入口 docs/rip3/）
 
+> **口径说明（2026-12-10）**：本表「状态」列沿用 2.0 阶段交付口径——批次已入库、CI 已过。
+> RIP3 各阶段的**能力**状态以 [rip3/RIP3-COMPREHENSIVE-CAPABILITY-STATUS.md](rip3/RIP3-COMPREHENSIVE-CAPABILITY-STATUS.md)
+> 为准：阶段 1 到 6 的 Status 行均为 `PARTIAL`，整体结论是 **NOT PRODUCTION READY**
+> （见 [rip3/final-acceptance/RIP3-FINAL-ACCEPTANCE-REPORT.md](rip3/final-acceptance/RIP3-FINAL-ACCEPTANCE-REPORT.md:4)）。
+> 两列不冲突，是两个不同的问题：本表答「交付了没有」，状态文件答「能力完整了没有」。引用时不得把本表的「完成」当作能力验收。
+
 | 阶段 | 状态 | 登记面 |
 |---|---|---|
 | Phase 0 | 完成（afe6f5b，用户评审通过） | [rip3/00-ARCHITECTURE-AUDIT.md](rip3/00-ARCHITECTURE-AUDIT.md) + 四冻结物（03/04/12/13）+ ADR-0001/0002 |
