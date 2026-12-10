@@ -554,12 +554,12 @@
       "provider": "ImageMagick Studio LLC",
       "executable_path": "/usr/bin/magick",
       "version": {
-        "normalized": "7.1.2-35",
-        "raw": "ImageMagick 7.1.2-35 Q16-HDRI x86_64"
+        "normalized": "7.1.2-37",
+        "raw": "ImageMagick 7.1.2-37"
       },
       "binary_identity": {
-        "sha256_prefix": "ff050139cbc6dbd9",
-        "sha256_full": "ff050139cbc6dbd93a5a50980c60693f8be0bbe49a0497ebdaf5a56595452a40",
+        "sha256_prefix": "c2253abdc2cab1e8",
+        "sha256_full": "c2253abdc2cab1e89713221bef89b24f28335838d2a539a1eec69941985fb21b",
         "file_type": "elf-pie",
         "owner_mode": "root:root 755",
         "wrapper_target": null
@@ -567,7 +567,7 @@
       "package_provenance": {
         "pacman": {
           "name": "imagemagick",
-          "version": "7.1.2.35-1.1"
+          "version": "7.1.2.37-1.1"
         }
       },
       "capabilities": [

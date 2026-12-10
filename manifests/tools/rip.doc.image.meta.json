@@ -5,11 +5,11 @@
   "version": "0.1.0",
   "kind": "tool",
   "family": "document",
-  "description": "图像元数据受限探测（DI-1 ADR D3 图像通道）：magick identify -ping 仅读头部不全量解码（像素内存放大器受控），-format 单行元数据串（本机 IM7 7.1.2-35 identify -json 不支持，D3 否决项 JSON coder 路径）。只登 magick 不登 convert 别名（RT-0.5-E §4.6）；输入签名仅 PNG/JPEG，PDF/PS/MSL/MVG/URL 面永远到不了 magick argv（嗅探前置 D6 = policy.xml 空壳 E §4.1 的补偿面）。形态 B：subcommands 白名单 input.subcommand 为唯一子命令来源。",
+  "description": "图像元数据受限探测（DI-1 ADR D3 图像通道）：magick identify -ping 仅读头部不全量解码（像素内存放大器受控），-format 单行元数据串（本机 IM7 7.1.2-37 identify -json 不支持，D3 否决项 JSON coder 路径）。只登 magick 不登 convert 别名（RT-0.5-E §4.6）；输入签名仅 PNG/JPEG，PDF/PS/MSL/MVG/URL 面永远到不了 magick argv（嗅探前置 D6 = policy.xml 空壳 E §4.1 的补偿面）。形态 B：subcommands 白名单 input.subcommand 为唯一子命令来源。",
   "runtime": {
     "type": "native_rust",
     "binary": "/usr/bin/magick",
-    "binary_sha256": "ff050139cbc6dbd93a5a50980c60693f8be0bbe49a0497ebdaf5a56595452a40",
+    "binary_sha256": "c2253abdc2cab1e89713221bef89b24f28335838d2a539a1eec69941985fb21b",
     "capability_ref": "image.magick",
     "subcommands": [
       "identify"
@@ -131,7 +131,7 @@
     "source_path": "/usr/bin/magick",
     "license": "ImageMagick",
     "dependencies": [
-      "imagemagick 7.1.2.35-1.1 sha256_prefix ff050139cbc6dbd9"
+      "imagemagick 7.1.2.37 sha256_prefix c2253abdc2cab1e8"
     ],
     "tested": "DI-1 e2e：sample.png 与 magick 本地生成 JPEG 子 run SUCCEEDED（format/width/height/colorspace/depth），crates/document-router/tests/",
     "known_limits": [

@@ -1,5 +1,5 @@
 {
-  "note": "2026-12-05 更新：rip.security.semgrep.python 的 binary 跟随 bin 更名重算；9 个清单的 runtime.binary 绝对路径跟随仓库更名 research-platform→rip-core 同步。",
+  "note": "2026-12-10 重算：manifests/tools/rip.net.nuclei.json 随提交 dd674ae4 变更——把模板库从硬编码 /home/emo/... 改成 {{templates_root}}/{{template_dir}} 两个 input_schema 键并补 pattern，属修缺陷而非扩能力（同一工具 id、无新增清单文件）；按 kernel_zero_touch 指引在此登记理由。其余 78 项与此前一致。",
   "dirs": [
     "manifests/tools",
     "manifests/plugins"
@@ -58,7 +58,7 @@
     "manifests/tools/rip.net.masscan.json": "78528f9a2502750d45436b9829a938e742873fd0",
     "manifests/tools/rip.net.naabu.json": "e4776d450141fdac8da17d08be96c2b1e1f869d1",
     "manifests/tools/rip.net.nmap.json": "bd1dac669526e45bd8e6d66d1712fb3f646deb32",
-    "manifests/tools/rip.net.nuclei.json": "19395b69b0dc146ba40a07e25ace28354a2d6f4b",
+    "manifests/tools/rip.net.nuclei.json": "ae0a33f17dda38a4c17c197052f62d142fc44de9",
     "manifests/tools/rip.ops.etl_status.json": "e4c7fadeabad2f26ce9986c49ffff920c7f23ac5",
     "manifests/tools/rip.ops.etl_status.yaml": "203638ee6adc6bc1de91eba61f4c0c66ea630494",
     "manifests/tools/rip.ops.worker-runtime.json": "0e794e2b2da8fb9ddb87d28c84283c12a281b411",
