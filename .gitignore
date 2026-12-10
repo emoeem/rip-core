@@ -81,3 +81,7 @@ target-wt/
 # 工具实跑留痕（runs/<工具>/... 每次 dispatch 的 in/out/tmp 与产物；
 # 属运行时旁路留存，可再生，不入库）
 /runs/
+
+# 测试与实验临时产物（不入库）
+.out/
+experiments/
