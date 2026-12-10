@@ -1,5 +1,5 @@
 {
-  "note": "2026-12-10 重算：manifests/tools/rip.net.nuclei.json 随提交 dd674ae4 变更——把模板库从硬编码 /home/emo/... 改成 {{templates_root}}/{{template_dir}} 两个 input_schema 键并补 pattern，属修缺陷而非扩能力（同一工具 id、无新增清单文件）；按 kernel_zero_touch 指引在此登记理由。其余 78 项与此前一致。",
+  "note": "2026-12-10 重算：rip.doc.image.meta.json 随宿主 ImageMagick 7.1.2-37 同步 runtime.binary_sha256（与 host-catalog-seed 的 image.magick 条目一致），属身份钉值维护而非扩能力；kernel_zero_touch 按 ls-tree HEAD 比对，故须在清单提交之后重算一次。其余 78 项不变。",
   "dirs": [
     "manifests/tools",
     "manifests/plugins"
@@ -25,7 +25,7 @@
     "manifests/tools/rip.archive.extract.json": "5cf9c5a4cc1b6a1a8b26274fbd94ed54a7b250c5",
     "manifests/tools/rip.archive.list.json": "707a012617439bc9639b33ce0844a7afc6e74fba",
     "manifests/tools/rip.crack.hashcat.json": "67b7b9278f10ff4dbf88142646a351ae178743dc",
-    "manifests/tools/rip.doc.image.meta.json": "9abd1b264c90fca7c4b8cdb2b0c5077cd970030f",
+    "manifests/tools/rip.doc.image.meta.json": "730ca0e49ab8971702f966ca5a0d9438e1656a6c",
     "manifests/tools/rip.doc.image.ocr.json": "aa2f0d0739d375c6b68e6aaca28dbf95b33fb7fb",
     "manifests/tools/rip.doc.office.to_pdf.json": "b56224e72c4ea27f8bd56b21561e14786dcb11ff",
     "manifests/tools/rip.doc.parse.json": "5cf8115732729b4c03acd21f2dbebf78a0cd2c82",
