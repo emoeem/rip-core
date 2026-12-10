@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "note": "kernel/domain/app 三分分类表与语义词汇挂账基线。改这张表等于改模块契约，必须走评审。tier 三值：kernel 可复用内核、domain 本仓业务领域、app 对外出口与装配。",
+  "measured": {
+    "at": "2026-12-09 22:06",
+    "head": "46d81c33",
+    "command": "python3 scripts/arch_three_way_check.py"
+  },
+  "tiers": {
+    "agent-engine": {
+      "tier": "kernel",
+      "role": "智能体运行时"
+    },
+    "audit-engine": {
+      "tier": "kernel",
+      "role": "审计事件流与补偿缓冲"
+    },
+    "context-broker": {
+      "tier": "kernel",
+      "role": "上下文装配与预算分配"
+    },
+    "database": {
+      "tier": "kernel",
+      "role": "SQLite 与 PG 仓储、迁移"
+    },
+    "document-router": {
+      "tier": "kernel",
+      "role": "文档路由与解析派发"
+    },
+    "domain": {
+      "tier": "kernel",
+      "role": "纯类型库，零依赖地基",
+      "note": "crate 名叫 domain，但它是 kernel 的 L0 类型库，不是业务领域层。两者同名是最容易读错的一处，判定只看本表。"
+    },
+    "intel-db": {
+      "tier": "kernel",
+      "role": "情报仓储与领域面存储"
+    },
+    "knowledge-contracts": {
+      "tier": "kernel",
+      "role": "知识层接口契约，纯 trait"
+    },
+    "knowledge-orchestrator": {
+      "tier": "kernel",
+      "role": "情报核编排面，含五个命令行入口",
+      "note": "编排逻辑属 kernel，但五个 bin 是 app 形状，登记为混合体见 4.3。"
+    },
+    "plugin-orchestrator": {
+      "tier": "kernel",
+      "role": "插件编排"
+    },
+    "plugin-registry": {
+      "tier": "kernel",
+      "role": "插件注册表"
+    },
+    "plugin-runtime": {
+      "tier": "kernel",
+      "role": "插件运行时与知识摄取"
+    },
+    "quality-engine": {
+      "tier": "kernel",
+      "role": "质量评估"
+    },
+    "registry-plane": {
+      "tier": "kernel",
+      "role": "通用注册面"
+    },
+    "report-engine": {
+      "tier": "kernel",
+      "role": "报告中间表示与渲染"
+    },
+    "research-engine": {
+      "tier": "kernel",
+      "role": "研究能力契约"
+    },
+    "resource-engine": {
+      "tier": "kernel",
+      "role": "资源候选与引用证据"
+    },
+    "runtime-gateway": {
+      "tier": "kernel",
+      "role": "运行节点派发与健康探测"
+    },
+    "search-engine": {
+      "tier": "kernel",
+      "role": "检索索引"
+    },
+    "tool-engine": {
+      "tier": "kernel",
+      "role": "工具执行引擎与适配器"
+    },
+    "tool-registry": {
+      "tier": "kernel",
+      "role": "工具注册表与清单校验"
+    },
+    "unified-search": {
+      "tier": "kernel",
+      "role": "统一检索面与结果归并"
+    },
+    "verification-engine": {
+      "tier": "kernel",
+      "role": "验证与回放"
+    },
+    "workflow-engine": {
+      "tier": "kernel",
+      "role": "工作流编排与断点续跑"
+    },
+    "rtis-search": {
+      "tier": "domain",
+      "role": "RTIS 检索内核"
+    },
+    "rtis-kit": {
+      "tier": "domain",
+      "role": "RTIS 知识栈桥"
+    },
+    "wsw-message": {
+      "tier": "domain",
+      "role": "WSW 消息信封与内容寻址存储"
+    },
+    "wsw-poc": {
+      "tier": "domain",
+      "role": "WSW 验证脚本落盘"
+    },
+    "wsw-runtime": {
+      "tier": "domain",
+      "role": "WSW 扫描运行时"
+    },
+    "mcp-server": {
+      "tier": "app",
+      "role": "MCP 协议服务端，对外唯一协议出口"
+    },
+    "rp-mcp-parity": {
+      "tier": "app",
+      "role": "MCP 一致性对照，驱动真服务端"
+    },
+    "rp-eri-parity": {
+      "tier": "app",
+      "role": "ERI 一致性对照，跨代行为比对"
+    }
+  },
+  "pythonTiers": {
+    "workers/python/runtime/worker_runtime.py": {
+      "tier": "kernel",
+      "role": "Worker 协议基座"
+    },
+    "workers/python/embedding_worker.py": {
+      "tier": "kernel",
+      "role": "向量化 worker"
+    },
+    "workers/python/evaluation_worker.py": {
+      "tier": "kernel",
+      "role": "评估 worker"
+    },
+    "workers/python/catalog_worker.py": {
+      "tier": "kernel",
+      "role": "目录抽取 worker"
+    },
+    "workers/python/parsing_worker.py": {
+      "tier": "kernel",
+      "role": "解析 worker"
+    },
+    "scripts/rip_cli_worker.py": {
+      "tier": "kernel",
+      "role": "命令行桥 worker"
+    },
+    "workers/python/stix_decoder_worker.py": {
+      "tier": "domain",
+      "role": "STIX 解码"
+    },
+    "workers/python/stix_interop_worker.py": {
+      "tier": "domain",
+      "role": "STIX 互操作"
+    },
+    "workers/python/extension_audit_worker.py": {
+      "tier": "domain",
+      "role": "扩展审计"
+    },
+    "workers/python/tls_inspect_worker.py": {
+      "tier": "domain",
+      "role": "TLS 探测"
+    },
+    "scripts/rtis_kb_worker.py": {
+      "tier": "domain",
+      "role": "RTIS 知识库 worker"
+    },
+    "integrations/rtis/rtis_kb.mjs": {
+      "tier": "domain",
+      "role": "RTIS 知识库 Node 侧"
+    }
+  },
+  "apps": {
+    "apps/server": {
+      "tier": "app",
+      "role": "Python HTTP 服务层"
+    },
+    "web": {
+      "tier": "app",
+      "role": "前端工作台"
+    }
+  },
+  "vocabCeiling": {
+    "note": "kernel 侧 RIP 专有词汇（正则 rtis|red.?team|红队|pentest|vuln|wsw，忽略大小写，只数非注释生产行）的当前上限。只许下降，任何 crate 超出即失败；归零后必须删掉本条，避免基线变成永久豁免。",
+    "regex": "rtis|red.?team|红队|pentest|vuln|wsw",
+    "crates": {
+      "verification-engine": 69,
+      "search-engine": 68,
+      "intel-db": 60,
+      "context-broker": 54,
+      "report-engine": 44,
+      "plugin-runtime": 30,
+      "domain": 14,
+      "agent-engine": 8,
+      "tool-engine": 5,
+      "unified-search": 5,
+      "registry-plane": 1,
+      "workflow-engine": 1
+    }
+  }
+}
