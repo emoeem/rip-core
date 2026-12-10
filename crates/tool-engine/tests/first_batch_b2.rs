@@ -295,6 +295,11 @@ fn b2_protected_scripts_untouched_by_tests() {
         // 同上：这个 worker 的 cli 面原来固定 spawn `python3 -I rt.py`，
         // 现在改成 spawn `rt` 二进制并注入 RT_HOME。
         "rtis_kb_worker.py",
+        // 2026-12-10：门禁编排器自身扩容——串接门禁⑤（文档结构 IA 十四条，
+        // 显式 `--gate 5`/`--with-ia` 触发，默认不跑）。改动只在「多调一个
+        // 上游检查器 + 汇总退出码」，四道既有门禁的调用与判定路径未动，
+        // 已复跑 `--json` 新旧两种输出与 `--gate 5` 红绿两面。
+        "verify_gates.py",
     ];
     let audited_security_intel = [
         "build_nuclei_metadata_package.py",

@@ -281,8 +281,12 @@ fn b5_rtis_task_cli_exception_is_pinned_and_other_assets_stay_untouched() {
     // 例外的内容也被钉死：路径放行不等于内容放行，改了正文必须重新审阅并改这里的摘要。
     let pinned_assets: [(&str, &str); 5] = [
         (
+            // 2026-12-10 重钉：46d81c33 给 poc.rs 加 fts_refresh_v2（`rt poc add`
+            // 写完同步 poc_fts_v2，新沉淀的条目不必等全量 rebuild 才可检索）；
+            // 只新增一个刷新函数与调用点，无检索语义回退。已复跑
+            // `cargo test -p rtis-kit -p rtis-search` 全绿。
             "crates/rtis-kit/src/poc.rs",
-            "2d03fc83e0958cf56d39773b8f610544c40ff2f2146484e02fb650c2ed48de1b",
+            "c3523b62511689275ef0da3f2038b6e7530cedf5402aecc8ec4e152d83531d31",
         ),
         (
             "crates/rtis-kit/src/task.rs",
@@ -295,8 +299,11 @@ fn b5_rtis_task_cli_exception_is_pinned_and_other_assets_stay_untouched() {
             "6bb2a32e063aefe7d6afb9d901ecc9865f17b096bd0cac11480ff41e5a8e0a40",
         ),
         (
+            // 2026-12-10 重钉：同一提交 46d81c33 把 skillRelations 的
+            // `new DatabaseSync` 改为走 bridge().db()（库文件被替换后能重开句柄），
+            // 缓存从进程内永久改为 60s TTL；协议面方法名与返回结构未变。
             "integrations/rtis/rtis_mcp.mjs",
-            "684ceee0fcc21791b2cc209b96476495dee763152cbcf4126526a36b726de024",
+            "692214673960ad6dc2967ee729504d15793eb73b650d2e4fa0f6d776dde16821",
         ),
         (
             // 2026-12-05 新增：kit 对内核暴露的只读协议（F5 C-1）。改这份文件
