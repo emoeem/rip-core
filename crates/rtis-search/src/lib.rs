@@ -177,6 +177,33 @@ pub fn search_index(conn: &Connection, query: &str, limit: usize) -> SqlResult<V
     Ok(hits)
 }
 
+
+/// 单行刷新 `poc_fts_v2`（幂等）。`rebuild_index` 的增量版本。
+///
+/// 为什么需要它：`rtis-kit::poc` 的 `fts_refresh` 只维护旧的 `poc_fts`，
+/// 而检索走 `poc_fts_v2` —— 于是 `rt poc add` 写入的条目查不到，直到有人手工
+/// `rebuild` 全量重建。用这个函数在写事务里同步 v2，就不会再出现这个背离。
+///
+/// 调用方负责事务边界；同 id 已存在时先删后插，避免重复行。
+/// 参数与 FTS 表的列一一对应，拆成结构体只会把同一份映射写两遍。
+#[allow(clippy::too_many_arguments)]
+pub fn refresh_row(conn: &Connection, poc_id: i64, title: &str, cve: &str,
+                   component: &str, versions: &str, tags: &str,
+                   description: &str, content: &str) -> SqlResult<()> {
+    ensure_fts_table(conn)?;
+    conn.execute(&format!("DELETE FROM {FTS_TABLE} WHERE rowid = ?1"), [poc_id])?;
+    conn.execute(
+        &format!("INSERT INTO {FTS_TABLE}(rowid, title, cve, component, versions, tags, description, content) \
+                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"),
+        rusqlite::params![
+            poc_id,
+            segment(title), segment(cve), segment(component), segment(versions),
+            segment(tags), segment(description), segment(content),
+        ],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,28 +274,4 @@ mod tests {
         assert!(search_index(&conn, "", 10).unwrap().is_empty());
         assert!(search_index(&conn, "   ", 10).unwrap().is_empty());
     }
-}
-
-/// 单行刷新 `poc_fts_v2`（幂等）。`rebuild_index` 的增量版本。
-///
-/// 为什么需要它：`rtis-kit::poc` 的 `fts_refresh` 只维护旧的 `poc_fts`，
-/// 而检索走 `poc_fts_v2` —— 于是 `rt poc add` 写入的条目查不到，直到有人手工
-/// `rebuild` 全量重建。用这个函数在写事务里同步 v2，就不会再出现这个背离。
-///
-/// 调用方负责事务边界；同 id 已存在时先删后插，避免重复行。
-pub fn refresh_row(conn: &Connection, poc_id: i64, title: &str, cve: &str,
-                   component: &str, versions: &str, tags: &str,
-                   description: &str, content: &str) -> SqlResult<()> {
-    ensure_fts_table(conn)?;
-    conn.execute(&format!("DELETE FROM {FTS_TABLE} WHERE rowid = ?1"), [poc_id])?;
-    conn.execute(
-        &format!("INSERT INTO {FTS_TABLE}(rowid, title, cve, component, versions, tags, description, content) \
-                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"),
-        rusqlite::params![
-            poc_id,
-            segment(title), segment(cve), segment(component), segment(versions),
-            segment(tags), segment(description), segment(content),
-        ],
-    )?;
-    Ok(())
 }
