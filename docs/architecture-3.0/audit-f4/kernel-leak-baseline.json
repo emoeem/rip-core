@@ -1,0 +1,46 @@
+{
+  "schema": "rip-kernel-leak-baseline/1",
+  "note": "E7.1 扫描面基线：登记「已认定是纯契约/领域面」的 crate。扫描面由 layers.json 推导，本文件只负责钉住推导结果——推导合格但未登记 = BASELINE-NEW 红；登记了但已不纯 = BASELINE-STALE 红。改这张表等于改架构契约，必须走评审（scripts/kernel_type_leak_scan.py --update-baseline）。",
+  "entries": [
+    {
+      "crate": "api-inventory",
+      "layer": 0,
+      "role": "公共 API 面工具（inventory/snapshot，bin rp-api）：零内部依赖，仅读 Cargo.toml 与 src"
+    },
+    {
+      "crate": "domain",
+      "layer": 0,
+      "role": "纯类型库（自身零依赖）"
+    },
+    {
+      "crate": "error-codes",
+      "layer": 0,
+      "role": "跨 crate 统一错误码表（A3）：rip.<域>.<枚举>.<变体> 码空间 + 八类处理语义 + 生成式码表；零内部依赖"
+    },
+    {
+      "crate": "report-contract",
+      "layer": 0,
+      "role": "独立发布包：报告契约类型（workspace 外，publish 策略见 ADR-003）"
+    },
+    {
+      "crate": "retrieval-fusion",
+      "layer": 0,
+      "role": "独立发布包：检索融合算法（RRF/去重），零内部依赖"
+    },
+    {
+      "crate": "runner-contracts",
+      "layer": 0,
+      "role": "独立发布包：Runner 契约类型（工具执行结果/取消/超时词表）"
+    },
+    {
+      "crate": "tool-state-machine",
+      "layer": 0,
+      "role": "独立发布包：工具执行状态机，零内部依赖"
+    },
+    {
+      "crate": "knowledge-contracts",
+      "layer": 1,
+      "role": "L1 十模块接口契约（纯 trait + 文档即代码，只依赖 domain/serde_json，零上层引擎）"
+    }
+  ]
+}
