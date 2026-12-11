@@ -1,0 +1,15 @@
+[package]
+name = "observability"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "RIP 指标导出（E10 R6）：把已量到的延迟/soak 数字渲染成 Prometheus textfile"
+publish = false
+
+[[bin]]
+name = "rp-metrics"
+path = "src/bin/rp-metrics.rs"
+
+[dependencies]
+serde_json = "1.0"

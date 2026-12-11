@@ -24,6 +24,22 @@
 - `docs/phase10/SUPPORT-AND-UNSUPPORTED.md`：已验证平台、明确不支持的项、版本承诺。
 - CI `python-workers` job 新增「架构检查器实跑」与「折叠经济学自证」两步。
 
+- **E10 收口批次（2026-12-11）**
+  - `api-inventory`（bin `rp-api`）：公共 API 面工具 Rust 化，Python 两脚本退役；
+    `snapshot --check` 进 CI，破坏性变更即红。
+  - `observability`（bin `rp-metrics`）：把 perf 账本 / `PERF-PERCENTILES.md` /
+    `SOAK-EVIDENCE.md` 渲染成 Prometheus textfile（14 条样本 + `rip_perf_regression`
+    判据），写文件走 `.tmp`+rename；`METRICS-AND-ALERTS.md` §5 给 cron 与 4 条规则。
+  - 两个基准（`assemble_bench` / `multi_runner_failover`）支持 `BENCH_ITERS` 与
+    `PERCENTILE` 行；`scripts/perf_percentiles.sh` 落 `PERF-PERCENTILES.md`。
+  - `soak_dispatch_latency` + `scripts/soak_dispatch.sh`：10 万次派发零报错、
+    窗 p95 无台阶、RSS +71 MiB 判据，落 `SOAK-EVIDENCE.md`。
+  - `docs/adr/ADR-004-workspace-isolation-boundary.md`：租户数据面 vs 平台目录面。
+  - `scripts/core_remote_git_consumer_smoke.sh`：远程 git revision 消费者冒烟（空
+    `CARGO_HOME`，断言 3 处 git 源且无 path 源），进 CI 新 job。
+  - `rp-admin drill-backup`：主库被毁后只用归档恢复的演练；
+    `scripts/tests/test_api_key_expiry.py` 与 `policy_resolver_matrix` 补密钥轮换/权限矩阵判据。
+
 ### Fixed
 
 - `report-contract`：`IR_V1_SCHEMA` 的 `include_str!` 从仓库根

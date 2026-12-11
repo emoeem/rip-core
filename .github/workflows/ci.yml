@@ -236,6 +236,17 @@ jobs:
           cargo run --offline -q -p api-inventory --bin rp-api -- inventory --json /tmp/api-inventory.json --markdown /tmp/API-INVENTORY.md
           test -s /tmp/api-inventory.json
 
+      - name: 指标导出回归（E10 R6：三份证据 → Prometheus textfile，含回归判据样本）
+        run: |
+          set -e
+          cargo test --offline -p observability
+          cargo run --offline -q -p observability --bin rp-metrics -- --out /tmp/rip.prom
+          # 判据样本必须在：没有它，监控侧 absent() 会永远告警
+          grep -q '^rip_perf_regression ' /tmp/rip.prom
+          # 尾部样本必须来自真实文档解析，不是空导出
+          grep -q '^rip_perf_assemble_ms_p95 ' /tmp/rip.prom
+          grep -q '^rip_soak_iterations ' /tmp/rip.prom
+
       - name: 架构检查器实跑（E10 C4：三层方向 / 三分契约 / 领域耦合 / F2 归属）
         run: |
           set -e

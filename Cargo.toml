@@ -32,6 +32,7 @@ members = [
     "crates/report-engine",
     "crates/knowledge-contracts",
     "crates/api-inventory",
+    "crates/observability",
     "crates/registry-plane",
     "crates/memory-plane",
     "tests",
