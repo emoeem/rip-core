@@ -199,6 +199,11 @@
       "owner": "core",
       "role": "公共 API 面工具（inventory/snapshot，bin rp-api）：零内部依赖，仅读 Cargo.toml 与 src"
     },
+    "rollout": {
+        "layer": 4,
+        "owner": "core",
+        "role": "发布判据（探活 → promote/rollback/advance/abort 四态决策；无状态、无上层依赖）"
+    },
     "observability": {
       "layer": 0,
       "owner": "core",
