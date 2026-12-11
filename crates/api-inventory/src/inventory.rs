@@ -109,6 +109,13 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
             if EXCLUDED_DIRS.contains(&name) {
                 continue;
             }
+            // 隐藏目录整棵跳过（`.git` 有 3 GB / 几十万文件，遍历它只换来
+            // 25 秒的 sys 时间和 0 结果）。隐藏目录里不可能有 workspace 成员的
+            // `Cargo.toml`，所以输出不变；`tests/parity.rs` 与 Python 版逐字节
+            // 比对仍在守这条。
+            if name.starts_with('.') {
+                continue;
+            }
             walk(root, &path, out);
             continue;
         }

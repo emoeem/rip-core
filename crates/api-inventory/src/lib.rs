@@ -14,8 +14,10 @@
 //! 逐字节一致（`tests/parity.rs` 真跑两侧比对）。改动渲染逻辑一定先跑它。
 
 pub mod inventory;
+pub mod platform;
 pub mod snapshot;
 pub mod toml_min;
 
 pub use inventory::{collect, render_json, render_markdown, render_table, CrateInfo, Inventory};
+pub use platform::{Baseline, Drift, Hit, PlatformReport};
 pub use snapshot::{build, check, CheckOutcome, DEFAULT_CRATES};

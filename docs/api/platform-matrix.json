@@ -1,0 +1,56 @@
+{
+  "schema": "rip-platform-baseline/1",
+  "note": "A3 平台矩阵基线：登记每个 crate 已声明支持的平台条件分支。新增一行 cfg 平台谓词即 PLATFORM-NEW 红，须显式登记并说明该分支是否在 CI/真机上验过；登记了而代码已无该分支 = PLATFORM-STALE 红。改这张表等于改平台承诺，必须走评审。",
+  "entries": [
+    {
+      "krate": "context-broker",
+      "axes": [
+        "unix"
+      ]
+    },
+    {
+      "krate": "plugin-runtime",
+      "axes": [
+        "unix"
+      ]
+    },
+    {
+      "krate": "rtis-kit",
+      "axes": [
+        "unix"
+      ]
+    },
+    {
+      "krate": "runtime-gateway",
+      "axes": [
+        "!target_os=linux",
+        "target_os=linux"
+      ]
+    },
+    {
+      "krate": "tool-engine",
+      "axes": [
+        "unix"
+      ]
+    },
+    {
+      "krate": "workflow-engine",
+      "axes": [
+        "!target_os=linux",
+        "target_os=linux"
+      ]
+    },
+    {
+      "krate": "wsw-message",
+      "axes": [
+        "unix"
+      ]
+    },
+    {
+      "krate": "wsw-runtime",
+      "axes": [
+        "unix"
+      ]
+    }
+  ]
+}

@@ -12,7 +12,7 @@ A3 要求「公开 contract 有版本、错误语义、MSRV、feature 矩阵、�
 | 公共面签名 | 4 个冻结包有基线，漂移即红 | [`public-api-baseline.txt`](public-api-baseline.txt) + `rp-api snapshot --check`（CI 步骤「公共 API 基线检查」） |
 | 逐 crate 清单 | 41 个 crate：版本/MSRV/许可/publish/stability/依赖数/pub 条目数/features | [`API-INVENTORY.md`](API-INVENTORY.md)（人读）与 `api-inventory.json`（机读） |
 | feature 矩阵 | 每个 crate 的 `features` / `default features` 逐条列在清单里（当前全仓无 feature 门） | 同上；CI 生成到 `/tmp` 只验非空，仓库内版本随清单更新 |
-| 平台矩阵 | Linux x86_64 是唯一支持面；CI `platform-guard` job 断言 runner OS/架构 | [`SUPPORT-AND-UNSUPPORTED.md`](../phase10/SUPPORT-AND-UNSUPPORTED.md) §1 / §1.1 |
+| 平台矩阵 | **两个面分开记**：①*支持面* = Linux x86_64（CI `platform-guard` job 断言 runner OS/架构，漂移即红）；②*代码里声明的平台分支* = 8 个 crate / 21 处 `cfg` 平台谓词（`unix` 16、`target_os=linux` 2 及其负向 2、`windows` 1），机器扫出来并与基线比对，**新增一个分支即红** | 支持面：[`SUPPORT-AND-UNSUPPORTED.md`](../phase10/SUPPORT-AND-UNSUPPORTED.md) §1 / §1.1；平台分支：[`PLATFORM-MATRIX.md`](PLATFORM-MATRIX.md)（人读）+ [`platform-matrix.json`](platform-matrix.json)（基线）+ `rp-api platform --check`（CI 步骤「平台矩阵基线检查」） |
 | 错误语义 | 各 crate 自己的 `XxxError`（`thiserror` 风格）+ **跨 crate 统一码空间** `rip.<域>.<枚举>.<变体>`，8 类处理语义映射到 HTTP 状态与可重试性；248 条覆盖 21 个域 | [`ERROR-CODES.md`](ERROR-CODES.md)；机读 `crates/error-codes/catalog/error-codes.json`；`rp-error-codes {list,show,stats,markdown}`；门禁⑥ `scripts/generate_error_catalog.py --check` |
 | 兼容策略 | `0.y.z` 语义 + 进入 1.0 的三条门槛 + 漂移三步 | [`API-COMPATIBILITY-POLICY.md`](API-COMPATIBILITY-POLICY.md) |
 
@@ -24,6 +24,9 @@ cargo run --offline -q -p api-inventory --bin rp-api -- inventory \
   --json docs/api/api-inventory.json --markdown docs/api/API-INVENTORY.md    # 更新仓库内副本
 cargo run --offline -q -p api-inventory --bin rp-api -- inventory --require-license  # 许可证门禁
 cargo run --offline -q -p api-inventory --bin rp-api -- snapshot --check docs/api/public-api-baseline.txt
+cargo run --offline -q -p api-inventory --bin rp-api -- platform          # 平台矩阵人读表
+cargo run --offline -q -p api-inventory --bin rp-api -- platform --check docs/api/platform-matrix.json
+cargo run --offline -q -p api-inventory --bin rp-api -- platform --markdown docs/api/PLATFORM-MATRIX.md
 ```
 
 ## 本页**没有**解决的
@@ -35,5 +38,10 @@ cargo run --offline -q -p api-inventory --bin rp-api -- snapshot --check docs/ap
 2. **`stability = experimental` 覆盖全仓**：4 个承诺包也是 `experimental`。真正进入
    `stable` 需要先有"破坏性变更会被消费者发现"的机制——baseline 只盯签名，盯不住
    语义变化。这条门槛写在 `API-COMPATIBILITY-POLICY.md` §2 第 2 条。
-3. **平台矩阵只有 Linux x86_64**：macOS/Windows/aarch64 没有实跑记录，也没有 CI。
-   不写进支持面是有意的（`SUPPORT-AND-UNSUPPORTED.md` §1.1 结尾）。
+3. **平台矩阵：声明面已机器化，运行面还没有。** `rp-api platform` 现在把「代码里有哪些
+   平台条件分支」变成一个可 diff 的基线（新增分支 = PLATFORM-NEW 红，退役 = PLATFORM-STALE 红），
+   所以「悄悄多一个没人测过的 `#[cfg(windows)]`」已经能被拦住。
+   **仍然缺的是运行面**：CI 10 个 job 全在 `ubuntu-latest`，macOS/Windows/aarch64 没有
+   实跑记录——矩阵能告诉你「哪些分支存在」，不能告诉你「它们跑过」。
+   不把 macOS/Windows 写进支持面是有意的（`SUPPORT-AND-UNSUPPORTED.md` §1.1 结尾）；
+   加 self-hosted runner 是下一步，不是本轮的谎。

@@ -7,6 +7,10 @@
 //! rp-api snapshot --write docs/api/public-api-baseline.txt
 //! rp-api snapshot --check docs/api/public-api-baseline.txt   # 漂移 exit 1，基线缺失 exit 2
 //! rp-api snapshot --all                             # 基线覆盖全仓 crate
+//! rp-api platform                                   # 打印平台矩阵表
+//! rp-api platform --markdown docs/api/PLATFORM-MATRIX.md
+//! rp-api platform --write docs/api/platform-matrix.json      # 重写基线（需评审）
+//! rp-api platform --check docs/api/platform-matrix.json      # 漂移 exit 1
 //! ```
 //!
 //! 退出码：0 = 一致/写入成功；1 = 公共面漂移；2 = 基线缺失或参数错误。
@@ -14,6 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use api_inventory::platform;
 use api_inventory::snapshot::{declaration_lines, DEFAULT_CRATES};
 use api_inventory::{build, check, collect, render_json, render_markdown, render_table};
 
@@ -21,10 +26,13 @@ const USAGE: &str = "\
 usage: rp-api inventory [--json PATH] [--markdown PATH] [--root DIR]
        rp-api inventory [--json PATH] [--markdown PATH] [--require-license]
        rp-api snapshot  [--write PATH | --check PATH] [--all] [--root DIR]
+       rp-api platform  [--write PATH | --check PATH] [--markdown PATH] [--root DIR]
 
 inventory  逐 crate 公共面清单（public items / features / 依赖 / MSRV / stability）
 snapshot   公共 API 签名基线：把每个 pub 声明折成一行后比对
            --write 写基线；--check 比对（漂移 exit 1）；--all 覆盖全仓 crate
+platform   A3 平台矩阵：扫 crates/*/{src,tests} 的 cfg 平台条件，--write 写基线、--check 比对
+           --markdown 出人读表、--json 出机器可读（含行号）
 --require-license inventory 时缺 license 的 crate 即红（A3 门禁）
 --root DIR 仓库根（缺省为当前目录向上找带 [workspace] 的 Cargo.toml）
 
@@ -106,6 +114,18 @@ fn main() -> ExitCode {
         idx += 1;
     }
     let root = repo_root(root_arg.as_deref());
+
+    // `platform` 只扫 `cfg` 行，不需要 inventory（40 crate 全量解析要 ~20s）。
+    // 之前无条件 `collect` 会让 `rp-api platform` 在 CI 里白等半分钟。
+    if args[0] == "platform" {
+        return run_platform(
+            &root,
+            md_out.as_deref(),
+            json_out.as_deref(),
+            write.as_deref(),
+            check_path.as_deref(),
+        );
+    }
     let inv = collect(&root);
 
     match args[0].as_str() {
@@ -221,4 +241,109 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `platform` 子命令：A3 平台矩阵。单独成函数是因为它**不需要 inventory**
+/// （全量 inventory 要遍历 40 个 crate、约 20 秒；平台矩阵只扫 `cfg` 行）。
+fn run_platform(
+    root: &Path,
+    md_out: Option<&str>,
+    json_out: Option<&str>,
+    write: Option<&str>,
+    check_path: Option<&str>,
+) -> ExitCode {
+    let report = platform::scan(root);
+    if let Some(path) = json_out {
+        let target = resolve(root, path);
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match serde_json::to_string_pretty(&report) {
+            Ok(text) => {
+                if std::fs::write(&target, text + "\n").is_err() {
+                    eprintln!("error: cannot write {path}");
+                    return ExitCode::from(2);
+                }
+                println!("wrote {path}");
+            }
+            Err(err) => {
+                eprintln!("error: cannot serialize report: {err}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if let Some(path) = md_out {
+        let target = resolve(root, path);
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::write(&target, platform::render_markdown(&report)).is_err() {
+            eprintln!("error: cannot write {path}");
+            return ExitCode::from(2);
+        }
+        println!("wrote {path}");
+    }
+    if let Some(path) = write {
+        let target = resolve(root, path);
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let baseline = platform::Baseline::from_report(&report);
+        let text = match serde_json::to_string_pretty(&baseline) {
+            Ok(text) => text + "\n",
+            Err(err) => {
+                eprintln!("error: cannot serialize baseline: {err}");
+                return ExitCode::from(2);
+            }
+        };
+        if std::fs::write(&target, text).is_err() {
+            eprintln!("error: cannot write {path}");
+            return ExitCode::from(2);
+        }
+        println!(
+            "wrote {path} ({} crates, {} platform hits)",
+            report.matrix.len(),
+            report.hits.len()
+        );
+        return ExitCode::SUCCESS;
+    }
+    if let Some(path) = check_path {
+        let resolved = resolve(root, path);
+        let baseline = match platform::Baseline::load(&resolved) {
+            Ok(b) => b,
+            Err(msg) => {
+                eprintln!("{msg}");
+                return ExitCode::from(2);
+            }
+        };
+        let drift = platform::diff(report, &baseline);
+        if drift.is_clean() {
+            println!(
+                "platform matrix OK ({} crates, {} hits)",
+                drift.report.matrix.len(),
+                drift.report.hits.len()
+            );
+            return ExitCode::SUCCESS;
+        }
+        for (krate, axis) in &drift.added {
+            println!("PLATFORM-NEW   {krate}  {axis}");
+        }
+        for (krate, axis) in &drift.removed {
+            println!("PLATFORM-STALE {krate}  {axis}");
+        }
+        println!(
+            "platform matrix drift: {} new, {} stale ({} crates scanned)",
+            drift.added.len(),
+            drift.removed.len(),
+            drift.report.scanned_crates
+        );
+        return ExitCode::from(1);
+    }
+    // 无参数：打一张人读表（stdout，便于 CI 日志里直接看）。
+    // 已经用 `--json` / `--markdown` 落盘时不再往 stdout 喷一遍表格，
+    // 免得脚本化调用要额外剥掉十几行 Markdown。
+    if json_out.is_none() && md_out.is_none() {
+        print!("{}", platform::render_markdown(&report));
+    }
+    ExitCode::SUCCESS
 }
