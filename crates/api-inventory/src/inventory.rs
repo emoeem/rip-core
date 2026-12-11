@@ -141,7 +141,7 @@ pub fn scan_crate(manifest: &Path, root: &Path, inherited: &BTreeMap<String, Str
         // 或者**完全不写**该字段（Cargo 里不自动继承，但仓库的意图是"跟 workspace
         // 走"）。A3 之前这里的 license 列全是 `-`，就是因为 34 个 crate 谁都没写
         // license 也没人写 `.workspace = true`——于是"没声明"被读成了"没许可证"。
-        let absent = pkg.get(field).is_none();
+        let absent = !pkg.contains_key(field);
         let explicit_inherit = pkg.get(field).map(String::as_str) == Some("<workspace>");
         if explicit_inherit || (absent && inherited.contains_key(field)) {
             if let Some(value) = inherited.get(field) {
