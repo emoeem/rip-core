@@ -42,6 +42,18 @@ pub const PLUGIN_SOURCE_PREFIX: &str = "plugin:";
 /// L2 摘要的正文截断长度（字符）。
 const SUMMARY_SNIPPET_CHARS: usize = 200;
 
+/// 预筛回传给 Rust 打分的行数上限（R8 第三轮）。
+///
+/// 前两轮把「扫多少行」压下来了，但高频词仍然要搬整批行：dev-p6.db 的
+/// `knowledge.cve-v5|0.1.0` 有 144 449 条 APPROVED，命中 `cve` 的就是全部
+/// 144 449 行，SQL 侧 80 ms（计数）/ 2 ms（带 LIMIT），真正花掉 2.6 s 的是
+/// 把这 14 万行 `format!` 成 haystack 再逐条打分。
+///
+/// 所以这里给「搬运量」硬上限：SQL 侧按命中词数降序取前 `cap` 行。
+/// `candidates()` 只要 `limit` 条，实际装配里 `limit` 远小于这个数，
+/// 按命中词数降序截断于是不改变前 `limit` 名的构成。
+const PREFILTER_ROW_CAP: usize = 4096;
+
 /// 单插件知识源（pool 只读使用；写面归 plugin-runtime 摄取/审核管道）。
 #[derive(Clone)]
 pub struct PluginSource {
@@ -131,11 +143,15 @@ impl PluginSource {
     }
 
     /// 审核通过条目（kind/item_key/标题/描述/正文/哈希/版本/URL）。
+    ///
+    /// `cap` 是回传行数上限（`usize::MAX` = 不限）。截断只发生在「命中词数
+    /// 降序」之后的尾部，见 [`PREFILTER_ROW_CAP`]。
     #[allow(clippy::type_complexity)]
     fn approved_entries(
         &self,
         active_version: &str,
         terms: &[String],
+        cap: usize,
     ) -> DbResult<
         Vec<(
             String,
@@ -203,6 +219,8 @@ impl PluginSource {
             let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::with_capacity(terms.len() * 2 + 2);
             params.push(Box::new(self.plugin_id.clone()));
             params.push(Box::new(active_version.to_string()));
+            // 命中词数表达式（多词时既当门槛也当排序键）。
+            let mut hit_sum: Option<String> = None;
             if !terms.is_empty() {
                 // 每个词一条「命中」表达式（0/1），后续既用于 OR（单词查询）
                 // 也用于「命中词数 >= 门槛」的多词预筛。
@@ -236,18 +254,26 @@ impl PluginSource {
                 let minimum = terms.len().min(2);
                 if minimum <= 1 {
                     sql.push_str(&format!(" AND ({})", clauses.join(" OR ")));
+                    hit_sum = Some(format!("(CASE WHEN {} THEN 1 ELSE 0 END)", clauses[0]));
                 } else {
                     let counted: Vec<String> = clauses
                         .iter()
                         .map(|c| format!("(CASE WHEN {c} THEN 1 ELSE 0 END)"))
                         .collect();
-                    sql.push_str(&format!(
-                        " AND ({}) >= {minimum}",
-                        counted.join(" + ")
-                    ));
+                    let sum = counted.join(" + ");
+                    sql.push_str(&format!(" AND ({sum}) >= {minimum}"));
+                    hit_sum = Some(sum);
                 }
             }
-            sql.push_str(" ORDER BY entry_kind, item_key");
+            // R8 第三轮：命中词多的排前面，再按稳定键兜底。截断点落在
+            // 「命中词数相同时」的尾部，靠 `entry_kind, item_key` 保证确定。
+            match &hit_sum {
+                Some(sum) => sql.push_str(&format!(" ORDER BY ({sum}) DESC, entry_kind, item_key")),
+                None => sql.push_str(" ORDER BY entry_kind, item_key"),
+            }
+            if cap != usize::MAX {
+                sql.push_str(&format!(" LIMIT {cap}"));
+            }
             let mut stmt = c.prepare(&sql)?;
             let bound: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
             let rows = stmt
@@ -302,8 +328,10 @@ impl ContextSource for PluginSource {
         if keywords.is_empty() {
             return Ok(Vec::new());
         }
+        // 上限不得低于调用方真正要的条数（否则截断会吃掉合法结果）。
+        let cap = PREFILTER_ROW_CAP.max(limit);
         let entries = self
-            .approved_entries(&active_version, &keywords)
+            .approved_entries(&active_version, &keywords, cap)
             .map_err(|e| ContextBrokerError::Source {
                 source: self.source_id.to_string(),
                 reason: e.to_string(),
@@ -769,7 +797,7 @@ mod tests {
         let q = query("Apache Struts RCE");
         let terms = crate::score::relevance_terms(&q.text_normalized);
         let prefiltered: Vec<String> = src
-            .approved_entries("0.1.0", &terms)
+            .approved_entries("0.1.0", &terms, usize::MAX)
             .unwrap()
             .into_iter()
             .map(|r| r.1)
@@ -818,7 +846,7 @@ mod tests {
         let q2 = query("zzalpha zzbeta zzgamma");
         let terms2 = crate::score::relevance_terms(&q2.text_normalized);
         let pre2: Vec<String> = src
-            .approved_entries("0.1.0", &terms2)
+            .approved_entries("0.1.0", &terms2, usize::MAX)
             .unwrap()
             .into_iter()
             .map(|r| r.1)
@@ -925,7 +953,7 @@ mod tests {
         let src = PluginSource::new(pool, "sup");
         let terms = vec!["kingdee".to_string(), "泄露".to_string()];
         let got: Vec<String> = src
-            .approved_entries("0.1.0", &terms)
+            .approved_entries("0.1.0", &terms, usize::MAX)
             .unwrap()
             .into_iter()
             .map(|r| r.1)
@@ -938,11 +966,74 @@ mod tests {
         // 负控（同一次运行内）：单词语查询没有门槛，两条都得回来 —— 证明
         // only-kingdee 确实在库里，上面的缺失来自门槛而不是没入库。
         let single: Vec<String> = src
-            .approved_entries("0.1.0", &["kingdee".to_string()])
+            .approved_entries("0.1.0", &["kingdee".to_string()], usize::MAX)
             .unwrap()
             .into_iter()
             .map(|r| r.1)
             .collect();
         assert_eq!(single.len(), 2, "{single:?}");
+    }
+
+    /// **截断只砍低命中行**（R8 第三轮 `PREFILTER_ROW_CAP` 的安全性判据）。
+    ///
+    /// 上限是唯一一处**有意**收窄召回的地方：`PREFILTER_ROW_CAP` 之后的行不
+    /// 再进 Rust 打分。它安全的前提是「排序键 = 命中词数降序」，所以高命中的
+    /// 条目永远在截断点之前，不论它的 `item_key` 字母序排得多靠后。
+    ///
+    /// 这条用例把那个前提直接钉住：200 条沾 2 词的行（键名 `a000`…`a199`，
+    /// 字母序全在前面）+ 1 条沾 3 词但键名 `zzz-last` 的行，`cap=1` 必须只回
+    /// `zzz-last`。若排序键退回 `entry_kind, item_key`，这里会回 `a000` —— 当场红。
+    #[test]
+    fn row_cap_keeps_the_highest_hit_rows() {
+        let pool = memory_pool();
+        seed(&pool);
+        for i in 0..200 {
+            insert_entry(
+                &pool,
+                "cap",
+                "catalog_entry",
+                &format!("a{i:03}"),
+                "Kingdee leak 端口",
+                "kingdee leak eas",
+                "APPROVED",
+            );
+        }
+        insert_entry(
+            &pool,
+            "cap",
+            "catalog_entry",
+            "zzz-last",
+            "Kingdee leak highrisk",
+            "kingdee leak highrisk 事件",
+            "APPROVED",
+        );
+        let src = PluginSource::new(pool.clone(), "cap");
+        let terms = vec![
+            "kingdee".to_string(),
+            "leak".to_string(),
+            "highrisk".to_string(),
+        ];
+
+        let capped: Vec<String> = src
+            .approved_entries("0.1.0", &terms, 1)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.1)
+            .collect();
+        assert_eq!(
+            capped,
+            vec!["zzz-last".to_string()],
+            "截断必须保留命中词最多的行，而不是字母序最靠前的"
+        );
+
+        // 负控（同一次运行内）：不限上限时 201 条都在，证明 200 条确实入库，
+        // 上面的 len==1 来自 cap 而不是数据缺失。
+        let uncapped = src.approved_entries("0.1.0", &terms, usize::MAX).unwrap();
+        assert_eq!(uncapped.len(), 201, "两条词门槛都过，201 条都该回来");
+        assert_eq!(
+            uncapped.first().map(|r| r.1.as_str()),
+            Some("zzz-last"),
+            "排序键必须是命中词数降序"
+        );
     }
 }

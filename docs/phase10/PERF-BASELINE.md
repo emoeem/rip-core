@@ -76,6 +76,32 @@ dashboard 静态副本：docs/phase10/perf-baseline/autoresearch-dashboard.html�
 | 基准载具 | crates/context-broker/tests/assemble_bench.rs、crates/runtime-gateway/tests/multi_runner_failover.rs（bench_dispatch_latency） | `#[ignore]`，本地执行 |
 | 冻结基准 | `.auto/measure.sh` | 2 条 cargo test 原文，批次内不修改 |
 
+## 五点五、插件知识源冷查询（R8 专项，真实库口径）
+
+上面第二节的 `assemble_ms` 用 Mock 源，量不到「真实插件库 14 万条」的扫描成本；这一节单独记 R8 的数字，载具是 `crates/context-broker/tests/plugin_source_bench.rs`（`#[ignore]`，`RIP_BENCH_DB` 指定库）。
+
+数据面：`migrations/dev-p6.db`（462 MB；`knowledge.cve-v5|0.1.0` = 144 449 条 APPROVED）。
+
+复跑命令：
+
+~~~bash
+cd /media/emo/code/pensting/rip-core
+RIP_BENCH_DB=$PWD/migrations/dev-p6.db \
+  cargo test --offline -p context-broker --test plugin_source_bench -- --ignored --nocapture
+~~~
+
+R8 第三轮（`PREFILTER_ROW_CAP = 4096`，SQL 侧按命中词数降序截断）同机 A/B，每查询 n=5 取中位数：
+
+| 查询 | 改前 `candidates_ms` | 改后 | 倍数 | 说明 |
+| --- | --- | --- | --- | --- |
+| `cve` | 2388.7 | **210.9** | **11.3×** | 命中 144 449 行，原来要把 14 万行 `format!` 进 Rust 打分；现在 SQL 侧按命中词数排序取前 4096 行 |
+| `sql injection` | 609.3 | 561.2 | 1.09× | 命中面本来就窄（门槛已挡掉大部分），截断没到边 |
+| `kingdee` | 275.6 | 265.2 | 1.04× | 同上 |
+
+召回安全（不是靠人眼看数字）：`sql_prefilter_is_superset_of_relevance_scoring`（打分命中 ⇒ 预筛必有）、`multi_term_prefilter_applies_the_scoring_minimum`（多词门槛与打分同口径）、`row_cap_keeps_the_highest_hit_rows`（**新增**：201 条构造数据里唯一的高命中行键名排在字母序最后，`cap=1` 必须只回它；排序键退回 `entry_kind, item_key` 会当场红）。
+
+剩余口径：截断是**有意的召回上限**，但不会低于调用方要的条数——`candidates()` 用 `cap = PREFILTER_ROW_CAP.max(limit)`，即「至少 4096，且不少于 `limit`」。所以只有当查询命中 > `max(4096, limit)` 行时才会丢尾部，丢的部分按 SQL 命中词数降序排在后面（打分上大概率也是低分），并在有序键上确定。
+
 ## 六、已知限制（坏消息必写）
 
 1. 进程内 debug profile 测量：数值含 debug 未优化开销（无 --release），绝对值偏大；不回归门只做同口径相对比较，受此影响有限，但不可对外当绝对性能数字引用。
