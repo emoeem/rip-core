@@ -165,3 +165,5 @@ $ git status --short
 | ID | 能力 | 状态 | 证据（本轮实跑） | 缺口 |
 |---|---|---|---|---|
 | P12-1 | 备份恢复演练：主库被毁后只用归档回到可查询状态 | 通过（本机） | `rp-admin drill-backup`（`crates/database/src/bin/rp-admin.rs` 的 `drill_backup()`）：备份 → 校验归档 → 落地基线 → **主文件覆盖成垃圾字节 + 删侧车** → 恢复 → `integrity_check`/`user_version`/表数三方对账。三跑：v1/17 表 6ms、v40/86 表 6ms、+200MiB/87 表 `restore_ms 403`；三次均 `integrity ok`、`user_version` 一致、`ok true`。单测 2 条（正常路径 + 归档截断负控）；CI 加演练步骤并断言五项。详见 `docs/phase10/BACKUP-DRILL-EVIDENCE.md` | 跨机恢复、异地副本、RPO 实测、>10 GiB 大库、PG 侧均未验证；在线恢复明确不支持（已写进 `SUPPORT-AND-UNSUPPORTED.md`） |
+
+| P12-2 | 资源级 workspace 授权（R3 方案 A 第一步） | 通过（本机） | `migrations/041_resource_scope.sql`（多对多授权表 + `ix_resource_scope_workspace`）；`crates/database/src/resource_scope.rs` 七个 API；`cargo test -p database --lib resource_scope` 5 passed（fail-closed 默认/幂等授权不改首个授权人/多 workspace + 分页/撤销/空标识拒绝/过滤片段真实查询只放行本 workspace）；链尾 40→41，四处硬编码链尾断言同步，`cargo test -p database` 全绿 | 检索层（search-engine / plugin-runtime）尚未消费 `visible_filter_sql`，属 A 的第二步；索引侧真值来源另立设计任务 |

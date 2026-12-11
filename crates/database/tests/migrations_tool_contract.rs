@@ -158,8 +158,9 @@ fn p1_3_migrate_twice_no_diff_on_dev_copy() {
             (38, "_context_workspace_scope".to_string()),
             (39, "_memory_plane".to_string()),
             (40, "_context_fold".to_string()),
+            (41, "_resource_scope".to_string()),
         ],
-        "first run must apply exactly 001..040"
+        "first run must apply exactly 001..041"
     );
 
     let dump1 = schema_dump(&pool);

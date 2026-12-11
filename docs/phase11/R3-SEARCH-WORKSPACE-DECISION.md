@@ -61,3 +61,31 @@
 - 若选 A：`shared` 条目的可见性由谁治理（谁能把条目设成 shared）；
 - 若选 B：能否接受 `resource` 主键语义变更带来的迁移不可逆；
 - 若选 C：是否需要同步修改矩阵 §2 的 R3 判定（从「部分」改为「按设计不支持」）。
+
+---
+
+## 决议（2026-12-11，产品/用户选择：**A**）
+
+**A 已落地第一步**：`migrations/041_resource_scope.sql` + `crates/database/src/resource_scope.rs`。
+
+- 表：`resource_scope(resource_id TEXT, workspace_id TEXT, granted_at, granted_by, PRIMARY KEY(resource_id, workspace_id))`，
+  索引 `ix_resource_scope_workspace(workspace_id, resource_id)`。
+- 语义 fail-closed：**没有行 = 不可见**；历史资源**不回填**（回填就是把全部存量塞进
+  `default`，正是本方案要避免的假隔离）。
+- Rust API：`grant / revoke / is_visible / workspaces_of / resources_in / visible_count /
+  visible_filter_sql`。空标识（`""` 或全空白）一律 `DbError::Validation` 拒绝，避免
+  「空字符串 = 全部」的反向默认。
+- 单测 5 条（`cargo test -p database --lib resource_scope`）：fail-closed 默认、幂等授权
+  不改写首个授权人、多 workspace 归属与分页、撤销、空标识拒绝、以及过滤片段在真实查询里
+  只放行本 workspace 资源。
+- 迁移链尾 40 → 41，`LATEST_MIGRATION_VERSION` 单点更新；四处硬编码链尾断言已同步
+  （`migrations_agent_data_plane` / `migrations_context_broker` / `migrations_runtime_node` /
+  `migrations_tool_contract`）。`cargo test -p database` 全绿。
+
+**还没做的（A 的第二步，刻意留后）**：检索层消费。`crates/search-engine` 与
+`crates/plugin-runtime` 目前仍没有 workspace 概念，`visible_filter_sql("d.resource_id")`
+是给它们准备的接入点；索引侧真值来源（`resource` 表要不要有 workspace 维度、还是维持
+「资源全局 + 授权表」）需要单独一条设计任务，不在本次决议范围内。
+
+**为什么不是 B**：实测 `search_index_doc` 36 列无 workspace、数据源 `resource` 表亦无
+workspace 列，B 只会产出恒为 `default` 的假标签——假隔离比无隔离更难被发现。

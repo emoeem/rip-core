@@ -1461,3 +1461,19 @@ cd /media/emo/code/pensting/rip-core && git push origin main
 - 文档：`docs/phase10/BACKUP-DRILL-EVIDENCE.md`（含 §4「这次没覆盖什么」），
   `SUPPORT-AND-UNSUPPORTED.md` 增「恢复期在线写入 不支持」，
   矩阵新增 §9 P12-1。
+
+## 第六批增量（2026-12-11）：R3 方案 A 第一步（资源级 workspace 授权）
+
+- 决策：R3 剩余按 **A** 走（用户选择 1A）——先建关系表 + Rust 读写 API，索引侧真值来源
+  单列后续任务；B（给 `search_index_doc` 加列）实测只会产生恒为 `default` 的假标签，否决。
+- 新增 `migrations/041_resource_scope.sql`：`resource_scope(resource_id, workspace_id,
+  granted_at, granted_by)`，PK 双列 + `ix_resource_scope_workspace`。历史资源**不回填**，
+  未 grant 即不可见（fail-closed）。
+- 新增 `crates/database/src/resource_scope.rs`：`grant / revoke / is_visible /
+  workspaces_of / resources_in / visible_count / visible_filter_sql`；空标识 `Validation` 拒绝。
+- 迁移链尾 40 → 41：`LATEST_MIGRATION_VERSION` 单点改；`migrations_agent_data_plane` /
+  `migrations_context_broker` / `migrations_runtime_node` / `migrations_tool_contract` 四处
+  硬编码链尾断言同步（这几处是**有意**保留的显式清单，链尾一动就必须一起改）。
+- 实跑：`cargo test -p database` 全绿（含 5 条 resource_scope 单测）；`cargo test -p
+  agent-engine --test migration_idempotent --test migration_dev_copy_p7_3` 通过；
+  `cargo test -p context-broker` 通过。
