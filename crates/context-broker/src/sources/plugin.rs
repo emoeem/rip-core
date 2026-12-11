@@ -152,13 +152,19 @@ impl PluginSource {
         // 再逐条 format! 出 haystack 打分。dev-p6.db 里 knowledge.cve-v5 有 144 449
         // 条、body 合计 29 MB，于是单次 assemble 有 3.24 s 花在这个源上（占 97%）。
         //
-        // 改法：把"是否可能命中"下沉到 SQL 里用 instr() 预筛，且只取 body 的前
-        // SUMMARY_SNIPPET_CHARS 个字符（打分只用这么多，取全文是白搬）。
-        // **预筛必须是 [`crate::score::relevance_score`] 的超集**，否则会丢召回：
-        // 后者按 coverage_tokens 分词命中，词一旦命中必然是该词作为子串出现，
-        // 所以"任一查询词是 haystack 的子串"是它的超集；两侧都 lower()，而
-        // coverage_tokens 也是小写口径，故不引入大小写偏差。最终相关性仍由
-        // Rust 侧同一函数判定，这里只负责少搬数据。
+        // 两级预筛，都必须保持「[`crate::score::relevance_score`] 的超集」：
+        // 1. 首选 044 迁移建的 `knowledge_source_entry_fts`（contentless trigram
+        //    FTS5，索引列 = 打分用的 haystack 四段）。trigram 支持任意子串，
+        //    与「词是 haystack 子串」口径天然一致，实测 dev-p6.db：
+        //      kingdee           236.6 ms -> 1.1 ms
+        //      apache+struts     416.0 ms -> 20.4 ms
+        //      sql+injection     421.6 ms -> 73.8 ms
+        //      apache+struts+rce 614.7 ms -> 91.7 ms
+        //    高频词（cve 144 449 行）两者同量级，代价都在搬行，不亏。
+        // 2. 小于 3 个字符的词 trigram 索引不到（实测 `"端口"` MATCH 0 行而
+        //    instr 命中 10 行），这类词**逐词回退**到 instr 子句；索引表不
+        //    存在（老库未迁移 044）时整条查询回退 instr，行为与 R8 首版一致。
+        // 最终相关性仍由 Rust 侧同一函数判定，这里只负责少搬数据。
         self.pool.with_conn(|c| -> rusqlite::Result<Vec<(String, String, String, Option<String>, String, String, String, Option<String>)>> {
             let exists: Option<String> = c
                 .query_row(
@@ -170,6 +176,14 @@ impl PluginSource {
             if exists.is_none() {
                 return Ok(Vec::new());
             }
+            let fts_ready: bool = c
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_source_entry_fts'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()?
+                .is_some();
             // 打分用的 haystack = item_key + title + description + body 前 N 字符。
             // 逐列 instr 而不是先拼一个大字符串：拼串要为每行分配一次，14 万行就是
             // 14 万次分配；逐列还能短路（前面的列命中就不再算后面的）。逐列命中
@@ -186,28 +200,58 @@ impl PluginSource {
                  FROM knowledge_source_entry
                  WHERE plugin_id = ?1 AND plugin_version = ?2 AND review_status = 'APPROVED'",
             );
+            let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::with_capacity(terms.len() * 2 + 2);
+            params.push(Box::new(self.plugin_id.clone()));
+            params.push(Box::new(active_version.to_string()));
             if !terms.is_empty() {
-                let clauses: Vec<String> = (0..terms.len())
-                    .map(|i| {
-                        let any: Vec<String> =
-                            cols.iter().map(|c| format!("instr({c}, ?{}) > 0", i + 3)).collect();
-                        format!("({})", any.join(" OR "))
-                    })
-                    .collect();
-                sql.push_str(&format!(" AND ({})", clauses.join(" OR ")));
-                sql.push_str(" ORDER BY entry_kind, item_key");
-            } else {
-                sql.push_str(" ORDER BY entry_kind, item_key");
+                // 每个词一条「命中」表达式（0/1），后续既用于 OR（单词查询）
+                // 也用于「命中词数 >= 门槛」的多词预筛。
+                let mut clauses: Vec<String> = Vec::with_capacity(terms.len());
+                let mut next_ordinal = 3usize;
+                for term in terms {
+                    // trigram 至少要 3 个字符才建得出索引项；不足则只能扫。
+                    if fts_ready && term.chars().count() >= 3 {
+                        clauses.push(format!(
+                            "entry_id IN (SELECT rowid FROM knowledge_source_entry_fts
+                              WHERE knowledge_source_entry_fts MATCH ?{next_ordinal})"
+                        ));
+                        // 包一层双引号：词是字面量，不是 FTS 语法（- . : 等会被当算子）。
+                        params.push(Box::new(format!("\"{}\"", term.replace('"', ""))));
+                        next_ordinal += 1;
+                    } else {
+                        let any: Vec<String> = cols
+                            .iter()
+                            .map(|col| format!("instr({col}, ?{next_ordinal}) > 0"))
+                            .collect();
+                        clauses.push(format!("({})", any.join(" OR ")));
+                        params.push(Box::new(term.clone()));
+                        next_ordinal += 1;
+                    }
+                }
+                // 相关性门槛（`crate::score::relevance_score`）要求候选命中
+                // `terms.len().min(2)` 个不同查询词。词元命中必然蕴含子串命中，
+                // 所以「子串命中词数 >= 同一门槛」仍是打分结果的超集；反之只
+                // 要求命中任意一个词会搬来大量注定被打成 0 的行（实测
+                // `sql injection` 15817 行 -> 7379 行，查询 65ms -> 17ms）。
+                let minimum = terms.len().min(2);
+                if minimum <= 1 {
+                    sql.push_str(&format!(" AND ({})", clauses.join(" OR ")));
+                } else {
+                    let counted: Vec<String> = clauses
+                        .iter()
+                        .map(|c| format!("(CASE WHEN {c} THEN 1 ELSE 0 END)"))
+                        .collect();
+                    sql.push_str(&format!(
+                        " AND ({}) >= {minimum}",
+                        counted.join(" + ")
+                    ));
+                }
             }
+            sql.push_str(" ORDER BY entry_kind, item_key");
             let mut stmt = c.prepare(&sql)?;
-            let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(terms.len() + 2);
-            params.push(&self.plugin_id);
-            params.push(&active_version);
-            for t in terms {
-                params.push(t);
-            }
+            let bound: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
             let rows = stmt
-                .query_map(params.as_slice(), |r| {
+                .query_map(bound.as_slice(), |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -836,5 +880,69 @@ mod tests {
         let sources = PluginSource::mount_all(&pool);
         let ids: Vec<&str> = sources.iter().map(|s| s.id()).collect();
         assert_eq!(ids, vec!["plugin:p.x", "plugin:p.y"]);
+    }
+
+    /// **多词预筛必须与打分同一个门槛**（R8 第二轮性能改动的安全性判据）。
+    ///
+    /// 打分要求候选命中 `terms.len().min(2)` 个**不同**词，只沾一个词的条目
+    /// relevance 为 0。若预筛退回「命中任意一个词」（OR），SQL 会搬来大量注定
+    /// 被丢的行——实测 `sql injection` 15817 行降到 7379 行。
+    ///
+    /// 这条用例直接看预筛集，不经 `candidates()`：后者有 Rust 侧
+    /// `relevance == 0 → continue` 兜底，改坏预筛也照样绿（负控实测过）。
+    #[test]
+    fn multi_term_prefilter_applies_the_scoring_minimum() {
+        let pool = memory_pool();
+        seed(&pool);
+        // a：只命中 kingdee；b：命中 kingdee + 泄露；c：两个都不沾。
+        insert_entry(
+            &pool,
+            "sup",
+            "catalog_entry",
+            "only-kingdee",
+            "Kingdee EAS 端口",
+            "kingdee eas 端口 8888",
+            "APPROVED",
+        );
+        insert_entry(
+            &pool,
+            "sup",
+            "catalog_entry",
+            "both-terms",
+            "Kingdee 数据泄露",
+            "kingdee 平台用户数据泄露事件",
+            "APPROVED",
+        );
+        insert_entry(
+            &pool,
+            "sup",
+            "catalog_entry",
+            "neither",
+            "unrelated",
+            "nothing here",
+            "APPROVED",
+        );
+        let src = PluginSource::new(pool, "sup");
+        let terms = vec!["kingdee".to_string(), "泄露".to_string()];
+        let got: Vec<String> = src
+            .approved_entries("0.1.0", &terms)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.1)
+            .collect();
+        assert_eq!(
+            got,
+            vec!["both-terms".to_string()],
+            "只命中一个词的条目必须在 SQL 阶段被门槛挡掉"
+        );
+        // 负控（同一次运行内）：单词语查询没有门槛，两条都得回来 —— 证明
+        // only-kingdee 确实在库里，上面的缺失来自门槛而不是没入库。
+        let single: Vec<String> = src
+            .approved_entries("0.1.0", &["kingdee".to_string()])
+            .unwrap()
+            .into_iter()
+            .map(|r| r.1)
+            .collect();
+        assert_eq!(single.len(), 2, "{single:?}");
     }
 }

@@ -71,6 +71,7 @@ tokio-rustls = { version = "=0.26.6", features = ["logging", "tls12"] }
 # hyper-util/src/client/legacy/connect/mod.rs:335-353 blanket impl）；tower-service
 # 为 hyper/hyper-rustls 既有传递依赖，转正直接声明。
 tower-service = { version = "=0.3.3" }
+tower = { version = "0.5.3", default-features = false, features = ["retry", "limit", "util"] }
 # Body 聚合读（hudsucker::Body 无 read_all helper，经 BodyExt::collect；POC 先例）。
 http-body-util = { workspace = true }
 # 流式 tee 捕获面的 Stream/TryStream trait（hudsucker Body::from_stream 入参；

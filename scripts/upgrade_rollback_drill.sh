@@ -6,8 +6,13 @@
 # 在本机就能真跑，且跑的是真迁移文件、真 rp_server、真备份归档——不是模拟。
 #
 # 形状：
-#   v41 旧库 → 备份(pre.tar) → 升到 v42 → 断言新列在 + 服务 200
+#   v41 旧库 → 备份(pre.tar) → 升到最新（migrations/ 最大编号）→ 断言 042 的新列在 + 服务 200
 #            → 从 pre.tar 回滚 → 断言回到 v41 签名 + 新列不在 + 服务 200
+#
+# 版本号不写死：迁移目录会继续加 043/044，写死 42 的断言在「加了迁移但没改脚本」
+# 时会假红（2026-12-11 实际发生：043_workflow_run_lease 落地后 CI 红）。靶标仍是 042
+# （这条演练要证明「一次真实结构变更能被升级并被回滚」），但「升到哪个版本」
+# 由 migrations/ 现况决定。
 #
 # 退出码：0 全过；1 有断言失败（会打印失败项）。
 set -uo pipefail
@@ -15,6 +20,9 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "${REPO}"
 D="${DRILL_DIR:-target/upgrade-drill}"
 PORT="${DRILL_PORT:-7896}"
 TOKEN="drill-upgrade-$$"
+# 目标版本 = migrations/ 里最大的三位编号（不写死）。
+LAST="$(ls migrations/[0-9][0-9][0-9]_*.sql 2>/dev/null | sed 's#.*/##' | cut -c1-3 | sort -n | tail -1)"
+LAST="$((10#$LAST))"
 rm -rf "$D"; mkdir -p "$D/up-to-041"
 
 ADMIN=target/debug/rp-admin
@@ -60,8 +68,8 @@ echo "== 2. 升级（跑完整 migrations 目录）"
 $ADMIN migrate --db "$D/live.db" --dir migrations >"$D/mig-new.json" 2>&1
 ck "升级命令成功" "0" "$?"
 NEW_SIG="$(sig "$D/live.db")"
-echo "   v42 签名: $NEW_SIG"
-ck "升级后 user_version=42" "42" "$(python3 -c "import json;print(json.loads('''$NEW_SIG''')['user_version'])")"
+echo "   升级后签名: $NEW_SIG（期望 user_version=$LAST）"
+ck "升级后 user_version=$LAST" "$LAST" "$(python3 -c "import json;print(json.loads('''$NEW_SIG''')['user_version'])")"
 python3 - "$D/live.db" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)

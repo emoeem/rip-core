@@ -187,10 +187,14 @@ fn build_broker(flags: &Flags) -> Broker {
         Box::new(ArtifactSource::new(pool.clone())),
     ];
     if flags.plugin_db.is_file() {
+        // R8：插件库是**只读**消费面。原来 max_connections 写死 1，导致 c≥4 时
+        // 四个线程在连接池里排队，吞吐饱和在 ~1.9 req/s（实测 c=1 与 c=4 同为
+        // 1.9，加并发完全不涨）。只读连接之间没有写冲突，SQLite 允许多个
+        // SHARED 锁并存，因此这里放开到 4（与 load 默认并发同量级）。
         match Pool::open(PoolConfig {
             path: DbPath::File(flags.plugin_db.clone()),
             readonly: true,
-            max_connections: 1,
+            max_connections: 4,
             busy_timeout: Duration::from_secs(5),
         }) {
             Ok(plugin_pool) => {

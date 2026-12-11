@@ -5102,6 +5102,7 @@ dependencies = [
  "tokio-rustls",
  "tool-engine",
  "tool-registry",
+ "tower",
  "tower-service",
  "tracing",
  "tracing-subscriber",

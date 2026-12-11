@@ -38,6 +38,25 @@
 用真迁移文件跑到 041。这样"升级"这一步跑的是同一个执行器、同一批文件，只是
 目录不同——不会出现"演练用的迁移器和生产的不是同一个"。
 
+## 2.1 版本号不写死（2026-12-11 修）
+
+断言原来是 `ck "升级后 user_version=42" "42" ...`。`043_workflow_run_lease.sql`
+落地后，跑完整 `migrations/` 会到 43，这条断言就成了**假红**：CI 里
+「升级/回滚演练（E10 D1）」连续两轮失败（run `48769933811` / `48773250339`），
+而升级与回滚本身全部 PASS。
+
+改法：目标版本由目录现况算出来，靶标仍是 042 那次真实结构变更。
+
+```bash
+LAST="$(ls migrations/[0-9][0-9][0-9]_*.sql | sed 's#.*/##' | cut -c1-3 | sort -n | tail -1)"
+LAST="$((10#$LAST))"
+ck "升级后 user_version=$LAST" "$LAST" "..."
+```
+
+判据没变松：仍然要求「升级把库推到迁移目录的最大编号」，只是把常量换成了
+目录事实。同一类问题在 `rollout_drill.sh` 的种子库上也踩过一次（见
+`docs/operations/ROLLOUT-DRILL.md`），凡是「写死迁移编号」的断言都会这样烂。
+
 ## 3. 实测（2026-12-11，本机）
 
 ```
@@ -48,8 +67,8 @@
 [PASS] 备份归档产出
 [PASS] 归档自校验通过
 == 2. 升级
-   v42 签名: {...,"api_key_cols":[... "expires_at" ...],"user_version":42}
-[PASS] 升级后 user_version=42
+   升级后签名: {...,"api_key_cols":[... "expires_at" ...],"user_version":43}
+[PASS] 升级后 user_version=43
 [PASS] 042 的 expires_at 列与索引在场
 [PASS] 042 变更落地
 == 3. 升级后服务可用
