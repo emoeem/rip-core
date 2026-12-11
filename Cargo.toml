@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/domain",
+    "crates/error-codes",
     "crates/database",
     "crates/audit-engine",
     "crates/resource-engine",

@@ -150,10 +150,10 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ github.event.repository.name }}-${{ hashFiles('Cargo.lock') }}
 
-      - name: 四道硬门禁（契约 + 依赖方向 + 单模块独立构建 + 命名规范）
+      - name: 硬门禁（契约 + 依赖方向 + 单模块独立构建 + 命名规范 + 错误码表一致性）
         # REQ-2026-001-06 统一编排器：串接 F2 的 check_contracts（门禁①）、
         # F4 的 arch_dep_check.py（门禁②）、逐模块 cargo build+test（门禁③）、
-        # ADR-001 的 naming_check.py（门禁④）。
+        # ADR-001 的 naming_check.py（门禁④）、A3 的 generate_error_catalog.py --check（门禁⑥）。
         # 任一失败即退出码非 0，阻止合并。定位信息（契约条目 / 违规边 file:line）
         # 由上游检查器透传，见 scripts/verify_gates.py。
         # 门禁②的判据文档见 docs/architecture-3.0/audit-f4/README.md §2；
@@ -276,6 +276,9 @@ jobs:
 
       - name: F2 知识数据归属扫描回归
         run: python3 scripts/tests/test_f2_contract_check.py
+
+      - name: 跨 crate 错误码表回归（A3：生成/一致性/负控）
+        run: python3 scripts/tests/test_error_catalog.py
 
       - name: Core 编译期资产闭包检查
         run: python3 scripts/core_compile_asset_audit.py

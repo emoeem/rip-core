@@ -1,0 +1,15 @@
+[package]
+name = "error-codes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "RIP 跨 crate 统一错误码表（A3）：码空间 rip.<域>.<枚举>.<变体> + 类别/可重试语义 + 与源码一致性门禁"
+publish = false
+
+[[bin]]
+name = "rp-error-codes"
+path = "src/bin/rp-error-codes.rs"
+
+[dependencies]
+serde_json = "1.0"

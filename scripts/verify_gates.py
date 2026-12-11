@@ -8,6 +8,10 @@
   门禁③ 单模块可独立构建与独立测试 —— 对指定的 L1/L2 模块逐 `cargo build/test -p <crate>`。
   门禁④ 命名规范（ADR-001）—— `scripts/naming_check.py`：crate/bin/manifest 三层命名。
 
+门禁⑥ 跨 crate 错误码表一致性（A3）—— `scripts/generate_error_catalog.py --check`：
+  真源是源码里的 `pub enum *Error`，码表是生成物；不一致即失败（禁止手工漂移）。
+  这条门禁是默认集的一部分（纯静态、无编译、不改文件）。
+
 第五道门禁（显式触发，默认不跑）：
   门禁⑤ 文档结构规范（IA 十四条）—— 复用 `scripts/rip_doc_ia_check.py`。
   默认检查对象只限三份对外交付文档（docs/RIP-DOC-IA-SPEC.md:3 的适用对象）；
@@ -142,6 +146,17 @@ def gate_naming(cwd: Path, env: dict) -> GateResult:
     return GateResult(4, "命名规范", code == 0, code, out, findings)
 
 
+def gate_error_catalog(cwd: Path, env: dict) -> GateResult:
+    """门禁⑥：跨 crate 统一错误码表与源码一致（A3）。"""
+    script = cwd / "scripts" / "generate_error_catalog.py"
+    if not script.exists():
+        return GateResult(6, "错误码表一致性", False, 2, "",
+                          ["scripts/generate_error_catalog.py 缺失（A3 交付物未合入）"])
+    code, out = run(["python3", str(script), "--check"], cwd, env)
+    findings = [l.strip() for l in out.splitlines() if l.strip().startswith("[")]
+    return GateResult(6, "错误码表一致性", code == 0, code, out, findings)
+
+
 def gate_independent_build(cwd: Path, env: dict, modules: tuple[str, ...]) -> GateResult:
     """门禁③：单模块可独立构建与独立测试。逐模块 build + test。"""
     failures: list[str] = []
@@ -220,8 +235,8 @@ def gate_doc_ia(cwd: Path, env: dict, files: tuple[str, ...]) -> GateResult:
 def main() -> int:
     ap = argparse.ArgumentParser(description="F6 硬门禁统一编排器（契约/依赖方向/独立构建/命名规范/文档结构）")
     ap.add_argument("--json", action="store_true", help="机器可读输出")
-    ap.add_argument("--gate", type=int, choices=[1, 2, 3, 4, 5], help="只跑指定门禁（默认 1-4；5 需显式指定）")
-    ap.add_argument("--with-ia", action="store_true", help="默认门禁 1-4 之外追加门禁⑤（文档结构规范）")
+    ap.add_argument("--gate", type=int, choices=[1, 2, 3, 4, 5, 6], help="只跑指定门禁（默认 1-4+6；5 需显式指定）")
+    ap.add_argument("--with-ia", action="store_true", help="默认门禁 1-4+6 之外追加门禁⑤（文档结构规范）")
     ap.add_argument("--ia-files", nargs="+", default=list(DEFAULT_IA_FILES),
                     help="门禁⑤检查对象（默认三份对外交付文档）")
     ap.add_argument("--modules", nargs="+", default=list(DEFAULT_MODULES), help="门禁③覆盖的模块（默认 L1+L2 各一）")
@@ -238,13 +253,14 @@ def main() -> int:
         2: lambda: gate_dep_direction(REPO_ROOT, env),
         3: lambda: gate_independent_build(REPO_ROOT, env, tuple(args.modules)),
         4: lambda: gate_naming(REPO_ROOT, env),
+        6: lambda: gate_error_catalog(REPO_ROOT, env),
         5: lambda: gate_doc_ia(REPO_ROOT, env, tuple(args.ia_files)),
     }
 
     if args.gate:
         selected = [args.gate]
     else:
-        selected = [1, 2, 3, 4] + ([5] if args.with_ia else [])
+        selected = [1, 2, 3, 4, 6] + ([5] if args.with_ia else [])
     results: list[GateResult] = []
     for g in selected:
         results.append(gates[g]())
