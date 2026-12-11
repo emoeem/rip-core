@@ -1224,3 +1224,102 @@ Remaining: P2 per-tool runtime/authorization/Evidence acceptance; P3 source-by-s
 - `native_rust.rs` / `podman_host.rs` 的 Failed/TimedOut/Cancelled 三个匹配臂改为调用上述构造器；`python_worker.rs` 的 TimedOut/Cancelled 同样收敛，其 Failed 臂保留原样——worker 侧 `-32004` 需要把 `Failed` 升格为 `Cancelled` 终态且沿用 worker 原码/retryable，与另两个 adapter 的语义不同，强并会改变行为。
 - 各适配器仍保留自身的 `Err(failure)` 传输层臂，因为码不同（`NATIVE_TRANSPORT_FAILED` / `CONTAINER_TRANSPORT_FAILED` / `WORKER_TRANSPORT_FAILED`）且 summary 文案面向用户不同。
 - 验证：`cargo check -p tool-engine --all-targets` Finished；`cargo clippy -p tool-engine --all-targets -- -D warnings` 干净；`cargo test -p tool-engine` 26 个 suite 全 `ok`（含 runner_conformance 13、python_worker_e2e 10、python_worker_venv_e2e 8、podman_host_e2e 5）；`public_api_snapshot.py --check` OK；`arch_dep_check.py` violations=0。
+
+## E9.1 大文件治理基线（2026-12-11）
+
+计划 §12.1 要求的「可执行基线」落地，只出基线不改生产源码（本批次 0 行 `crates/` 改动）。
+
+### 阈值与判据
+
+- `git ls-files` 全量 tracked 文本源文件按行计数；**warn >= 800 行 / error >= 1500 行**（含等号，绝对阈值，不按现状调高）。
+- 排除第三方：`target/`、`vendor/`、`node_modules/`、`third_party/`、`legacy/`、`sources-snapshot/`、`backups/`。
+- 排除生成物/数据体：`*.lock`、`package-lock.json`、`pnpm-lock.yaml`、`*.min.*`、`*.bak`、`*.m5-applied`、`.utf8`/`.gbk` 词典、`docs/knowledge-governance/` 批次导出、`schemas/sarif/`（官方 SARIF schema）、`docs/api/api-inventory.json`、`integrations/rtis/pocs/INDEX.json` 与全部二进制扩展名。
+- 先做过不排除对照：157 个 error 里 114 个是治理批次 JSON、17 个在 vendored `third_party/` 下——那是口径错，不是治理对象；按上述口径收敛到 23 个。
+
+### error 级清单（23 个，行数见 `docs/phase9/FILE-SIZE-AUDIT.md`）
+
+`apps/server/rp_server.py` 9932、`crates/rtis-kit/src/task.rs` 3851、`web/src/i18n/ui-resources.ts` 3244、`crates/document-router/tests/three_channel_e2e.rs` 2702、`crates/wsw-runtime/src/listener/handler.rs` 2609、`crates/wsw-runtime/src/persist.rs` 2608、`web/src/styles/shell.css` 2400、`crates/agent-engine/src/agent_loop.rs` 2393、`crates/rtis-kit/src/curation.rs` 2191、`crates/mcp-server/src/dispatch.rs` 2169、`crates/tool-engine/src/adapter/native_rust.rs` 1990、`docs/rip3/RIP3-PHASE5-...-PLAN.md` 1955、`crates/search-engine/src/index.rs` 1923、`crates/wsw-runtime/src/bin/rp-wsw.rs` 1887、`crates/intel-db/src/knowledge_graph.rs` 1749、`web/src/routes/KnowledgePage.tsx` 1706、`crates/domain/src/agent.rs` 1670、`crates/intel-db/src/batch_review.rs` 1665、`crates/tool-engine/src/capability.rs` 1609、`crates/tool-engine/src/policy.rs` 1598、`crates/verification-engine/src/store.rs` 1564、`crates/workflow-engine/src/bin/rp-workflow.rs` 1544、`crates/plugin-runtime/src/ingest/tests.rs` 1504。
+
+计划 §12.1 点名的三个候选全部命中（`agent_loop.rs` / `dispatch.rs` / `native_rust.rs`）。
+下一批顺序（理由与结构线索见基线文档 §4）：① `apps/server/rp_server.py`（232 顶层 def + 2 类，按 URL 前缀切模块）② `crates/rtis-kit/src/task.rs`（101 顶层 fn + 18 方法，仅 1 个 `#[cfg(test)]`）③ `crates/mcp-server/src/dispatch.rs`（46 fn、**0 个 `#[cfg(test)]`**，先补特征测试再拆）。
+
+### 棘轮文件与升级方式
+
+- 基线：`docs/phase9/file-size-ratchet.json`（`{"generated","warn","error","files":{path:lines}}`，23 条）。
+- CI/本地门：`python3 scripts/file_size_audit.py --check --ratchet docs/phase9/file-size-ratchet.json`
+  - 已记录文件只有**比基线更多**才红（拆小免维护）；未记录文件仍按绝对阈值判（新巨石直接红）。
+- 升级（只收不放）：拆小后重跑 `--ratchet` 覆盖写；禁止手改 json 数字或调高 `--warn/--error`。
+- 不带 ratchet 的绝对门当前为红（23 个 error 是基线事实），用于量化清理进度。
+
+### 验证
+
+- `python3 scripts/tests/test_file_size_audit.py` → `Ran 7 tests ... OK`（分级/`--check`/棘轮增长与新文件/排除规则/阈值边界）
+- `python3 scripts/file_size_audit.py` → `scanned 2262 tracked source files; warn>=800: 65; error>=1500: 23`
+- `python3 scripts/file_size_audit.py --check` → `FAILED: 23 file(s) over policy`，`exit=1`
+- `python3 scripts/file_size_audit.py --check --ratchet docs/phase9/file-size-ratchet.json` → `check OK: 2262 files scanned, 65 warn, 23 error-level, none over policy`，`exit=0`
+- `.github/workflows/ci.yml` 在「公共 API 基线检查」之后插入一步 `python3 scripts/tests/test_file_size_audit.py`；`python3 -c "import yaml;yaml.safe_load(open('.github/workflows/ci.yml'))"` → `yaml ok`
+
+交付物：`scripts/file_size_audit.py`、`scripts/tests/test_file_size_audit.py`、`docs/phase9/FILE-SIZE-AUDIT.md`、`docs/phase9/file-size-ratchet.json`、`.github/workflows/ci.yml`（单步）、本节。
+
+## E8.4 编译期资源清单（2026-12-11，同批次续）
+
+`scripts/core_compile_asset_audit.py` 从「只校验路径存在」升级为「逐项可审计清单」。默认模式（不带参数）行为与退出码不变；新增 `--manifest PATH` 与 `--json PATH` 为 additive 输出。
+
+### 交付物
+
+| 路径 | 内容 |
+| --- | --- |
+| `scripts/core_compile_asset_audit.py` | 新增 `--manifest` / `--json`；按唯一资源聚合引用点，输出 Markdown 表格与 JSON（schema `rip-compile-asset-manifest/1`），判据写在模块 docstring |
+| `docs/api/COMPILE-ASSET-MANIFEST.md` | 真实运行生成的 38 行资源清单（表格列：路径 / 引用点 / 引用方式 / 字节数 / sha256 前 12 / 归属 crate / 许可证判定 / 再分发风险） |
+| `docs/api/compile-asset-manifest.json` | 同内容机器可读版本（含 64 位 sha256、完整引用表达式、crates 列表） |
+| `scripts/tests/test_compile_asset_manifest.py` | 6 例回归：manifest 覆盖全部被引用资源（另含独立解析器交叉验证）、每行 sha256/字节数/引用点非空、Markdown 8 列无空单元格、默认模式无参数仍 PASS 且不落盘、缺资源非 0 且不写 manifest、manifest 模式成功落两文件 |
+| `.github/workflows/ci.yml` | 在「Core 编译期资产闭包检查」之后加一步 `python3 scripts/tests/test_compile_asset_manifest.py`（仅此一步） |
+
+### 清单口径
+
+- 39 条编译期引用（`include_str!` 39、`include_bytes!` 0）解析为 **38 个唯一资源文件**：27 个 workspace-external + 11 个 crate-local（knowledge-contracts/contracts/*.md）。§11.4 说的「27 个」是 workspace-external 唯一数，清单额外纳入 11 个 crate-local 以保证「覆盖所有被引用资源」。
+- 归属 crate 取引用该资源的生产代码所在 crate；`#[cfg(test)]` inline 模块/函数与外置 `#[cfg(test)] mod x;` 不计入（与既有口径一致）。
+
+### 判据（确定性，不猜）
+
+- 许可证：资源目录逐级向上到仓库根，取第一个 `LICENSE` / `COPYING` / `NOTICE`（含 `LICENSE.*`、`LICENSE-*`），记 `见 <路径>`；没有则 `未标明（需人工确认）`。不从 Cargo.toml 推断许可证名。
+- 再分发风险：>1024 字节，或前 8192 字节含 NUL / 非合法 UTF-8 → `需随包分发（>1KiB 或二进制）`；否则 `无（源码内）`。本轮 37 需分发、1 源码内（`contracts/CHANGELOG.md` 657 B）。
+
+### 验证（实际输出）
+
+- `python3 scripts/core_compile_asset_audit.py` → `CORE_COMPILE_ASSETS: 39 resolved (11 crate-local, 28 workspace-external references, 27 unique workspace assets)` … `CORE_COMPILE_ASSETS=PASS`，exit 0
+- `python3 scripts/core_compile_asset_audit.py --manifest docs/api/COMPILE-ASSET-MANIFEST.md --json docs/api/compile-asset-manifest.json` → `COMPILE_ASSET_MANIFEST: 38 unique assets (27 workspace-external, 11 crate-local), 37 need shipping, 38 missing license marker`，两文件写出，表格 38 数据行
+- `python3 scripts/tests/test_compile_asset_manifest.py` → `Ran 6 tests ... OK`
+- `python3 scripts/tests/test_core_compile_asset_audit.py` → `Ran 5 tests ... OK`（旧回归未破）
+- `python3 -c "import yaml;yaml.safe_load(open('.github/workflows/ci.yml'))"` → `yaml ok`
+- 空引用点/空 sha256 检查：Markdown 全部 38 行 8 列非空（测试用例逐格断言）；JSON 每行 `sha256` 为 64 位 hex 且与文件重算一致。
+
+### 未覆盖项（诚实记录）
+
+- **许可证权属未定**：`crates/`、`schemas/`、`manifests/` 及仓库根均无 LICENSE/COPYING/NOTICE，38 行全部落到 `未标明（需人工确认）`；许可证名与再分发授权仍需人工/法务裁定，脚本不猜。
+- **未做 package 归档验证**：§11.4 第 4 条 `cargo package --list`、解包独立编译/测试本轮未做；清单只回答「有哪些资源、谁引用、多大、什么 hash」。
+- **来源与更新频率缺字段**：任务书 §11.4 第 1 条还要求来源 URL 与更新频率，脚本只记录本地事实，这两列未纳入（无可靠数据源，写入会变成编造）。
+- **测试专用资源不在清单内**：`crates/wsw-runtime/src/passive.rs:439` 对 `migrations/030_wsw_ws_frame.sql` 的引用位于 `#[cfg(test)]` 内，按生产资源口径排除；独立解析器首轮把它抓出来，加 cfg(test) 掩码后与审计口径一致。测试 fixture（如 report-engine `tests/fixtures/*.json`）同理不计入。
+
+## E8.4 / E8.5 / E7.1 / E9.1 收口（2026-12-11，第二批）
+
+| 项 | 交付物 | 验证 |
+| --- | --- | --- |
+| E8.4 编译期资源清单 | `scripts/core_compile_asset_audit.py --manifest/--json`（默认行为不变）、`docs/api/COMPILE-ASSET-MANIFEST.md`（38 行，真实生成）、`docs/api/compile-asset-manifest.json`、`scripts/tests/test_compile_asset_manifest.py`（6 例） | `CORE_COMPILE_ASSETS=PASS`（39 处引用 / 27 个 workspace 唯一资源）；manifest 38 行、37 需随包分发、38 行「未标明（需人工确认）」 |
+| E8.5 发布策略 | `docs/adr/ADR-003-package-publish-strategy.md`：选 A（保持仓库内独立 package，`publish=false` 不动），另有 B/C/D 的切换触发条件与前置条件 | 事实核对：四个包已被根 `Cargo.toml` 的 `exclude` 排除，各带独立 `Cargo.lock`/`target`，`cargo check --offline --all-targets` 逐个 rc=0；仓库根与四个包目录**都没有 LICENSE** 文件（已写进 ADR 的发布前置缺口） |
+| E7.1 Kernel 泄漏扫描 | `scripts/kernel_type_leak_scan.py`（11 个禁用 token：rusqlite/sqlx/tokio_postgres/postgres::/axum/hyper::/actix_web/warp::/tower_http/use database::/database::rusqlite）、`scripts/kernel_leak_allow.txt`（零例外，空理由判红）、`scripts/tests/test_kernel_leak_scan.py`（5 例） | `KERNEL_LEAK_SCAN=PASS 37 files in 6 crates, 0 leaks`；负控：往 `crates/domain/src/lib.rs` 追加 `database::rusqlite::OpenFlags` → exit 1 且逐行报出，还原后 exit 0；注释里提 `rusqlite::Error` 不算泄漏（有专门用例） |
+| E9.1 大文件治理 | `scripts/file_size_audit.py`（`--check`/`--json`/`--ratchet`）、`docs/phase9/FILE-SIZE-AUDIT.md`、`docs/phase9/file-size-ratchet.json`、`scripts/tests/test_file_size_audit.py`（7 例） | 2262 tracked 源文件、warn≥800 共 65、error≥1500 共 23；绝对阈值 exit 1（基线事实），棘轮模式 `none over policy` exit 0；error Top3：`apps/server/rp_server.py` 9932、`crates/rtis-kit/src/task.rs` 3851、`web/src/i18n/ui-resources.ts` 3244 |
+
+CI 新增四步（`.github/workflows/ci.yml`，均在 Rust job 的前置静态检查段）：E8.4 manifest 回归、E7.1 扫描回归 + 扫描本体、四个 exclude 包的 `cargo check --all-targets`；`yaml.safe_load` 通过。
+
+诚实未覆盖：E8.3 远程 Git consumer（需联网与临时 `CARGO_HOME`）；E8.4 的 `cargo package --list` 与解包独立编译；E7.2 六个组件的跨 workspace 负控；E9.1 的实际拆分（本批只出基线，`rp_server.py` 近万行仍未拆）。
+
+### 推送状态（重要）
+
+本批提交为本地 `be4ab265`（feat(core): E1 runner 收口 + E7 契约 v2 + E8 公共 API 清单与兼容基线），**尚未 push**：`git push origin main` 失败于 `Bad owner or permissions on /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`（该文件属主为 nobody），`ls-remote` 走 https 正常但推送远端是 `git@github.com`；`GIT_SSH_COMMAND` 覆盖被安全网拦截，`gh auth status` 显示 token 已失效、无 credential helper、无 `GITHUB_TOKEN`。需要人工执行一次：
+
+```bash
+cd /media/emo/code/pensting/rip-core && git push origin main
+```
+
+（若 ssh 配置属主仍是问题：`sudo chown root:root /etc/ssh/ssh_config.d/*.conf`）

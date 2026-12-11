@@ -1,0 +1,932 @@
+{
+  "assets": [
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/CHANGELOG.md",
+      "redistribution": "无（源码内）",
+      "references": [
+        {
+          "expression": "\"../../contracts/CHANGELOG.md\"",
+          "file": "crates/knowledge-contracts/src/bin/check_contracts.rs",
+          "kind": "include_str!",
+          "line": 29
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "df122f03de4c7ee529861fe54939a4602aa1e2ebcd403b1df28b01ee21a6ec53",
+      "sha256_12": "df122f03de4c",
+      "size_bytes": 657
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/context.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/context.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 89
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "040171b8c7161c9852132cd5b8b4e089df528b2646a885be066bab3c90c53328",
+      "sha256_12": "040171b8c716",
+      "size_bytes": 1761
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/entity-relation.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/entity-relation.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 81
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "8aa6b9678ae1d181563961b913ee5638f3975653335e8d6c5eb242e0df365113",
+      "sha256_12": "8aa6b9678ae1",
+      "size_bytes": 1829
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/evaluation.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/evaluation.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 92
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "d19facf5902cc304e52b44f05b1e2915c3b661590cd2fe9a6517ea65fd37739f",
+      "sha256_12": "d19facf5902c",
+      "size_bytes": 1641
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/evidence.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/evidence.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 83
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "79202add0c5bc1984eab0d71d175085a0e27447ac20744f5257865ccb9368a5b",
+      "sha256_12": "79202add0c5b",
+      "size_bytes": 1780
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/ingestion.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/ingestion.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 78
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "99c8ed703ace755ad129d25dea90e9a432ad02d91f642b24d3852075c29a450f",
+      "sha256_12": "99c8ed703ace",
+      "size_bytes": 1722
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/knowledge-graph.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/knowledge-graph.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 86
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "eaaee001284c2eeb857f36c30e7208c1f51f8645a991dffc418c2fdba3751f19",
+      "sha256_12": "eaaee001284c",
+      "size_bytes": 1875
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/knowledge-store.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/knowledge-store.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 76
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "406a46641e416ff89d751198b5eeb056bb449f4334f348144dccadc14c9a3544",
+      "sha256_12": "406a46641e41",
+      "size_bytes": 2414
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/memory.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/memory.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 90
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "f4bc0e5b12f656f0d132b2b4eea8cca10a3ee83d43f673b88705710b99bb7b29",
+      "sha256_12": "f4bc0e5b12f6",
+      "size_bytes": 1980
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/retrieval.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/retrieval.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 88
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "3a11bfec758b81283963825966c4c5c8222ce865250298445ffdb87b8220d004",
+      "sha256_12": "3a11bfec758b",
+      "size_bytes": 2359
+    },
+    {
+      "crate": "knowledge-contracts",
+      "crates": [
+        "knowledge-contracts"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "crates/knowledge-contracts/contracts/version.md",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../contracts/version.md\"",
+          "file": "crates/knowledge-contracts/src/lib.rs",
+          "kind": "include_str!",
+          "line": 91
+        }
+      ],
+      "scope": "crate-local",
+      "sha256": "1d2facda4c3139917b5c4aa15218350bd74e1f5a5d8af32cfecbca21c596aa86",
+      "sha256_12": "1d2facda4c31",
+      "size_bytes": 1682
+    },
+    {
+      "crate": "plugin-orchestrator",
+      "crates": [
+        "plugin-orchestrator"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "manifests/plugins/knowledge.attack-stix.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../../../../manifests/plugins/knowledge.attack-stix.json\"",
+          "file": "crates/plugin-orchestrator/src/bin/rp-graph.rs",
+          "kind": "include_str!",
+          "line": 43
+        },
+        {
+          "expression": "\"../../../manifests/plugins/knowledge.attack-stix.json\"",
+          "file": "crates/plugin-orchestrator/src/lib.rs",
+          "kind": "include_str!",
+          "line": 615
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "bcfa0d0ec9e8de2674851c85667ef5a4198f2036da917f87efdb1aae1d481a62",
+      "sha256_12": "bcfa0d0ec9e8",
+      "size_bytes": 2123
+    },
+    {
+      "crate": "plugin-orchestrator",
+      "crates": [
+        "plugin-orchestrator"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "manifests/tools/rip.knowledge.stix.decode.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../../../manifests/tools/rip.knowledge.stix.decode.json\"",
+          "file": "crates/plugin-orchestrator/src/lib.rs",
+          "kind": "include_str!",
+          "line": 23
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "9cb7552b54871066f6787800b3f2ecc8a1bdcdbb2f1d3e5072bea5571f80c01c",
+      "sha256_12": "9cb7552b5487",
+      "size_bytes": 8004
+    },
+    {
+      "crate": "plugin-orchestrator",
+      "crates": [
+        "plugin-orchestrator"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "manifests/tools/rip.knowledge.stix.interop.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../../../manifests/tools/rip.knowledge.stix.interop.json\"",
+          "file": "crates/plugin-orchestrator/src/lib.rs",
+          "kind": "include_str!",
+          "line": 380
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "26f1c62da0ba54abe1053857d50655a0eb013e92597c0a7445bfe7877d667123",
+      "sha256_12": "26f1c62da0ba",
+      "size_bytes": 4390
+    },
+    {
+      "crate": "intel-db",
+      "crates": [
+        "intel-db"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/document-ir/ir-v1.schema.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../../../schemas/document-ir/ir-v1.schema.json\"",
+          "file": "crates/intel-db/src/ir.rs",
+          "kind": "include_str!",
+          "line": 17
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "1699bf9dc1a44d7c6e9b69f840af004371781cda7bab1a3071314f252992b49a",
+      "sha256_12": "1699bf9dc1a4",
+      "size_bytes": 11982
+    },
+    {
+      "crate": "plugin-registry",
+      "crates": [
+        "plugin-registry"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/plugin-manifest/v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../../../schemas/plugin-manifest/v1.json\"",
+          "file": "crates/plugin-registry/src/manifest.rs",
+          "kind": "include_str!",
+          "line": 30
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "49ee754c8652b81373720d1f275b16f5d53d4650657ba55f13eab60d9f08e231",
+      "sha256_12": "49ee754c8652",
+      "size_bytes": 22709
+    },
+    {
+      "crate": "report-contract",
+      "crates": [
+        "report-contract"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/report-ir/report-ir-v1.schema.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../../../schemas/report-ir/report-ir-v1.schema.json\"",
+          "file": "crates/report-contract/src/ir.rs",
+          "kind": "include_str!",
+          "line": 21
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "888e9210f1ba44a5706439adb7a486ee75f8c4b6cc3c871c6184b5eb577a499e",
+      "sha256_12": "888e9210f1ba",
+      "size_bytes": 11551
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/citation.request-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/citation.request-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 83
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "fa7f8780e4c1ed12269188a5e53f61f5e21f01cc562ce412fdfc9feec4633410",
+      "sha256_12": "fa7f8780e4c1",
+      "size_bytes": 3662
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/citation.result-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/citation.result-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 87
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "99e47aca8530e9f1af73e7b8ad1e4cb2f877ce7de3a8dc420d4b0da285a9ff6d",
+      "sha256_12": "99e47aca8530",
+      "size_bytes": 5524
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/discovery.request-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/discovery.request-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 51
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "72351d4da64f5985c4276db2c56d75b9628423d09d199c3178e0ff948219563c",
+      "sha256_12": "72351d4da64f",
+      "size_bytes": 3095
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/discovery.result-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/discovery.result-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 55
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "a8b212d735ab301eb2f30dd66f3c2e34e480c9889d3b14c17780430c0cd016f5",
+      "sha256_12": "a8b212d735ab",
+      "size_bytes": 5684
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/evaluator.request-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/evaluator.request-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 91
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "c6cdea4925ede40fb8fad42d373e17c22d674c54477b37bf8b81194cec72c611",
+      "sha256_12": "c6cdea4925ed",
+      "size_bytes": 8987
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/evaluator.result-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/evaluator.result-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 95
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "933854dd77da6662405c44c2c76d68f5d5494d64383e582e6a890cf111b4deef",
+      "sha256_12": "933854dd77da",
+      "size_bytes": 8679
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/evidence-extraction.request-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/evidence-extraction.request-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 59
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "a2744371ac09ad34f5fa5fb15cf066ce1e6628f1bc3b7a6ad9874f7c3fb9332a",
+      "sha256_12": "a2744371ac09",
+      "size_bytes": 3377
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/evidence-extraction.result-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/evidence-extraction.result-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 63
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "1f201141373c2593cc34b6c89f386d44f3543c64774c0df8bb84031179195bf5",
+      "sha256_12": "1f201141373c",
+      "size_bytes": 5473
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/planner.request-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/planner.request-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 43
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "4574518d7f71617b6046cdb3aad5ed6ca373ce24f664aef0fd87a78059c26177",
+      "sha256_12": "4574518d7f71",
+      "size_bytes": 2948
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/planner.result-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/planner.result-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 47
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "015be2486c2d55a6b04900a898a856d6c1bdf6187eb422d66a2d8f121d0a0086",
+      "sha256_12": "015be2486c2d",
+      "size_bytes": 5687
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/synthesis.request-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/synthesis.request-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 75
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "f76bc4d7e2062e08b53a4936de58e010677ad5a5ead7d8322b585b3230e9b5d0",
+      "sha256_12": "f76bc4d7e206",
+      "size_bytes": 3374
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/synthesis.result-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/synthesis.result-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 79
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "701ae840de844429fc60f2a392fd8951eeb23ba71a1c68762e742f2bef39fd8c",
+      "sha256_12": "701ae840de84",
+      "size_bytes": 5437
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/verification.request-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/verification.request-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 67
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "a87a6620327d9a0513768d234e91eccdd40e4ac90c63bfa4a68ebd2ffb1c3267",
+      "sha256_12": "a87a6620327d",
+      "size_bytes": 3545
+    },
+    {
+      "crate": "research-engine",
+      "crates": [
+        "research-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/research-capability/verification.result-v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/research-capability/verification.result-v1.json\"\n)",
+          "file": "crates/research-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 71
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "0629484b01e176a44fd695a56dc483031622fbb8e012ca02732514e16b6786bf",
+      "sha256_12": "0629484b01e1",
+      "size_bytes": 5720
+    },
+    {
+      "crate": "report-engine",
+      "crates": [
+        "report-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/sarif/sarif-schema-2.1.0.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "\"../../../schemas/sarif/sarif-schema-2.1.0.json\"",
+          "file": "crates/report-engine/src/qc.rs",
+          "kind": "include_str!",
+          "line": 29
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e",
+      "sha256_12": "c3b4bb2d6093",
+      "size_bytes": 112768
+    },
+    {
+      "crate": "verification-engine",
+      "crates": [
+        "verification-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/verification/provider-capability.v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/verification/provider-capability.v1.json\"\n)",
+          "file": "crates/verification-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 34
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "f4c7f0aff220541d3b1a8da2c3f0e121194b5c0286e4eba2f12f934b91463399",
+      "sha256_12": "f4c7f0aff220",
+      "size_bytes": 2571
+    },
+    {
+      "crate": "verification-engine",
+      "crates": [
+        "verification-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/verification/result-normalized.v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/verification/result-normalized.v1.json\"\n)",
+          "file": "crates/verification-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 38
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "905e6ef6d12cc08863af965f89a6d48ff5597cb00efabcdab78287887bdd59ca",
+      "sha256_12": "905e6ef6d12c",
+      "size_bytes": 2095
+    },
+    {
+      "crate": "verification-engine",
+      "crates": [
+        "verification-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/verification/verification-event.v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/verification/verification-event.v1.json\"\n)",
+          "file": "crates/verification-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 30
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "03fda4b78c20b6734f2330629b56af68f07d08e66d2ed326d9fd8e5c125419b2",
+      "sha256_12": "03fda4b78c20",
+      "size_bytes": 1990
+    },
+    {
+      "crate": "verification-engine",
+      "crates": [
+        "verification-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/verification/verification-item.v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/verification/verification-item.v1.json\"\n)",
+          "file": "crates/verification-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 26
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "a8a461467a67a30879f46f93ca6a1d503f7e44cc2e40837a7b07c1021603c8f1",
+      "sha256_12": "a8a461467a67",
+      "size_bytes": 4613
+    },
+    {
+      "crate": "verification-engine",
+      "crates": [
+        "verification-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/verification/verification-plan.v1.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/verification/verification-plan.v1.json\"\n)",
+          "file": "crates/verification-engine/src/contract.rs",
+          "kind": "include_str!",
+          "line": 22
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "9aa6fe5b6a3d51ca1a30b70a832b4876c3c6ad1a8ae3159f7499488e4b83180d",
+      "sha256_12": "9aa6fe5b6a3d",
+      "size_bytes": 2354
+    },
+    {
+      "crate": "workflow-engine",
+      "crates": [
+        "workflow-engine"
+      ],
+      "license": {
+        "judgement": "未标明（需人工确认）",
+        "path": null
+      },
+      "path": "schemas/workflow/definition-v1.schema.json",
+      "redistribution": "需随包分发（>1KiB 或二进制）",
+      "references": [
+        {
+          "expression": "concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/../../schemas/workflow/definition-v1.schema.json\"\n)",
+          "file": "crates/workflow-engine/src/dsl.rs",
+          "kind": "include_str!",
+          "line": 37
+        }
+      ],
+      "scope": "workspace-external",
+      "sha256": "e52fad9f2adab2e684a231643a87424c40fc22473c7fecfbba441e6b21128338",
+      "sha256_12": "e52fad9f2ada",
+      "size_bytes": 4881
+    }
+  ],
+  "schema": "rip-compile-asset-manifest/1",
+  "summary": {
+    "crate_local_assets": 11,
+    "missing_license": 38,
+    "needs_shipping": 37,
+    "references": 39,
+    "unique_assets": 38,
+    "workspace_external_assets": 27
+  },
+  "workspace": "/media/emo/code/pensting/rip-core"
+}

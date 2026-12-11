@@ -8,7 +8,7 @@
 
 E8 要把「独立发布的包」和「仓库内实验 crate」区分开，但在本 ADR 之前：
 
-- 所有 crate 共用 workspace 版本 `0.2.0`，`publish = false`，既没有 SemVer 承诺，也没有「实验性」的明示；
+- workspace 内 crate 共用根 `[workspace.package]` 的 `0.2.0`，`publish = false`；四个独立 package（`report-contract` / `retrieval-fusion` / `runner-contracts` / `tool-state-machine`）被根 `Cargo.toml` 的 `exclude` 排除在 workspace 之外，自带版本（`runner-contracts` 仍是 `0.1.0`）。两者都没有 SemVer 承诺，也没有「实验性」的明示；
 - `knowledge-contracts` 有独立的 `CONTRACT_PLANE_VERSION = "1.0.0"`，与 cargo 包版本 `0.2.0` 之间没有任何书面关系，改一个 trait 方法不知道该动哪个版本号；
 - 没有 public API 基线，破坏性修改只能靠评审者的记忆；
 - 机器上没有 `cargo-public-api`（`error: no such command: public-api`），所以「CI 检查破坏性变更」必须给出等价手段，而不是写一条跑不起来的门。
@@ -55,7 +55,7 @@ E8 要把「独立发布的包」和「仓库内实验 crate」区分开，但�
 ### 5. Feature policy 与 MSRV
 
 - 新 feature 必须是 additive 且默认关闭；`default` 只允许包含「无额外系统依赖」的项；
-- MSRV 记录在 `docs/api/API-INVENTORY.md` 的 `MSRV` 列（当前 workspace 统一 `1.99`，`rip-core-hash` 为 `1.97`）；升 MSRV 视为 minor 级变更，须在 PR 说明；
+- MSRV 记录在 `docs/api/API-INVENTORY.md` 的 `MSRV` 列（当前 workspace 统一 `1.99`，`rip-core-hash` 为 `1.97`；四个独立 package 不在 workspace 内，MSRV 由各自 `Cargo.toml` 的 `rust-version` 单独声明）；升 MSRV 视为 minor 级变更，须在 PR 说明；
 - 平台条件（`cfg(target_os)`）必须在 inventory 的 crate 详情里可查；新增平台绑定不得依赖 monorepo 根目录相对路径。
 
 ### 6. 错误模型

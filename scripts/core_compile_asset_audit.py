@@ -1,10 +1,36 @@
 #!/usr/bin/env python3
-"""Audit production Rust include_str!/include_bytes! asset dependencies."""
+"""Audit production Rust include_str!/include_bytes! asset dependencies.
+
+Default mode only verifies that every include path resolves to a file and keeps
+the original exit semantics (0 = pass, 1 = any unresolved/escaping asset).
+
+Auditable manifest mode is additive:
+
+    python3 scripts/core_compile_asset_audit.py \
+        --manifest docs/api/COMPILE-ASSET-MANIFEST.md \
+        --json docs/api/compile-asset-manifest.json
+
+Deterministic judgement rules (no guessing):
+
+* License: walk from the asset's own directory up to the workspace root and
+  take the first `LICENSE`, `COPYING` or `NOTICE` file found (also accepting
+  `LICENSE.*` / `LICENSE-*` style suffixes). Record `见 <path>`. If none is
+  found, record `未标明（需人工确认）` — license names are never inferred from
+  Cargo.toml or file contents.
+* Redistribution risk: an asset is `需随包分发（>1KiB 或二进制）` when its size
+  is greater than 1024 bytes, or when its first 8192 bytes contain a NUL byte
+  or are not valid UTF-8. Otherwise it is `无（源码内）`.
+* One manifest row per unique resolved asset file (references aggregated), so
+  the table covers every `include_str!` / `include_bytes!` reference the
+  scanner resolves.
+"""
 
 from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
+import json
 import re
 import sys
 from dataclasses import dataclass
@@ -26,6 +52,7 @@ class Asset:
     expression: str
     target: Path
     scope: str
+    line: int = 0
 
 
 def _skip_comment_or_literal(text: str, index: int) -> int:
@@ -255,13 +282,231 @@ def scan() -> tuple[list[Asset], list[str]]:
                 except ValueError:
                     scope = "outside-workspace"
                     errors.append(f"{source}: asset escapes workspace: {target}")
-            assets.append(Asset(source, match.group(0).strip(), expression, target, scope))
+            line = text.count("\n", 0, match.start()) + 1
+            assets.append(
+                Asset(source, match.group(0).strip(), expression, target, scope, line)
+            )
     return assets, errors
+
+
+LICENSE_NAMES = ("LICENSE", "COPYING", "NOTICE")
+LICENSE_MISSING = "未标明（需人工确认）"
+RISK_NONE = "无（源码内）"
+RISK_SHIP = "需随包分发（>1KiB 或二进制）"
+SIZE_LIMIT = 1024
+BINARY_SAMPLE = 8192
+
+
+def _relative(path: Path) -> str:
+    return path.relative_to(WORKSPACE).as_posix()
+
+
+def _reference_kind(macro: str) -> str:
+    normalized = macro.replace(" ", "")
+    if normalized.startswith("include_str!"):
+        return "include_str!"
+    if normalized.startswith("include_bytes!"):
+        return "include_bytes!"
+    return "其他"
+
+
+def _license_candidates(directory: Path) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    found: list[Path] = []
+    for entry in sorted(directory.iterdir(), key=lambda item: item.name):
+        if not entry.is_file():
+            continue
+        name = entry.name.upper()
+        if name in LICENSE_NAMES:
+            found.append(entry)
+            continue
+        if any(
+            name.startswith(f"{base}.") or name.startswith(f"{base}-")
+            for base in LICENSE_NAMES
+        ):
+            found.append(entry)
+    return found
+
+
+def find_license(target: Path) -> str:
+    """Return the nearest LICENSE/COPYING/NOTICE reference or the missing marker."""
+    for directory in (target.parent, *target.parent.parents):
+        try:
+            directory.relative_to(WORKSPACE)
+        except ValueError:
+            break
+        candidates = _license_candidates(directory)
+        if candidates:
+            return f"见 {_relative(candidates[0])}"
+        if directory == WORKSPACE:
+            break
+    return LICENSE_MISSING
+
+
+def redistribution_risk(target: Path, size: int) -> str:
+    if size > SIZE_LIMIT:
+        return RISK_SHIP
+    head = target.read_bytes()[:BINARY_SAMPLE]
+    if b"\x00" in head:
+        return RISK_SHIP
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError:
+        return RISK_SHIP
+    return RISK_NONE
+
+
+def build_manifest(assets: list[Asset]) -> dict[str, object]:
+    grouped: dict[Path, list[Asset]] = {}
+    for asset in assets:
+        grouped.setdefault(asset.target, []).append(asset)
+    rows: list[dict[str, object]] = []
+    for target in sorted(grouped, key=_relative):
+        references = sorted(grouped[target], key=lambda item: (_relative(item.source), item.line))
+        size = target.stat().st_size
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        crate_names: list[str] = []
+        for asset in references:
+            name = _crate_root(asset.source).name
+            if name not in crate_names:
+                crate_names.append(name)
+        license_note = find_license(target)
+        rows.append(
+            {
+                "path": _relative(target),
+                "scope": references[0].scope,
+                "crate": crate_names[0],
+                "crates": crate_names,
+                "size_bytes": size,
+                "sha256": digest,
+                "sha256_12": digest[:12],
+                "license": {
+                    "judgement": license_note,
+                    "path": None
+                    if license_note == LICENSE_MISSING
+                    else license_note[len("见 ") :],
+                },
+                "redistribution": redistribution_risk(target, size),
+                "references": [
+                    {
+                        "file": _relative(asset.source),
+                        "line": asset.line,
+                        "kind": _reference_kind(asset.macro),
+                        "expression": asset.expression,
+                    }
+                    for asset in references
+                ],
+            }
+        )
+    local = [row for row in rows if row["scope"] == "crate-local"]
+    external = [row for row in rows if row["scope"] == "workspace-external"]
+    return {
+        "schema": "rip-compile-asset-manifest/1",
+        "workspace": str(WORKSPACE),
+        "summary": {
+            "references": len(assets),
+            "unique_assets": len(rows),
+            "crate_local_assets": len(local),
+            "workspace_external_assets": len(external),
+            "missing_license": sum(1 for row in rows if row["license"]["judgement"] == LICENSE_MISSING),
+            "needs_shipping": sum(1 for row in rows if row["redistribution"] == RISK_SHIP),
+        },
+        "assets": rows,
+    }
+
+
+def render_markdown(manifest: dict[str, object]) -> str:
+    summary = manifest["summary"]
+    rows = manifest["assets"]
+    lines = [
+        "# RIP Core 编译期资源清单（E8.4）",
+        "",
+        "> 本文件由 `scripts/core_compile_asset_audit.py --manifest` 生成，请勿手改。"
+        "重新生成：",
+        "> `python3 scripts/core_compile_asset_audit.py --manifest docs/api/COMPILE-ASSET-MANIFEST.md "
+        "--json docs/api/compile-asset-manifest.json`",
+        "",
+        "## 汇总",
+        "",
+        "| 项 | 数量 |",
+        "|---|---:|",
+        f"| 编译期引用（include_str!/include_bytes!） | {summary['references']} |",
+        f"| 唯一资源文件（清单行数） | {summary['unique_assets']} |",
+        f"| 其中 crate-local | {summary['crate_local_assets']} |",
+        f"| 其中 workspace-external | {summary['workspace_external_assets']} |",
+        f"| 许可证未标明（需人工确认） | {summary['missing_license']} |",
+        f"| 需随包分发（>1KiB 或二进制） | {summary['needs_shipping']} |",
+        "",
+        "## 清单",
+        "",
+        "| 资源相对路径 | 引用点(file:line) | 引用方式 | 字节数 | sha256 前 12 位 | 归属 crate | 许可证判定 | 再分发风险 |",
+        "|---|---|---|---:|---|---|---|---|",
+    ]
+    for row in rows:
+        refs = "<br>".join(
+            f"{ref['file']}:{ref['line']}" for ref in row["references"]
+        )
+        kinds = "<br>".join(
+            sorted({ref["kind"] for ref in row["references"]})
+        )
+        lines.append(
+            "| {path} | {refs} | {kinds} | {size} | `{sha}` | {crate} | {license} | {risk} |".format(
+                path=row["path"],
+                refs=refs,
+                kinds=kinds,
+                size=row["size_bytes"],
+                sha=row["sha256_12"],
+                crate=row["crate"],
+                license=row["license"]["judgement"],
+                risk=row["redistribution"],
+            )
+        )
+    lines += [
+        "",
+        "## 判据",
+        "",
+        f"- 许可证：从资源所在目录逐级向上到仓库根，取第一个 `LICENSE` / `COPYING` / `NOTICE`"
+        f"（含 `LICENSE.*`、`LICENSE-*` 变体）；找到记 `见 <路径>`，否则记 `{LICENSE_MISSING}`。"
+        "不从 Cargo.toml 推断许可证名。",
+        f"- 再分发风险：文件字节数 > {SIZE_LIMIT}，或前 {BINARY_SAMPLE} 字节含 NUL / 不是合法 UTF-8，"
+        f"记 `{RISK_SHIP}`；否则记 `{RISK_NONE}`。",
+        "- 引用点只统计生产代码：`#[cfg(test)]` 的 inline 模块/函数与 `#[cfg(test)] mod x;` 外置测试模块不计入。",
+        "- 归属 crate 取引用该资源的生产代码所在 crate；同一资源被多个 crate 引用时列首个并保留全部于 JSON `crates` 字段。",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_outputs(manifest: dict[str, object], manifest_path: Path | None, json_path: Path | None) -> None:
+    if manifest_path is not None:
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(render_markdown(manifest), encoding="utf-8")
+        print(f"COMPILE_ASSET_MANIFEST={manifest_path}")
+    if json_path is not None:
+        json_path.parent.mkdir(parents=True, exist_ok=True)
+        json_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(f"COMPILE_ASSET_MANIFEST_JSON={json_path}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=None,
+        help="write the auditable Markdown manifest to this path (additive)",
+    )
+    parser.add_argument(
+        "--json",
+        type=Path,
+        default=None,
+        help="write the machine-readable manifest JSON to this path (additive)",
+    )
     args = parser.parse_args()
     assets, errors = scan()
     local = [asset for asset in assets if asset.scope == "crate-local"]
@@ -291,6 +536,17 @@ def main() -> int:
     if errors:
         print(f"CORE_COMPILE_ASSETS=FAIL ({len(errors)} errors)")
         return 1
+    if args.manifest is not None or args.json is not None:
+        manifest = build_manifest(assets)
+        write_outputs(manifest, args.manifest, args.json)
+        summary = manifest["summary"]
+        print(
+            f"CORE_COMPILE_ASSET_MANIFEST: {summary['unique_assets']} unique assets "
+            f"({summary['workspace_external_assets']} workspace-external, "
+            f"{summary['crate_local_assets']} crate-local), "
+            f"{summary['needs_shipping']} need shipping, "
+            f"{summary['missing_license']} missing license marker"
+        )
     print("CORE_COMPILE_ASSETS=PASS")
     return 0
 

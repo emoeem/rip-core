@@ -1,0 +1,30 @@
+{
+  "generated": "2026-12-11",
+  "warn": 800,
+  "error": 1500,
+  "files": {
+    "apps/server/rp_server.py": 9932,
+    "crates/rtis-kit/src/task.rs": 3851,
+    "web/src/i18n/ui-resources.ts": 3244,
+    "crates/document-router/tests/three_channel_e2e.rs": 2702,
+    "crates/wsw-runtime/src/listener/handler.rs": 2609,
+    "crates/wsw-runtime/src/persist.rs": 2608,
+    "web/src/styles/shell.css": 2400,
+    "crates/agent-engine/src/agent_loop.rs": 2393,
+    "crates/rtis-kit/src/curation.rs": 2191,
+    "crates/mcp-server/src/dispatch.rs": 2169,
+    "crates/tool-engine/src/adapter/native_rust.rs": 1990,
+    "docs/rip3/RIP3-PHASE5-WEB-WORKBENCH-AND-KNOWLEDGE-DRIVEN-VERIFICATION-PLAN.md": 1955,
+    "crates/search-engine/src/index.rs": 1923,
+    "crates/wsw-runtime/src/bin/rp-wsw.rs": 1887,
+    "crates/intel-db/src/knowledge_graph.rs": 1749,
+    "web/src/routes/KnowledgePage.tsx": 1706,
+    "crates/domain/src/agent.rs": 1670,
+    "crates/intel-db/src/batch_review.rs": 1665,
+    "crates/tool-engine/src/capability.rs": 1609,
+    "crates/tool-engine/src/policy.rs": 1598,
+    "crates/verification-engine/src/store.rs": 1564,
+    "crates/workflow-engine/src/bin/rp-workflow.rs": 1544,
+    "crates/plugin-runtime/src/ingest/tests.rs": 1504
+  }
+}

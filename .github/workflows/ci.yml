@@ -218,11 +218,31 @@ jobs:
       - name: Core 编译期资产闭包检查
         run: python3 scripts/core_compile_asset_audit.py
 
+      - name: Core 编译期资源清单回归（E8.4 manifest）
+        run: python3 scripts/tests/test_compile_asset_manifest.py
+
       - name: 公共 API 基线工具回归（E8.1/E8.2）
         run: python3 scripts/tests/test_public_api_snapshot.py
 
       - name: 公共 API 基线检查（独立发布包，破坏性变更即红）
         run: python3 scripts/public_api_snapshot.py --check docs/api/public-api-baseline.txt
+
+      - name: 大文件治理基线工具回归（E9.1）
+        run: python3 scripts/tests/test_file_size_audit.py
+
+      - name: Kernel 类型泄漏扫描回归（E7.1）
+        run: python3 scripts/tests/test_kernel_leak_scan.py
+
+      - name: Kernel 类型泄漏扫描（契约面/领域层零 driver 依赖）
+        run: python3 scripts/kernel_type_leak_scan.py --check
+
+      - name: 独立发布包离线构建（E8.5 路径 A：四个 exclude 包各自构建）
+        run: |
+          set -e
+          for crate in report-contract retrieval-fusion runner-contracts tool-state-machine; do
+            echo "== $crate"
+            ( cd "crates/$crate" && cargo check --all-targets )
+          done
 
       - name: 安装 Python
         uses: actions/setup-python@v6
