@@ -17,13 +17,7 @@
       "scripts/tests/fixtures/drill_node.py"
     ],
     "working_dir": "repo://research-platform",
-    "restart": "per_run",
-    "venv": {
-      "path": "workers/python/.venv",
-      "direct_deps": [
-        "pip"
-      ]
-    }
+    "restart": "per_run"
   },
   "input_schema": {
     "type": "object",
@@ -99,7 +93,8 @@
     "tested": "scripts/tests/test_workflow_crash_resume.sh（R9：单行台账 + sleep，供 SIGKILL 演练）",
     "known_limits": [
       "idempotent=false：每次执行都会追加台账，演练脚本按行计数判重跑",
-      "仅用于本机演练，不注册进默认 Registry"
+      "仅用于本机演练，不注册进默认 Registry",
+      "不声明 runtime.venv：节点只依赖标准库与仓库内 workers/python/runtime（scripts/rip_cli_worker.py 自行 sys.path.insert），而 workers/python/.venv 被 .gitignore 排除、干净检出里根本不存在；一旦声明 venv，venv 探测 fail-closed 会以 VENV_NOT_PROVISIONED 直接拒绝执行（CI 上曾因此让 R9 三判据整组红）"
     ]
   }
 }

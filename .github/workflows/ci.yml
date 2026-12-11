@@ -223,17 +223,31 @@ jobs:
 
       - name: 崩溃恢复三判据（E10 R9：执行中被杀 / 事务写到一半被杀 / 两进程争抢同一 run）
         run: |
-          set -e
           # 三个脚本各打一个崩溃点，都是真进程、真 SIGKILL、真两个进程：
           #   1. 节点执行中被杀      → resume 后已完成节点不重跑、被杀节点重跑一次
           #   2. 事务窗口内被杀      → 未提交的「说谎行」必须 0 行活下来（负控 --commit 必须可见）
           #   3. 两进程争抢同一 run  → B 必须 exit 3 + `is leased by`，且节点行零改动
           # 2 和 3 都依赖 043 run 级租约；租约判活走 /proc/<pid>，runner 上没有就退化
           # 成等 TTL(900s)——CI 里 2/3 会超时，所以必须先断言 /proc 可读。
+          #
+          # 用 ci_run_drill.sh 而不是三条 `bash`：这个 step 在 runner 上红过三次，
+          # 而 job 日志要 admin 权限（`403 Must have admin rights`），失败原因只躺在
+          # 登录才能看的网页里。wrapper 把每个脚本的尾部压成 `::error::` annotation，
+          # annotations API 匿名可读——红了也能查得动。
           test -d /proc/1 || { echo "no /proc, lease pid-liveness degrades"; exit 1; }
-          bash scripts/tests/test_workflow_crash_resume.sh
-          bash scripts/tests/test_workflow_midwrite_crash.sh
-          bash scripts/tests/test_workflow_lease_contention.sh
+          bash scripts/ci_run_drill.sh \
+            scripts/tests/test_workflow_crash_resume.sh \
+            scripts/tests/test_workflow_midwrite_crash.sh \
+            scripts/tests/test_workflow_lease_contention.sh
+
+      - name: 崩溃演练日志（失败时也保留，供下载）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drill-logs
+          path: target/drill-logs/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: 独立通用算法、状态机与 Runner contract package 检查
         run: |
