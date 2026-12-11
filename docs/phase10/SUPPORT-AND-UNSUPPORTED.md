@@ -55,6 +55,9 @@
   `[workspace.package] version` 决定）。`0.y.z` 语义下，`y` 自增视为可能破坏兼容。
 - **公共 API 基线**：`docs/api/public-api-baseline.txt` 由 `rp-api snapshot`（`crates/api-inventory`）
   维护，CI 里 `--check` 一旦红就说明**有破坏性变更**，必须显式更新基线并写进 CHANGELOG。
+- **兼容承诺的范围**：只承诺 4 个对外 crate（`runner-contracts` / `tool-state-machine` /
+  `retrieval-fusion` / `report-contract`），其余 `pub` 是内部实现而非承诺；版本语义、漂移
+  处理三步、明确不承诺项见 `docs/api/API-COMPATIBILITY-POLICY.md`。
 - **CHANGELOG**：`CHANGELOG.md`（Keep a Changelog 形态，`[Unreleased]` 段随提交累积）。
 - **支持窗口**：没有 LTS。只保证「当前 HEAD 的 `cargo test --workspace` 全绿」与
   「公共 API 基线不漂移」两件事。
