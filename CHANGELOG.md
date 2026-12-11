@@ -30,6 +30,8 @@
   - `observability`（bin `rp-metrics`）：把 perf 账本 / `PERF-PERCENTILES.md` /
     `SOAK-EVIDENCE.md` 渲染成 Prometheus textfile（14 条样本 + `rip_perf_regression`
     判据），写文件走 `.tmp`+rename；`METRICS-AND-ALERTS.md` §5 给 cron 与 4 条规则。
+  - C2 真解包实测：`scripts/check_crate_standalone.sh`（包+锁+vendor，4/4 PASS；
+    负控抽掉包内 schema 会红），已接 CI。
   - R8 分相位 profile + 热点修复：新增 `crates/context-broker/src/profile.rs` 与
     `rp-context load --profile`；定位 `plugin:knowledge.cve-v5` 单源 3244ms（144k 条
     APPROVED）；SQL `instr` 预筛后 c=1 p50 3391→509ms（6.7×），吞吐 0.29→1.93 req/s。
