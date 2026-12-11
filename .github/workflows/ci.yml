@@ -207,6 +207,14 @@ jobs:
           cargo build --offline -q -p database --bin rp-admin
           python3 scripts/tests/test_key_usage_report.py
 
+      - name: key 到期判据（E10 R5：rp-mcp 也认 expires_at，与 rp_server 同口径）
+        run: |
+          # 042 的迁移注释要求「校验路径必须同时判 revoked 与 expires」。
+          # rp_server（Python）早就判了，rp-mcp（Rust，协作派发入口）原来只判
+          # revoked —— 同一把过期 key，两个入口两套结论。这条探针盯的就是它。
+          cargo build --offline -q -p mcp-server --bin rp-mcp
+          python3 scripts/tests/test_rp_mcp_key_expiry.py
+
       - name: 升级/回滚演练（E10 D1：v41 → v42 → 恢复 → 签名回溯）
         run: |
           set -e

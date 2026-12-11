@@ -71,9 +71,20 @@ fn resolve_caller_key(token: &str, main_db: &Path) -> Option<String> {
     use sha2::{Digest, Sha256};
     let key_hash = format!("{:x}", Sha256::digest(token.as_bytes()));
     let conn = sqlite_connect_ro(main_db)?;
+    // R5（042 `api_key.expires_at`）：**到期与吊销必须同时判**。042 的迁移
+    // 注释写得很清楚——「revoked_at 管人为吊销，expires_at 管到期，两者都为
+    // NULL 即长期有效；校验路径必须同时判两者」。这里原来只判了 revoked，
+    // 于是 key-rotate 写入的宽限期一到，旧 key 在 rp-mcp 这条路径上**仍然
+    // 可用**，而 rp_server 那条路径已经拒了——同一个库、同一把 key，两个
+    // 入口两套结论。过期比较用 `strftime('%Y-%m-%dT%H:%M:%fZ','now')`，
+    // 与 042 列注释的毫秒形态（`…SS.sssZ`）和 rp_server.py 同款口径。
     let row: Option<(String, String)> = conn
         .query_row(
-            "SELECT ak.key_hash, ak.caller_id              FROM api_key AS ak JOIN caller AS c ON c.caller_id = ak.caller_id              WHERE ak.key_hash = ?1 AND ak.revoked_at IS NULL AND c.revoked_at IS NULL",
+            "SELECT ak.key_hash, ak.caller_id \
+             FROM api_key AS ak JOIN caller AS c ON c.caller_id = ak.caller_id \
+             WHERE ak.key_hash = ?1 \
+               AND ak.revoked_at IS NULL AND c.revoked_at IS NULL \
+               AND (ak.expires_at IS NULL OR ak.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
             [&key_hash],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
