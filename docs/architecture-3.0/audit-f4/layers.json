@@ -188,6 +188,11 @@
       "layer": 0,
       "owner": "core",
       "role": "独立发布包：工具执行状态机，零内部依赖"
+    },
+    "memory-plane": {
+      "layer": 2,
+      "owner": "core",
+      "role": "记忆三层（Runtime/Documents/Space），P11"
     }
   },
   "pythonModules": {

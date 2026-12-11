@@ -28,13 +28,16 @@ pub mod cache;
 pub mod contract_adapter;
 pub mod error;
 pub mod estimate;
+pub mod fold;
 pub mod intent;
 pub mod manifest;
 pub mod policy;
 pub mod score;
 pub mod source;
 pub mod sources;
+pub mod strategy;
 pub mod tokenizer;
+pub mod workspace;
 
 pub use assemble::{
     AssembleRequest, AssembledContext, AuditInfo, Broker, BudgetReport, CatalogCounts, Citation,
@@ -52,6 +55,10 @@ pub use domain::context::{
 };
 pub use error::ContextBrokerError;
 pub use estimate::{count_chars, est_tokens, est_tokens_formula, CharCounts};
+pub use fold::{
+    FactKind, FoldFact, FoldHit, FoldLedger, FoldOpts, FoldReceipt, FoldStatus, FoldSummary,
+    Restored,
+};
 pub use intent::{
     classify, detect_slots, emit_intent_event, ClassifyResult, FamilyRule, IntentConfig,
     KnowledgeIntentRule, AMBIGUOUS_CONFIDENCE_THRESHOLD, INTENT_ACTION,
@@ -76,7 +83,9 @@ pub use sources::rtis::{
     RTIS_SOURCE_ID, RTIS_TIMEOUT,
 };
 pub use sources::rulepack::{RuleEntry, RulePack, RulepackSource};
+pub use strategy::{compare as compare_strategy_order, OrderKey, StrategyKind};
 pub use tokenizer::{
     available as tokenizer_available, count_tokens as tokenizer_count, mode as tokenizer_mode,
     source as tokenizer_source, TokenizerAdapter,
 };
+pub use workspace::WorkspaceId;

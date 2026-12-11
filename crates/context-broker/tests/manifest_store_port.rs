@@ -38,6 +38,7 @@ impl ContextManifestStore for MemoryManifestStore {
 
     fn append_ref_event(
         &self,
+        _workspace_id: &str,
         manifest_id: &str,
         item_id: &str,
         event: RefEvent,
@@ -57,11 +58,19 @@ impl ContextManifestStore for MemoryManifestStore {
         Ok(id)
     }
 
-    fn manifest(&self, manifest_id: &str) -> Result<Option<ManifestRow>, ContextBrokerError> {
+    fn manifest(
+        &self,
+        _workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Option<ManifestRow>, ContextBrokerError> {
         Ok(self.manifests.lock().unwrap().get(manifest_id).cloned())
     }
 
-    fn items(&self, manifest_id: &str) -> Result<Vec<ItemRow>, ContextBrokerError> {
+    fn items(
+        &self,
+        _workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Vec<ItemRow>, ContextBrokerError> {
         Ok(self
             .items
             .lock()
@@ -72,7 +81,11 @@ impl ContextManifestStore for MemoryManifestStore {
             .collect())
     }
 
-    fn ref_events(&self, manifest_id: &str) -> Result<Vec<RefEventRow>, ContextBrokerError> {
+    fn ref_events(
+        &self,
+        _workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Vec<RefEventRow>, ContextBrokerError> {
         Ok(self
             .events
             .lock()
@@ -83,8 +96,12 @@ impl ContextManifestStore for MemoryManifestStore {
             .collect())
     }
 
-    fn expanded_tokens(&self, manifest_id: &str) -> Result<u64, ContextBrokerError> {
-        let events = self.ref_events(manifest_id)?;
+    fn expanded_tokens(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<u64, ContextBrokerError> {
+        let events = self.ref_events(workspace_id, manifest_id)?;
         Ok(events
             .iter()
             .filter(|row| row.event == RefEvent::Expanded)

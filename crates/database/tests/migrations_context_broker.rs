@@ -155,16 +155,20 @@ fn p4_1_migrate_twice_no_diff_on_dev_copy() {
             (35, "_registry_entry".to_string()),
             (36, "_registry_audit_hooks".to_string()),
             (37, "_tool_run_progress".to_string()),
+            (38, "_context_workspace_scope".to_string()),
+            (39, "_memory_plane".to_string()),
+            (40, "_context_fold".to_string()),
         ],
-        "first run must apply exactly 001..037"
+        "first run must apply exactly 001..040"
     );
 
     let dump1 = schema_dump(&pool);
     let uv1 = user_version(&pool);
     let sv1 = schema_version_rows(&pool);
     assert_eq!(
-        uv1, 37,
-        "user_version must be 37 after first run (chain tail 037)"
+        uv1,
+        database::LATEST_MIGRATION_VERSION,
+        "user_version must equal LATEST_MIGRATION_VERSION after first run"
     );
     assert!(
         sv1.iter()

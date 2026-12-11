@@ -136,6 +136,10 @@
     "rp-eri-parity": {
       "tier": "app",
       "role": "ERI 一致性对照，跨代行为比对"
+    },
+    "memory-plane": {
+      "tier": "kernel",
+      "role": "记忆三层（Runtime/Documents/Space），P11"
     }
   },
   "pythonTiers": {

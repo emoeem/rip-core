@@ -74,18 +74,27 @@ fn p2_4a_migrate_twice_no_diff_on_memory() {
 
     let pool = open_memory_pool();
 
-    // 第一次：全链 001..037 落地，链尾 037_tool_run_progress（007/008 落于链中段）。
+    // 第一次：全链 001..040 落地，链尾 040_context_fold（007/008 落于链中段）。
     let first = migrate(&pool, &dir).unwrap();
     let last = first.last().expect("at least one migration applied");
     assert_eq!(
         (last.version, last.name.as_str()),
-        (37, "_tool_run_progress"),
-        "first run must land 037 last"
+        (40, "_context_fold"),
+        "first run must land 040 last"
+    );
+    assert_eq!(
+        last.version as i64,
+        database::LATEST_MIGRATION_VERSION,
+        "链尾断言必须与 LATEST_MIGRATION_VERSION 同步"
     );
 
     let dump1 = schema_dump(&pool);
     let uv1 = user_version(&pool);
-    assert_eq!(uv1, 37, "user_version must be 37 after first run");
+    assert_eq!(
+        uv1,
+        database::LATEST_MIGRATION_VERSION,
+        "user_version must equal LATEST_MIGRATION_VERSION after first run"
+    );
 
     // 第二次：执行器按 user_version 全跳过，零变更。
     let second = migrate(&pool, &dir).unwrap();

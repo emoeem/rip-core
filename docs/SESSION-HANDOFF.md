@@ -1385,3 +1385,18 @@ cd /media/emo/code/pensting/rip-core && git push origin main
   2. 迁移链 037 落地后链尾被约十处硬编码为 036/034/31，`cargo test --workspace` 当前至少 11 个 suite 失败（5 个已证同因，`registry-plane` 内核基线快照另有一处过期）—— 说明全量回归没有人在跑。
   3. 演练类证据整体缺位：容量（仅 `assemble_ms=2.399`/`dispatch_ms=0.474` 单机中位、`#[ignore]` 不进 CI）、告警阈值、密钥轮换与撤销、异地灾备全为纸面。
 - 本次未能验证：**9 类**（全部 PG 用例——无服务、`RP_TEST_PG_DSN` 未设；全部 Podman 用例——`/run/user/1000/libpod` 只读导致 podman 任何调用即崩；GitHub Actions 结论；远程 Git revision consumer；Playwright 视觉门；`workers/python` 全量套件；`cargo test --workspace` 失败 suite 的精确总数；跨机/异地恢复；soak 与并发阶梯）。
+
+## P11 上下文与记忆层（2026-12-11，第三批）
+
+参照 `dsh-mnemon` 与 `billion-context` 的机制，给 RIP 加了记忆层与上下文组合/节省能力；方案书 `docs/phase11/CONTEXT-AND-MEMORY-PLAN.md`（§9 是实施记录，与方案有偏差的地方逐条标出）。
+
+落地四件，全部带实跑证据：
+
+- **P0 workspace 隔离**（`migrations/038_context_workspace_scope.sql` + `crates/context-broker/src/workspace.rs`）：三表加 `workspace_id`，读面 `manifest_in/items_in/expanded_tokens_in/ref_events_in` 全部 SQL 下推；`tests/workspace_isolation.rs` 5 passed。**偏差**：没给 `AssembleRequest` 加字段（21 处构造点），而是新增 `assemble_in(workspace, req)` 兼容入口 —— 隔离不是类型层强制，靠「生产面走 `_in` + SQL 过滤 + fail-closed」。
+- **P1 记忆三层**（新 crate `crates/memory-plane` + `migrations/039_memory_plane.sql`）：Runtime / Documents / Space 三源同一 `MemorySource` trait，写入按 `content_sha256` 幂等、revision 只追加；`cargo test -p memory-plane` 8 passed，clippy `-D warnings` 干净。
+- **P2 选择策略**（`crates/context-broker/src/strategy.rs`）：`Relevance` / `CheapestFirst`，`assemble_with_strategy` 接线，`assemble_in` 委托 `Relevance` 保证默认行为不变；`tests/strategy_order.rs` 6 + `tests/strategy_assemble.rs` 2 passed。
+- **P3 折叠账本 + P4 经济学**（`migrations/040_context_fold.sql` + `crates/context-broker/src/fold.rs` + `scripts/context_econ.py`）：`FoldSummary.facts[]` 保真清单是硬门（空 facts、无行号 path 直接拒），`compress/decompress/search_context/status` 四方法；`tests/fold_ledger.rs` 8 passed；`python3 -I scripts/context_econ.py --self-test` → `self-test ok: breakeven, folds, manifest_folds, net_saved, repay, restored_cost, saved`。
+
+迁移链尾：`LATEST_MIGRATION_VERSION = 40`（039/040 同批落地）。矩阵增量见 `docs/phase10/PRODUCTION-READINESS-MATRIX.md` §8（P11-1..P11-5，与 §2 的 33 行不混算）。
+
+未做（写在方案 §9.6，不假装）：provider 矩阵 / HTTP 代理；策略决定参与形态；search-engine 与 plugin-runtime 的 workspace 下推（R3 剩余）；折叠的自动触发阈值；online 学习排序（`tool_execution` 数据恒空）。

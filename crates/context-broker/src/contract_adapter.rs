@@ -61,6 +61,10 @@ fn map_error(error: ContextBrokerError) -> ContractError {
     match error {
         ContextBrokerError::InvalidInput { field, reason }
         | ContextBrokerError::Policy { field, reason } => invalid(format!("{field}: {reason}")),
+        ContextBrokerError::Workspace { reason } => ContractError::Invalid {
+            module: "context",
+            reason: format!("workspace: {reason}"),
+        },
         ContextBrokerError::Source { source, reason } => ContractError::Io {
             module: "context",
             reason: format!("source {source}: {reason}"),

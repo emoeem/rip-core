@@ -1,0 +1,14 @@
+[package]
+publish = false
+name = "memory-plane"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Phase 11 P1 分层记忆平面：RuntimeMemory（常驻硬上限）/ DocumentsSource（先检索后读）/ SpaceSource（SQLite 幂等写入 + 只追加 revision），workspace 作用域贯穿到 schema 与公开 API"
+
+[dependencies]
+database = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }

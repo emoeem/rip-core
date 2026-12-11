@@ -95,8 +95,13 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
     let last = first.last().expect("at least one migration applied");
     assert_eq!(
         (last.version, last.name.as_str()),
-        (37, "_tool_run_progress"),
-        "chain tail is now 037 (037 tool_run_progress; 036 registry audit hooks; 035 registry entry; 034 V1 source data-rights decisions; 033 KSE source review history)"
+        (40, "_context_fold"),
+        "chain tail is now 040 (040 context fold; 039 memory plane; 038 context workspace scope; 037 tool_run_progress)"
+    );
+    assert_eq!(
+        last.version as i64,
+        database::LATEST_MIGRATION_VERSION,
+        "链尾断言必须与 LATEST_MIGRATION_VERSION 同步：常量改了却没更新本用例，会在这里红"
     );
 
     let dump1 = schema_dump(&pool);
@@ -104,8 +109,9 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
         .with_conn(|c| c.query_row("PRAGMA user_version", [], |r| r.get(0)))
         .unwrap();
     assert_eq!(
-        uv, 37,
-        "user_version must be 37 after first run (chain tail 037)"
+        uv,
+        database::LATEST_MIGRATION_VERSION,
+        "user_version must equal LATEST_MIGRATION_VERSION after first run"
     );
 
     // 第二次：执行器按 user_version 全跳过，零变更。

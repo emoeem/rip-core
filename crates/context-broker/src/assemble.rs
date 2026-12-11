@@ -30,6 +30,8 @@ use crate::manifest::{ContextManifestStore, ItemRow, ManifestRow, ManifestStore,
 use crate::policy::BudgetPolicy;
 use crate::score::{candidate_est_tokens, score_candidate_with_keywords, ScoreWeights};
 use crate::source::{Candidate, ContextSource};
+use crate::strategy::StrategyKind;
+use crate::workspace::WorkspaceId;
 use crate::{ContentRef, ContextItemKind, ContextLayer, InclusionForm, RefEvent};
 use audit_engine::AuditEngine;
 use serde::Serialize;
@@ -129,7 +131,30 @@ impl<M: ContextManifestStore> Broker<M> {
     }
 
     /// 装配（设计稿 §10 `assemble(req) -> AssembledContext`）。
+    ///
+    /// 兼容入口：历史调用面与既有用例经此进 `'default'` workspace。
+    /// 生产调用面必须用 [`Broker::assemble_in`] 显式传 workspace（E10 R3）。
     pub fn assemble(&self, req: &AssembleRequest) -> Result<AssembledContext, ContextBrokerError> {
+        self.assemble_in(&WorkspaceId::legacy_default(), req)
+    }
+
+    /// 按 workspace 装配（E10 R3：清单与条目只在所属 workspace 内可见）。
+    pub fn assemble_in(
+        &self,
+        workspace: &WorkspaceId,
+        req: &AssembleRequest,
+    ) -> Result<AssembledContext, ContextBrokerError> {
+        self.assemble_with_strategy(workspace, req, StrategyKind::Relevance)
+    }
+
+    /// 按 workspace + 显式选择策略装配（P2：策略只影响**装填顺序**，不影响
+    /// 预算分配、打分口径与降级链；默认入口等价于 [`StrategyKind::Relevance`]）。
+    pub fn assemble_with_strategy(
+        &self,
+        workspace: &WorkspaceId,
+        req: &AssembleRequest,
+        strategy: StrategyKind,
+    ) -> Result<AssembledContext, ContextBrokerError> {
         if req.task_id.trim().is_empty() {
             return Err(ContextBrokerError::InvalidInput {
                 field: "task_id".to_string(),
@@ -216,16 +241,23 @@ impl<M: ContextManifestStore> Broker<M> {
             ));
         }
 
-        // 分桶排序：分数降序，同分按 item_id 稳定序。
+        // 分桶排序：由策略给出全序（默认 relevance 降序，同分按 item_id 稳定序）。
         scored.sort_by(|a, b| {
-            b.relevance
-                .cmp(&a.relevance)
-                .then_with(|| {
-                    b.score
-                        .partial_cmp(&a.score)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .then_with(|| a.candidate.item_id.cmp(&b.candidate.item_id))
+            crate::strategy::compare(
+                strategy,
+                &crate::strategy::OrderKey {
+                    relevance_hits: a.relevance,
+                    score: a.score,
+                    est_tokens: candidate_est_tokens(&a.candidate),
+                    item_id: a.candidate.item_id.clone(),
+                },
+                &crate::strategy::OrderKey {
+                    relevance_hits: b.relevance,
+                    score: b.score,
+                    est_tokens: candidate_est_tokens(&b.candidate),
+                    item_id: b.candidate.item_id.clone(),
+                },
+            )
         });
 
         let mut installed: Vec<InstalledItem> = Vec::new();
@@ -573,6 +605,7 @@ impl<M: ContextManifestStore> Broker<M> {
         // ---- 三表落库（只追加）----
         let manifest_row = ManifestRow {
             manifest_id: context.manifest_id.clone(),
+            workspace_id: workspace.as_str().to_string(),
             task_id: req.task_id.clone(),
             intent_json: serde_json::json!({
                 "status": intent.status.as_str(),
@@ -603,6 +636,7 @@ impl<M: ContextManifestStore> Broker<M> {
         for item in &installed {
             self.store.insert_item(&ItemRow {
                 manifest_id: manifest_row.manifest_id.clone(),
+                workspace_id: workspace.as_str().to_string(),
                 item_id: item.item_id.clone(),
                 layer: item.layer,
                 kind: item.candidate.kind,
@@ -645,6 +679,7 @@ impl<M: ContextManifestStore> Broker<M> {
                 }
             }
             self.store.append_ref_event(
+                workspace.as_str(),
                 &manifest_row.manifest_id,
                 &item.item_id,
                 RefEvent::Assembled,
@@ -662,15 +697,27 @@ impl<M: ContextManifestStore> Broker<M> {
     }
 
     /// L3 按需展开记账（设计稿 §10 `expand(manifest_id, item_id)`）。
+    ///
+    /// 兼容入口：等价 `expand_in(&WorkspaceId::legacy_default(), ..)`。
     pub fn expand(&self, manifest_id: &str, item_id: &str) -> Result<Expanded, ContextBrokerError> {
-        let row =
-            self.store
-                .manifest(manifest_id)?
-                .ok_or_else(|| ContextBrokerError::InvalidInput {
-                    field: "manifest_id".to_string(),
-                    reason: format!("manifest {manifest_id:?} not found"),
-                })?;
-        let items = self.store.items(manifest_id)?;
+        self.expand_in(&WorkspaceId::legacy_default(), manifest_id, item_id)
+    }
+
+    /// 按 workspace 展开（跨 workspace 的 manifest/item 一律不可见）。
+    pub fn expand_in(
+        &self,
+        workspace: &WorkspaceId,
+        manifest_id: &str,
+        item_id: &str,
+    ) -> Result<Expanded, ContextBrokerError> {
+        let row = self
+            .store
+            .manifest(workspace.as_str(), manifest_id)?
+            .ok_or_else(|| ContextBrokerError::InvalidInput {
+                field: "manifest_id".to_string(),
+                reason: format!("manifest {manifest_id:?} not found"),
+            })?;
+        let items = self.store.items(workspace.as_str(), manifest_id)?;
         let item = items.iter().find(|i| i.item_id == item_id).ok_or_else(|| {
             ContextBrokerError::InvalidInput {
                 field: "item_id".to_string(),
@@ -678,7 +725,9 @@ impl<M: ContextManifestStore> Broker<M> {
             }
         })?;
         let alloc = self.policy.allocate()?;
-        let used_l3 = self.store.expanded_tokens(manifest_id)?;
+        let used_l3 = self
+            .store
+            .expanded_tokens(workspace.as_str(), manifest_id)?;
         let remaining = alloc.l3_reserved.saturating_sub(used_l3);
 
         let source = self
@@ -750,6 +799,7 @@ impl<M: ContextManifestStore> Broker<M> {
         let granted = cost;
         let remaining_after = remaining - granted;
         self.store.append_ref_event(
+            workspace.as_str(),
             manifest_id,
             item_id,
             RefEvent::Expanded,
@@ -794,16 +844,27 @@ impl<M: ContextManifestStore> Broker<M> {
     }
 
     /// 清单视图（设计稿 §10 `manifest(manifest_id) -> ManifestView`）。
+    ///
+    /// 兼容入口：等价 `manifest_in(&WorkspaceId::legacy_default(), ..)`。
     pub fn manifest(&self, manifest_id: &str) -> Result<ManifestView, ContextBrokerError> {
-        let manifest =
-            self.store
-                .manifest(manifest_id)?
-                .ok_or_else(|| ContextBrokerError::InvalidInput {
-                    field: "manifest_id".to_string(),
-                    reason: format!("manifest {manifest_id:?} not found"),
-                })?;
-        let items = self.store.items(manifest_id)?;
-        let ref_events = self.store.ref_events(manifest_id)?;
+        self.manifest_in(&WorkspaceId::legacy_default(), manifest_id)
+    }
+
+    /// 按 workspace 读清单视图（跨 workspace 读即 `not found`，不泄漏存在性）。
+    pub fn manifest_in(
+        &self,
+        workspace: &WorkspaceId,
+        manifest_id: &str,
+    ) -> Result<ManifestView, ContextBrokerError> {
+        let manifest = self
+            .store
+            .manifest(workspace.as_str(), manifest_id)?
+            .ok_or_else(|| ContextBrokerError::InvalidInput {
+                field: "manifest_id".to_string(),
+                reason: format!("manifest {manifest_id:?} not found"),
+            })?;
+        let items = self.store.items(workspace.as_str(), manifest_id)?;
+        let ref_events = self.store.ref_events(workspace.as_str(), manifest_id)?;
         Ok(ManifestView {
             manifest,
             items,

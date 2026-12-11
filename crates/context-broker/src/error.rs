@@ -21,6 +21,11 @@ pub enum ContextBrokerError {
         /// 拒绝原因。
         reason: String,
     },
+    /// workspace 作用域非法或跨租户访问（E10 R3：上下文清单的租户边界）。
+    Workspace {
+        /// 拒绝原因（空 id、超长、跨 workspace 读取等）。
+        reason: String,
+    },
     /// 上游源取数失败（ContextSource 实现的 IO、解析或查询错误；
     /// P4-2 起由 rulepack/registry/plugin 源使用，设计稿 §10 source.rs 面）。
     Source {
@@ -39,6 +44,9 @@ impl fmt::Display for ContextBrokerError {
             }
             ContextBrokerError::InvalidInput { field, reason } => {
                 write!(f, "invalid context broker input {field:?}: {reason}")
+            }
+            ContextBrokerError::Workspace { reason } => {
+                write!(f, "workspace scope rejected: {reason}")
             }
             ContextBrokerError::Source { source, reason } => {
                 write!(f, "context source {source:?} failed: {reason}")

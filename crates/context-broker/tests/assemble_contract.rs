@@ -336,7 +336,7 @@ fn p4_4_expand_logs_ref_event_and_deducts_l3_reserved() {
     assert_eq!(
         broker
             .store()
-            .expanded_tokens(&context.manifest_id)
+            .expanded_tokens("default", &context.manifest_id)
             .unwrap(),
         10,
         "已用 l3 由 EXPANDED 事件推导（只追加语义）"

@@ -133,3 +133,22 @@ $ git status --short
 4. **修 fmt**：`cargo fmt --all`（11 处 use 排序），否则 CI rust job 必红。
 5. **把检查器实跑接进 CI**：`arch_three_way_check.py` / `arch_dep_check.py` / `arch_domain_coupling_check.py` / `f2_contract_check.py` / `file_size_audit.py` 目前只在 `python-workers` job 跑它们自己的单测，实跑缺失。
 6. **给 context 层补 workspace 隔离**（R3），这是唯一需要设计评审而不是机械修的缺口。
+
+---
+
+## 8. P11 增量（2026-12-11）：上下文与记忆层
+
+这一节是**本轮新增能力的就绪口径**，与 §2 的 33 行不混算——§2 保持审计当日的
+原样（历史事实），本节的每一行都以本轮实跑输出为证据。
+
+| ID | 能力 | 状态 | 证据（本轮实跑） | 缺口 |
+|---|---|---|---|---|
+| P11-1 | context-broker 的 workspace 隔离（R3 的其中一块） | 通过 | `migrations/038_context_workspace_scope.sql`；`crates/context-broker/tests/workspace_isolation.rs` 5 passed（含跨 workspace 错误串不含对方 id、直接 SQL 查 `workspace_id` 列）；读面 `manifest_in/items_in/expanded_tokens_in/ref_events_in` 全部 `AND workspace_id = ?` | search-engine / plugin-runtime 仍未下推（R3 剩余），`grep -rn workspace_id crates/search-engine/src` 与 `crates/plugin-runtime/src` 仍为 0 |
+| P11-2 | 记忆三层（Runtime / Documents / Space） | 通过 | 新 crate `crates/memory-plane`；`cargo test -p memory-plane --offline` 8 passed；`cargo clippy -p memory-plane --all-targets -- -D warnings` 干净；`migrations/039_memory_plane.sql` 四表全带 `workspace_id` | 没有接到装配面（尚未在 `assemble_with_strategy` 里消费 memory 预算段）；`memory_history` 预算项仍是 0 |
+| P11-3 | 折叠账本（compress / decompress / search_context / status） | 通过 | `migrations/040_context_fold.sql`；`crates/context-broker/tests/fold_ledger.rs` 8 passed；保真清单为空/无行号 path/区间过小/无收益四类请求均被拒 | 自动触发阈值未定（缺真实长会话数据）；`facts` 的机器校验只有「非空 + path 带行号」两条，语义完整性靠人工 |
+| P11-4 | 选择策略可换 | 通过 | `crates/context-broker/src/strategy.rs` + `tests/strategy_order.rs` 6 passed + `tests/strategy_assemble.rs` 2 passed（同一候选集装填序真的翻转；默认入口与显式 Relevance 的 `selection_hash` 相等） | 策略只影响排序，不影响参与形态（降级链仍是设计稿 §5.3 固定条款）；online 学习排序因 `tool_execution` 数据恒空不做 |
+| P11-5 | 折叠经济学可复算 | 通过 | `python3 -I scripts/context_econ.py --self-test` → `self-test ok: breakeven, folds, manifest_folds, net_saved, repay, restored_cost, saved`；对 `migrations/platform-dryrun.db` 实跑输出 `no folds recorded`（该库无 `context_fold`） | 只读报表；没有接进 CI 趋势图（需要长期数据） |
+
+**本节对外的一条硬话**：P11-1 的隔离**不是类型层强制**——`assemble()` 仍留在
+`'default'` workspace，生产调用面必须走 `assemble_in(workspace, req)`。这条已经写进
+`crates/context-broker/src/assemble.rs:136` 的 doc 注释与 P11 方案 §9.1，不靠记忆传递。

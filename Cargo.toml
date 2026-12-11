@@ -32,6 +32,7 @@ members = [
     "crates/report-engine",
     "crates/knowledge-contracts",
     "crates/registry-plane",
+    "crates/memory-plane",
     "tests",
 ]
 exclude = ["crates/retrieval-fusion", "crates/tool-state-machine", "crates/report-contract", "crates/runner-contracts"]

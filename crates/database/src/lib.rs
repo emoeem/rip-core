@@ -38,7 +38,7 @@ pub use rusqlite;
 /// 加新迁移时只改这一处：测试与运行期的链尾断言一律引用本常量，不再写字面量。
 /// `chain_tail_matches_migrations_dir` 单测会扫真实 `migrations/` 目录核对，
 /// 加了迁移忘记改这里会立刻失败。
-pub const LATEST_MIGRATION_VERSION: i64 = 37;
+pub const LATEST_MIGRATION_VERSION: i64 = 40;
 
 #[cfg(test)]
 mod chain_tail_tests {

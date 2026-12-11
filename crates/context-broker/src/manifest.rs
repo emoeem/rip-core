@@ -24,6 +24,8 @@ fn row_err(e: domain::DomainError) -> database::rusqlite::Error {
 pub struct ManifestRow {
     /// 清单 id（ctxm-<hex>，重装配出新 id）。
     pub manifest_id: String,
+    /// 归属 workspace（E10 R3：跨租户不可见；迁移前历史行为 'default'）。
+    pub workspace_id: String,
     /// 关联任务。
     pub task_id: String,
     /// IntentQuery 快照（JSON）。
@@ -49,6 +51,8 @@ pub struct ManifestRow {
 /// 清单条目行（context_manifest_item 投影）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
+    /// 归属 workspace（与清单头一致；跨租户不可见）。
+    pub workspace_id: String,
     /// 所属清单。
     pub manifest_id: String,
     /// 条目 id（清单内唯一）。
@@ -107,19 +111,36 @@ pub trait ContextManifestStore: Send + Sync {
     /// Append one reference lifecycle event and return its store-local sequence.
     fn append_ref_event(
         &self,
+        workspace_id: &str,
         manifest_id: &str,
         item_id: &str,
         event: RefEvent,
         detail_json: &str,
     ) -> Result<i64, ContextBrokerError>;
     /// Read a manifest header.
-    fn manifest(&self, manifest_id: &str) -> Result<Option<ManifestRow>, ContextBrokerError>;
+    fn manifest(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Option<ManifestRow>, ContextBrokerError>;
     /// Read manifest items in stable item-id order.
-    fn items(&self, manifest_id: &str) -> Result<Vec<ItemRow>, ContextBrokerError>;
+    fn items(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Vec<ItemRow>, ContextBrokerError>;
     /// Read manifest reference events in append order.
-    fn ref_events(&self, manifest_id: &str) -> Result<Vec<RefEventRow>, ContextBrokerError>;
+    fn ref_events(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Vec<RefEventRow>, ContextBrokerError>;
     /// Derive the total expanded-token usage from append-only events.
-    fn expanded_tokens(&self, manifest_id: &str) -> Result<u64, ContextBrokerError>;
+    fn expanded_tokens(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<u64, ContextBrokerError>;
 }
 
 /// 三表持久化门面（只追加；读回供对账与 expand 记账）。
@@ -143,12 +164,13 @@ impl ManifestStore {
         self.pool
             .with_conn(|c| {
                 c.execute(
-                    "INSERT INTO context_manifest (manifest_id, task_id, intent_json,
+                    "INSERT INTO context_manifest (manifest_id, workspace_id, task_id, intent_json,
                        policy_version, broker_version, budget_json, totals_json,
                        intent_status, selection_hash, created_at, schema_version)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     database::rusqlite::params![
                         row.manifest_id,
+                        row.workspace_id,
                         row.task_id,
                         row.intent_json,
                         row.policy_version,
@@ -174,12 +196,13 @@ impl ManifestStore {
         self.pool
             .with_conn(|c| {
                 c.execute(
-                    "INSERT INTO context_manifest_item (manifest_id, item_id, layer, kind,
+                    "INSERT INTO context_manifest_item (manifest_id, workspace_id, item_id, layer, kind,
                        ref_id, ref_version, source, title, reason, matched_signals_json,
                        est_tokens, included, content_hash)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                     database::rusqlite::params![
                         row.manifest_id,
+                        row.workspace_id,
                         row.item_id,
                         row.layer.as_str(),
                         row.kind.as_str(),
@@ -205,6 +228,7 @@ impl ManifestStore {
     /// 追加引用事件（ASSEMBLED/EXPANDED/EVICTED/CITED_*；expand 记账落点）。
     pub fn append_ref_event(
         &self,
+        workspace_id: &str,
         manifest_id: &str,
         item_id: &str,
         event: RefEvent,
@@ -213,10 +237,11 @@ impl ManifestStore {
         self.pool
             .with_conn(|c| {
                 c.execute(
-                    "INSERT INTO context_ref_log (manifest_id, item_id, event, detail_json, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO context_ref_log (manifest_id, workspace_id, item_id, event, detail_json, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     database::rusqlite::params![
                         manifest_id,
+                        workspace_id,
                         item_id,
                         event.as_str(),
                         detail_json,
@@ -232,30 +257,35 @@ impl ManifestStore {
     }
 
     /// 读回清单头（对账与 expand 校验）。
-    pub fn manifest(&self, manifest_id: &str) -> Result<Option<ManifestRow>, ContextBrokerError> {
+    pub fn manifest(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Option<ManifestRow>, ContextBrokerError> {
         self.pool
             .with_conn(|c| {
                 let row = c
                     .query_row(
-                        "SELECT manifest_id, task_id, intent_json, policy_version,
+                        "SELECT manifest_id, workspace_id, task_id, intent_json, policy_version,
                             broker_version, budget_json, totals_json, intent_status,
                             selection_hash, created_at, schema_version
-                         FROM context_manifest WHERE manifest_id = ?1",
-                        [manifest_id],
+                         FROM context_manifest WHERE manifest_id = ?1 AND workspace_id = ?2",
+                        database::rusqlite::params![manifest_id, workspace_id],
                         |r| {
                             Ok(ManifestRow {
                                 manifest_id: r.get(0)?,
-                                task_id: r.get(1)?,
-                                intent_json: r.get(2)?,
-                                policy_version: r.get(3)?,
-                                broker_version: r.get(4)?,
-                                budget_json: r.get(5)?,
-                                totals_json: r.get(6)?,
-                                intent_status: IntentStatus::parse(&r.get::<_, String>(7)?)
+                                workspace_id: r.get(1)?,
+                                task_id: r.get(2)?,
+                                intent_json: r.get(3)?,
+                                policy_version: r.get(4)?,
+                                broker_version: r.get(5)?,
+                                budget_json: r.get(6)?,
+                                totals_json: r.get(7)?,
+                                intent_status: IntentStatus::parse(&r.get::<_, String>(8)?)
                                     .map_err(row_err)?,
-                                selection_hash: r.get(8)?,
-                                created_at: r.get(9)?,
-                                schema_version: r.get(10)?,
+                                selection_hash: r.get(9)?,
+                                created_at: r.get(10)?,
+                                schema_version: r.get(11)?,
                             })
                         },
                     )
@@ -273,32 +303,38 @@ impl ManifestStore {
     }
 
     /// 读回清单全部条目（按 item_id 序）。
-    pub fn items(&self, manifest_id: &str) -> Result<Vec<ItemRow>, ContextBrokerError> {
+    pub fn items(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Vec<ItemRow>, ContextBrokerError> {
         self.pool
             .with_conn(|c| {
                 let mut stmt = c.prepare(
-                    "SELECT manifest_id, item_id, layer, kind, ref_id, ref_version, source,
+                    "SELECT manifest_id, workspace_id, item_id, layer, kind, ref_id, ref_version, source,
                             title, reason, matched_signals_json, est_tokens, included, content_hash
-                     FROM context_manifest_item WHERE manifest_id = ?1 ORDER BY item_id",
+                     FROM context_manifest_item WHERE manifest_id = ?1 AND workspace_id = ?2
+                     ORDER BY item_id",
                 )?;
                 let rows = stmt
-                    .query_map([manifest_id], |r| {
+                    .query_map(database::rusqlite::params![manifest_id, workspace_id], |r| {
                         Ok(ItemRow {
                             manifest_id: r.get(0)?,
-                            item_id: r.get(1)?,
-                            layer: ContextLayer::parse(&r.get::<_, String>(2)?).map_err(row_err)?,
-                            kind: ContextItemKind::parse(&r.get::<_, String>(3)?)
+                            workspace_id: r.get(1)?,
+                            item_id: r.get(2)?,
+                            layer: ContextLayer::parse(&r.get::<_, String>(3)?).map_err(row_err)?,
+                            kind: ContextItemKind::parse(&r.get::<_, String>(4)?)
                                 .map_err(row_err)?,
-                            ref_id: r.get(4)?,
-                            ref_version: r.get(5)?,
-                            source: r.get(6)?,
-                            title: r.get(7)?,
-                            reason: r.get(8)?,
-                            matched_signals_json: r.get(9)?,
-                            est_tokens: r.get(10)?,
-                            included: InclusionForm::parse(&r.get::<_, String>(11)?)
+                            ref_id: r.get(5)?,
+                            ref_version: r.get(6)?,
+                            source: r.get(7)?,
+                            title: r.get(8)?,
+                            reason: r.get(9)?,
+                            matched_signals_json: r.get(10)?,
+                            est_tokens: r.get(11)?,
+                            included: InclusionForm::parse(&r.get::<_, String>(12)?)
                                 .map_err(row_err)?,
-                            content_hash: r.get(12)?,
+                            content_hash: r.get(13)?,
                         })
                     })?
                     .collect::<Result<Vec<_>, database::rusqlite::Error>>()?;
@@ -312,24 +348,32 @@ impl ManifestStore {
 
     /// 读回清单全部引用事件（按 log_id 序；l3 已用额度由此推导，只追加
     /// 语义下无需更新 totals_json）。
-    pub fn ref_events(&self, manifest_id: &str) -> Result<Vec<RefEventRow>, ContextBrokerError> {
+    pub fn ref_events(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Vec<RefEventRow>, ContextBrokerError> {
         self.pool
             .with_conn(|c| {
                 let mut stmt = c.prepare(
                     "SELECT log_id, manifest_id, item_id, event, detail_json, created_at
-                     FROM context_ref_log WHERE manifest_id = ?1 ORDER BY log_id",
+                     FROM context_ref_log WHERE manifest_id = ?1 AND workspace_id = ?2
+                     ORDER BY log_id",
                 )?;
                 let rows = stmt
-                    .query_map([manifest_id], |r| {
-                        Ok(RefEventRow {
-                            log_id: r.get(0)?,
-                            manifest_id: r.get(1)?,
-                            item_id: r.get(2)?,
-                            event: RefEvent::parse(&r.get::<_, String>(3)?).map_err(row_err)?,
-                            detail_json: r.get(4)?,
-                            created_at: r.get(5)?,
-                        })
-                    })?
+                    .query_map(
+                        database::rusqlite::params![manifest_id, workspace_id],
+                        |r| {
+                            Ok(RefEventRow {
+                                log_id: r.get(0)?,
+                                manifest_id: r.get(1)?,
+                                item_id: r.get(2)?,
+                                event: RefEvent::parse(&r.get::<_, String>(3)?).map_err(row_err)?,
+                                detail_json: r.get(4)?,
+                                created_at: r.get(5)?,
+                            })
+                        },
+                    )?
                     .collect::<Result<Vec<_>, database::rusqlite::Error>>()?;
                 Ok::<Vec<RefEventRow>, database::rusqlite::Error>(rows)
             })
@@ -341,8 +385,12 @@ impl ManifestStore {
 
     /// 汇总某清单已展开的 l3 tokens（EXPANDED 事件 detail.granted_tokens 之和；
     /// 只追加语义下的已用额度推导）。
-    pub fn expanded_tokens(&self, manifest_id: &str) -> Result<u64, ContextBrokerError> {
-        let events = self.ref_events(manifest_id)?;
+    pub fn expanded_tokens(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<u64, ContextBrokerError> {
+        let events = self.ref_events(workspace_id, manifest_id)?;
         let mut total = 0u64;
         for event in events {
             if event.event == RefEvent::Expanded {
@@ -369,27 +417,51 @@ impl ContextManifestStore for ManifestStore {
 
     fn append_ref_event(
         &self,
+        workspace_id: &str,
         manifest_id: &str,
         item_id: &str,
         event: RefEvent,
         detail_json: &str,
     ) -> Result<i64, ContextBrokerError> {
-        ManifestStore::append_ref_event(self, manifest_id, item_id, event, detail_json)
+        ManifestStore::append_ref_event(
+            self,
+            workspace_id,
+            manifest_id,
+            item_id,
+            event,
+            detail_json,
+        )
     }
 
-    fn manifest(&self, manifest_id: &str) -> Result<Option<ManifestRow>, ContextBrokerError> {
-        ManifestStore::manifest(self, manifest_id)
+    fn manifest(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Option<ManifestRow>, ContextBrokerError> {
+        ManifestStore::manifest(self, workspace_id, manifest_id)
     }
 
-    fn items(&self, manifest_id: &str) -> Result<Vec<ItemRow>, ContextBrokerError> {
-        ManifestStore::items(self, manifest_id)
+    fn items(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Vec<ItemRow>, ContextBrokerError> {
+        ManifestStore::items(self, workspace_id, manifest_id)
     }
 
-    fn ref_events(&self, manifest_id: &str) -> Result<Vec<RefEventRow>, ContextBrokerError> {
-        ManifestStore::ref_events(self, manifest_id)
+    fn ref_events(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<Vec<RefEventRow>, ContextBrokerError> {
+        ManifestStore::ref_events(self, workspace_id, manifest_id)
     }
 
-    fn expanded_tokens(&self, manifest_id: &str) -> Result<u64, ContextBrokerError> {
-        ManifestStore::expanded_tokens(self, manifest_id)
+    fn expanded_tokens(
+        &self,
+        workspace_id: &str,
+        manifest_id: &str,
+    ) -> Result<u64, ContextBrokerError> {
+        ManifestStore::expanded_tokens(self, workspace_id, manifest_id)
     }
 }
