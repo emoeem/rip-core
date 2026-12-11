@@ -13,7 +13,31 @@ OLD_PORT="${1:-$(pick_port)}"; NEW_PORT="${2:-$(pick_port)}"
 while [[ "${NEW_PORT}" == "${OLD_PORT}" ]]; do NEW_PORT="$(pick_port)"; done
 TOKEN="drill-$$"
 D="target/rollout-drill"; rm -rf "$D"; mkdir -p "$D"
+# 种子库：`migrations/platform*.db` 全部在 .gitignore 里（*.db），所以干净的 CI 检出
+# **没有**这两个文件。原来直接 `cp`，cp 失败被 `set -o pipefail` 之外吞掉，服务起来
+# 连表都没有 → 探活 500 → 演练判红，看着像"灰度逻辑坏了"，实际是"没有库"。
+# 所以：找不到就按 migrations/*.sql 顺序现场建一份（42 个脚本，SQLite 毫秒级）。
 SEED="migrations/platform-fullbatch.db"; [[ -f "$SEED" ]] || SEED="migrations/platform.db"
+if [[ ! -f "$SEED" ]]; then
+  echo "== 种子库不存在（CI 干净检出），现场按 migrations/*.sql 建库"
+  python3 - "$D/seed.db" <<'PYEOF' || { echo "[FAIL] 现场建库失败"; exit 1; }
+import sqlite3, sys, pathlib
+out = pathlib.Path(sys.argv[1])
+conn = sqlite3.connect(out)
+files = sorted(pathlib.Path("migrations").glob("[0-9][0-9][0-9]_*.sql"))
+if not files:
+    print("migrations 目录里没有 0NN_*.sql", file=sys.stderr); raise SystemExit(1)
+for f in files:
+    conn.executescript(f.read_text(encoding="utf-8"))
+tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+for need in ("tool", "tool_run"):
+    if need not in tables:
+        print(f"建库后缺少表 {need}（migrations 顺序有问题？）", file=sys.stderr); raise SystemExit(1)
+conn.commit(); conn.close()
+print(f"  建库完成：{len(files)} 个脚本，{len(tables)} 张表")
+PYEOF
+  SEED="$D/seed.db"
+fi
 cp "$SEED" "$D/a.db"; cp "$SEED" "$D/b.db"
 
 PASS=0; FAIL=0
@@ -44,8 +68,12 @@ wait_up "${OLD_PORT}" || { echo "[FAIL] 旧实例没起来"; tail -5 "$D/a.log";
 NEW_PID="$(boot b "${NEW_PORT}")"; PIDS+=("$NEW_PID")
 wait_up "${NEW_PORT}" || { echo "[FAIL] 新实例没起来"; tail -5 "$D/b.log"; exit 1; }
 
-cargo build --offline -q -p rollout --bin rp-rollout || { echo "[FAIL] 构建 rp-rollout"; exit 1; }
 B=target/debug/rp-rollout
+# 二进制优先用现成的：`cargo test -p rollout` 之后再 build 是浪费，而且这个脚本
+# 也可能在"只有构建产物、没有 Cargo.toml"的环境里跑（比如解包校验）。
+if [[ ! -x "$B" ]]; then
+  cargo build --offline -q -p rollout --bin rp-rollout || { echo "[FAIL] 构建 rp-rollout"; exit 1; }
+fi
 probe() { "$B" --old "127.0.0.1:${OLD_PORT}" --new "127.0.0.1:${NEW_PORT}" \
             --auth "Bearer ${TOKEN}" --json-out "$D/$1.json" >"$D/$1.out" 2>&1; echo $?; }
 

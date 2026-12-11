@@ -100,3 +100,23 @@ esac
 3. **多副本一致性**：两个实例共用同一个 sqlite 会成为新的单点；真实蓝绿要么
    读写分离，要么在切换窗口内禁写。这一点与 `docs/operations/SYSTEMD-DEPLOY.md`
    §5 的"单库写"是同一个坑。
+
+## 种子库：干净检出里根本没有
+
+`migrations/platform*.db` 在 `.gitignore` 里（`*.db`），所以 CI 的干净检出**没有任何
+种子库**。演练脚本原来的写法是 `cp migrations/platform-fullbatch.db …`，在 CI 上这个
+`cp` 直接失败，随后服务起在空路径上、探活 500 → 整条演练判红。表现出来像"灰度逻辑
+坏了"，实际是"没有库"——这是最容易误判的一类红。
+
+现在的行为：找不到种子库就按 `migrations/[0-9][0-9][0-9]_*.sql` 顺序现场建一份
+（42 个脚本 → 87 张表，SQLite 毫秒级），并断言 `tool` / `tool_run` 两张表存在。
+建完再拷两份给 old/new 实例，保证两侧同源。
+
+复验方式（不用 CI）：
+
+```bash
+W=$(mktemp -d /tmp/rp-drill.XXXX); mkdir -p "$W/target/debug" "$W/migrations"
+cp -r scripts apps "$W"/; cp target/debug/rp-rollout "$W/target/debug/"
+cp migrations/*.sql "$W/migrations/"      # 只拷 sql，不拷 db —— 复现干净检出
+cd "$W" && bash scripts/rollout_drill.sh  # 期望 PASS=6 FAIL=0
+```
