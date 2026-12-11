@@ -13,11 +13,15 @@
 
 use database::{migrate, DbPath, Pool, PoolConfig};
 use domain::ToolRunStatus;
+use runner_contracts::{
+    RunControl, RunControlError, RunnerBudget, RunnerContext, RunnerOutcome, RunnerRequest,
+    RunnerV2,
+};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tool_engine::adapter::{
     execute_via_engine, map_worker_code, AdapterCall, PythonWorkerAdapter, PythonWorkerConfig,
     RestartPolicy,
@@ -637,4 +641,92 @@ fn workers_directory_untouched_by_tests() {
         violations.is_empty(),
         "workers/ must be untouched (except pinned P7-5 deliverable marker), got: {violations:?}"
     );
+}
+
+struct TimedRunControl {
+    started: Instant,
+    cancel_after: Duration,
+}
+
+impl RunControl for TimedRunControl {
+    fn cancellation_requested(&self) -> Result<bool, RunControlError> {
+        Ok(self.started.elapsed() >= self.cancel_after)
+    }
+}
+
+#[test]
+fn runner_v2_python_worker_observes_external_control_without_engine_handle() {
+    let cache_dir = std::env::temp_dir().join(format!(
+        "rip-runner-v2-cache-{}-{}",
+        std::process::id(),
+        ENV_SEQ.fetch_add(1, Ordering::SeqCst)
+    ));
+    let adapter = parse_adapter(
+        "debug-worker",
+        "crates/tool-engine/tests/fixtures/debug_worker.py",
+        &cache_dir,
+        true,
+    );
+    let runner = tool_engine::PythonWorkerRunner { adapter };
+    let request = RunnerRequest {
+        run_id: "rn-runner-v2-control".to_string(),
+        tool_id: "rip.t.debug".to_string(),
+        tool_version: "0.1.0".to_string(),
+        task: json!({"op":"sleep","ms":3000}),
+        budget: RunnerBudget::try_new(10_000, 65_536).unwrap(),
+        idempotency_key: None,
+    };
+    let control = TimedRunControl {
+        started: Instant::now(),
+        cancel_after: Duration::from_millis(300),
+    };
+    let execution = runner
+        .execute(&request, &RunnerContext::default(), &control)
+        .unwrap();
+    assert!(matches!(execution.outcome, RunnerOutcome::Cancelled { .. }));
+    assert_eq!(execution.environment.runtime_type, "python_worker");
+    assert_eq!(
+        execution.environment.worker_protocol_version.as_deref(),
+        Some("1")
+    );
+    runner.adapter.shutdown();
+    let _ = std::fs::remove_dir_all(cache_dir);
+}
+
+#[test]
+fn external_engine_cancel_is_observed_through_storage_neutral_run_control() {
+    let (engine, registry, cache_dir) = fresh_env();
+    register_debug_tool(&registry);
+    let adapter = parse_adapter(
+        "debug-worker",
+        "crates/tool-engine/tests/fixtures/debug_worker.py",
+        &cache_dir,
+        true,
+    );
+    submit_debug(
+        &engine,
+        "rn-e2e-external-cancel",
+        json!({"op": "sleep", "ms": 3000}),
+        10,
+    );
+
+    let cancel_engine = engine.clone();
+    let cancel_thread = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(cancel_engine
+            .request_cancel("rn-e2e-external-cancel")
+            .unwrap());
+    });
+    let out = execute_via_engine(AdapterCall {
+        engine: &engine,
+        run_id: "rn-e2e-external-cancel",
+        adapter: &adapter,
+        cancel_after: None,
+    })
+    .unwrap();
+    cancel_thread.join().expect("external cancel request");
+    assert_eq!(out.envelope.status, ToolRunStatus::Cancelled);
+    assert_eq!(out.envelope.error.as_ref().unwrap().category, "CANCELLED");
+    assert!(row_cancel_requested_at(&engine, "rn-e2e-external-cancel").is_some());
+    adapter.shutdown();
 }

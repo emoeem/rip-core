@@ -37,19 +37,17 @@ test("exports the approved slice and reports the same digest twice", async ({ re
   // 没有批准关系时这个 spec 没有意义——先失败，而不是测一个空 Bundle。
   expect(summary.relations_by_status.APPROVED ?? 0).toBeGreaterThan(0);
 
-  const first = await request.get(
-    `${API_BASE}/api/graph/export?source=knowledge.attack-stix`,
-    { headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {} },
-  );
+  const first = await request.get(`${API_BASE}/api/graph/export?source=knowledge.attack-stix`, {
+    headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {},
+  });
   expect(first.status()).toBe(200);
   const firstBody = await first.json();
   expect(firstBody.objects).toBeGreaterThan(0);
   expect(firstBody.report.relationships).toBeGreaterThan(0);
 
-  const second = await request.get(
-    `${API_BASE}/api/graph/export?source=knowledge.attack-stix`,
-    { headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {} },
-  );
+  const second = await request.get(`${API_BASE}/api/graph/export?source=knowledge.attack-stix`, {
+    headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {},
+  });
   const secondBody = await second.json();
   // 语义摘要必须稳定：字节摘要每次都会变（stix2 填 created/modified）。
   expect(secondBody.semantic_sha256).toBe(firstBody.semantic_sha256);

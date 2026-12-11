@@ -7,6 +7,20 @@
 //! 未列入表的跃迁一律非法。
 
 use domain::ToolRunStatus;
+use tool_state_machine::RunState;
+
+fn to_core_state(status: ToolRunStatus) -> RunState {
+    match status {
+        ToolRunStatus::Queued => RunState::Queued,
+        ToolRunStatus::WaitingForRunner => RunState::WaitingForRunner,
+        ToolRunStatus::Preparing => RunState::Preparing,
+        ToolRunStatus::Running => RunState::Running,
+        ToolRunStatus::Succeeded => RunState::Succeeded,
+        ToolRunStatus::Failed => RunState::Failed,
+        ToolRunStatus::TimedOut => RunState::TimedOut,
+        ToolRunStatus::Cancelled => RunState::Cancelled,
+    }
+}
 
 /// 全部合法状态对（§3.2 表第 2 到 12 行；初始落库行由提交受理承载）。
 pub const LEGAL_TRANSITIONS: [(ToolRunStatus, ToolRunStatus); 11] = [
@@ -36,20 +50,14 @@ pub const LEGAL_TRANSITIONS: [(ToolRunStatus, ToolRunStatus); 11] = [
 
 /// 跃迁是否合法（含终态不可迁出；自迁移非法）。
 pub fn is_legal(from: ToolRunStatus, to: ToolRunStatus) -> bool {
-    if from.is_terminal() || from == to {
-        return false;
-    }
-    LEGAL_TRANSITIONS.iter().any(|&(f, t)| f == from && t == to)
+    tool_state_machine::is_legal(to_core_state(from), to_core_state(to))
 }
 
 /// 协作式取消（D-TC-04）可发起请求的状态：RUNNING（第 12/13 行）与
 /// WAITING_FOR_RUNNER（第 5 行）。QUEUED/PREPARING 的取消未列入 §3.2 表，
 /// 一律不支持（同步拒绝）。
 pub fn cancel_requestable(status: ToolRunStatus) -> bool {
-    matches!(
-        status,
-        ToolRunStatus::Running | ToolRunStatus::WaitingForRunner
-    )
+    tool_state_machine::cancel_requestable(to_core_state(status))
 }
 
 #[cfg(test)]
@@ -60,8 +68,16 @@ mod tests {
     #[test]
     fn legal_pairs_match_contract_table() {
         assert_eq!(LEGAL_TRANSITIONS.len(), 11);
+        assert_eq!(
+            tool_state_machine::LEGAL_TRANSITIONS.len(),
+            LEGAL_TRANSITIONS.len()
+        );
         for (from, to) in LEGAL_TRANSITIONS {
             assert!(is_legal(from, to), "{from:?} -> {to:?} must be legal");
+            assert!(tool_state_machine::is_legal(
+                to_core_state(from),
+                to_core_state(to)
+            ));
         }
         // 第 13 行（取消后自行完成）与第 9 行同状态对，仅语义不同。
         assert!(is_legal(Running, Succeeded));

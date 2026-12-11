@@ -158,10 +158,9 @@ export function SkillsPage() {
 
     async function loadBody() {
       try {
-        const result = await apiGet<SkillBody>(
-          `/api/skills/${encodeURIComponent(skillId)}/body`,
-          { signal: request.signal },
-        );
+        const result = await apiGet<SkillBody>(`/api/skills/${encodeURIComponent(skillId)}/body`, {
+          signal: request.signal,
+        });
         if (!request.signal.aborted) setBody(result);
       } catch (err) {
         if (!request.signal.aborted) {
@@ -233,7 +232,10 @@ export function SkillsPage() {
             {translateUi("技能目录")}（{data.total} / {data.returned}）
           </h3>
           {items.length === 0 ? (
-            <EmptyPanel text={translateUi("没有匹配的技能，调整关键词或角色后重试")} icon="search" />
+            <EmptyPanel
+              text={translateUi("没有匹配的技能，调整关键词或角色后重试")}
+              icon="search"
+            />
           ) : (
             <SkillTable items={items} selected={selected} onSelect={openBody} />
           )}
@@ -259,7 +261,8 @@ export function SkillsPage() {
           {tools && tools.count > 0 ? (
             <>
               <p className="mb-2 text-xs opacity-70" data-testid="skill-tools-summary">
-                {translateUi("待审候选边")}：{tools.count}（{translateUi("审核前不代表该技能需要该工具")}）
+                {translateUi("待审候选边")}：{tools.count}（
+                {translateUi("审核前不代表该技能需要该工具")}）
               </p>
               <div className="flex flex-wrap gap-1" data-testid="skill-tools-list">
                 {(tools.skills[0]?.tools ?? []).map((tool) => (

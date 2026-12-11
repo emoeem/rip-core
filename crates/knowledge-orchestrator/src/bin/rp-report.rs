@@ -12,12 +12,12 @@
 //! 运行配置 RP_PG_DSN。exit: ok=0，运行失败=1，用法错误=2。
 
 use intel_db::report_repo::{list_reports_by_task, load_report};
-use intel_db::{PgConfig, open_pool};
-use serde_json::{Value, json};
+use intel_db::{open_pool, PgConfig};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::time::Duration;
-use verification_engine::report::{EvidenceArtifactRef, build_plan_report};
+use verification_engine::report::{build_plan_report, EvidenceArtifactRef};
 use verification_engine::store::PlanStore;
 
 fn usage_text() -> &'static str {
@@ -364,8 +364,7 @@ fn generate_report(args: &Args) {
         &artifact_refs,
     )
     .unwrap_or_else(|error| die("report_build_failed", &error));
-    report_engine::validate_ir(&report_ir)
-        .unwrap_or_else(|error| die("report_ir_invalid", &error));
+    report_engine::validate_ir(&report_ir).unwrap_or_else(|error| die("report_ir_invalid", &error));
     let stored = intel_db::report_repo::store_report(
         &pg_pool,
         &intel_db::report_repo::StoreReportInput {

@@ -12,7 +12,8 @@
 | 项 | 值 |
 |---|---|
 | 日期 | 2026-12-09（初版 21:40，二三次复核 22:04 至 22:20） |
-| 适用版本 | RIP 3.0 收口期文档，对象仓库 HEAD `46d81c33` |
+| 适用版本 | RIP 3.0 收口期历史快照 HEAD `46d81c33`；非当前工作树状态 |
+| 当前状态 | 见 [RIP Core 后续治理实施状态](RIP-CORE-IMPLEMENTATION-STATUS.md) |
 | 复核环境 | PG `rip_platform` 于 `127.0.0.1:55432`，本地 SQLite 只读打开 |
 | 基线指纹 | 本版 sha256 见交付说明；改前备份 `/tmp/LEDGER-backup-before-fix8.md` |
 

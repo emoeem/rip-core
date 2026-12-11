@@ -10,8 +10,8 @@
 
 use domain::kcard::{KnowledgeType, SourceTrust, VerificationStatus};
 use intel_db::card_repo::{self, CardInput};
-use knowledge_orchestrator::embed_worker::{self, EmbedWorkerConfig};
 use intel_db::{open_pool, run_migrations, PgConfig};
+use knowledge_orchestrator::embed_worker::{self, EmbedWorkerConfig};
 use std::path::PathBuf;
 
 struct TestTempDir(PathBuf);

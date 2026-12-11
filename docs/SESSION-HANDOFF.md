@@ -1143,3 +1143,84 @@ Remaining: P2 per-tool runtime/authorization/Evidence acceptance; P3 source-by-s
 - Latest isolated Playwright: 14/14 passed (7 API + 7 browser), including direct ToolRun API, caller_id persistence, Evidence detail API/browser, Workflow Studio tool-node and human approval pause/resume. Repeated API audits across the latest runs: 223–226 requests; all HTTP 499s were GET cancellations; zero non-GET client aborts and zero unexpected 5xx.
 - Web typecheck passed; Vitest 23 files / 160 tests passed; Vite production build and axe representative-route checks passed with no serious/critical violations.
 - Remaining Evidence work is limited to fetching and validating full external Storage Ref content; metadata/hash/source/run/trace provenance is now covered. ToolRun status/cancel, knowledge publish/review, graph mutation, broader Skill invocation and interrupted-run recovery remain open.
+
+## RIP CORE remaining-tasks execution — E0 baseline + E1 runner closure slice (2026-12-11)
+
+平台级执行计划的第一次落地批次（`docs/RIP-CORE-REMAINING-TASKS-EXECUTION-PLAN.md`）。本轮只做 additive 变更，未 commit / push / reset / checkout / stash，target 缓存与既有 dirty 改动保留。
+
+### E0 基线（全部实测通过）
+
+- `python3 scripts/arch_three_way_check.py` → RESULT: PASS, violations=0
+- `python3 scripts/arch_dep_check.py` → packages=32 crate-edges=122, rule-violations=0
+- `python3 scripts/arch_domain_coupling_check.py` → violations=0 data_errors=0
+- `python3 scripts/f2_contract_check.py ownership` → 26 张知识表全部声明归属，9 处基线违规未扩散
+- `python3 scripts/core_compile_asset_audit.py` → CORE_COMPILE_ASSETS=PASS
+- `python3 scripts/verify_gates.py --gate 5` → PASS
+- 独立包测试：runner-contracts / tool-state-machine / retrieval-fusion / report-contract 全绿
+
+### E1 已收口
+
+- **E1.8 持久化 progress**：新增 `migrations/037_tool_run_progress.sql`（run scope 外键、`seq` 单调主键、phase/message/fraction 约束、`recorded_at_ms`）；`Engine::record_progress` 在单事务内完成「RUNNING 判定 → 速率限制 → seq 分配 → 插入」，任何非 RUNNING 状态返回 `EngineError::NotRunning`，过密上报返回 `ProgressRateLimited`；progress 永不改 ToolRun 终态。`RunControl::report_progress` 经 `EngineRunControl` 真正落库（Python Worker 路径同步生效）。
+- **E1.2 通用 execute**：`RunnerOrchestrator::execute`（PREPARING→RUNNING 自动推进 + RunnerV2 execute + artifact 元数据规范化 + 单事务批登记 + 唯一终态 CAS + 信封），并暴露 `Engine::run_runner(run_id, runner, request, runtime_type)` 作为通用 RunnerV2 调度入口；外部 consumer 只需实现 storage-neutral 的 `RunnerV2`。
+- **E1.10 部分**：artifact 批登记失败整批回滚并落 FAILED/`ARTIFACT_REGISTRATION_FAILED`；非法元数据在写库前拒绝（`INVALID_RUNNER_ARTIFACT`）；artifact id 由 run + index 生成并做重复检查。
+- **E1.9 部分**：`RunnerExecution.environment` 的 image digest / host fingerprint / worker protocol version 现在进入终态信封与 `environment_json`（此前被固定为 None）。
+- **E1.12 conformance**：`crates/tool-engine/tests/runner_conformance.rs` 13 例全绿 —— success、tool failure、infra failure、timeout、cancel、cancel/completion race、terminal replay、partial artifacts、artifact batch rollback、invalid metadata、progress 持久化、progress 速率限制、终态后 progress 拒绝。
+
+### 验证证据
+
+- `cargo test --offline -p tool-engine -p database` → 35 个 suite 全绿（含 python_worker 真实 worker e2e 10 例、native_rust 20 例、runner_conformance 13 例、migration chain 与 backup_restore）
+- `cargo check --workspace --all-targets --offline` → Finished
+- `cargo clippy --offline -p tool-engine -p database --all-targets -- -D warnings` → 无告警
+- 迁移链测试的 036 尾部期望同步升级为 037（5 个 database 测试文件），未放宽任何断言。
+
+### 仍然开放
+
+- E1.3：Native Rust / Podman Host 仍各自拼接生命周期（prepare 语义与 schema/truncate 适配不同），下一批再把它们迁到 `Engine::run_runner`。
+- E1.10 剩余：URI scheme/host allowlist、artifact bytes 存储与外部对象存储边界、materialization 授权与临时文件生命周期。
+- E1.11 / E1.13：kill/reap 故障注入、真实硬杀与 cleanup 证据。
+- E2 及之后全部阶段（Context SDK、Parser Registry、Retrieval typed v2、Report Renderer、Document/Media channel、类型泄漏清理、API inventory、大文件拆分、生产就绪）。
+
+## RIP CORE remaining-tasks execution — E8.1/E8.2 API inventory + 兼容基线（2026-12-11，同批次续）
+
+在 E0/E1 之后继续按计划推进 E8 的可独立收口项（仍为 additive，未 commit/push）。
+
+### 交付物
+
+| 路径 | 内容 |
+| --- | --- |
+| `scripts/api_inventory.py` | E8.1 逐 crate 公共面清单：public items（mod/struct/enum/trait/fn/const/static/type/union）、features、MSRV、license、publish、stability、运行时依赖、错误类型 |
+| `docs/api/API-INVENTORY.md` | 37 个 crate、3703 个 public item 的表格 + 逐 crate 明细（生成的权威清单） |
+| `docs/api/api-inventory.json` | 同名机器可读版本（schema `rip-public-api-inventory/1`） |
+| `scripts/public_api_snapshot.py` | E8.2 等价基线工具：把每个 pub 声明折成一行后比对；`--check` 输出 BREAKING/ADDITIVE 并以 exit 1 失败 |
+| `docs/api/public-api-baseline.txt` | 四个 E8.5 独立包的 52 条声明基线（report-contract / retrieval-fusion / runner-contracts / tool-state-machine） |
+| `scripts/tests/test_public_api_snapshot.py` | 9 例回归：跨行折叠（数组/where/函数体）、字符串内括号、workspace 继承解析、experiments/ 去重、契约 crate 不得依赖 database、确定性、BREAKING/ADDITIVE/缺失基线 |
+| `docs/adr/ADR-002-semver-and-api-compatibility.md` | E8.2 版本策略 ADR：experimental/pre-release/stable 判据、`CONTRACT_PLANE_VERSION` 与包版本的两条线、弃用周期、feature/MSRV 规则、基线工具限制与升级路径 |
+| `.github/workflows/ci.yml` | 新增两步：基线工具回归 + 基线检查（破坏性变更即红） |
+
+### 工具踩坑（已修，脚本里留了注释）
+
+- 词法扫描的三个静默错：`ITEM_RE` 缺 `re.MULTILINE` 导致 `^` 只匹配文件首行（当时 3703 个 item 全数漏掉，只剩 32）；`version.workspace = true` 需要从根 `[workspace.package]` 解析，否则版本列全空；`experiments/`、`probe-cargo/` 下的 Cargo.toml 会被当成 workspace crate 重复计数（37 vs 56）。
+- 声明折叠必须按「花括号在行尾即视为函数体开始」停，否则 `pub const fn f() -> bool { matches!(..) } #[cfg(test)] mod tests {..}` 会把整个测试模块折进签名；括号计数必须跳过字符串/字符字面量，否则 `&["ripartifact:"]` 这类常量会把下一条声明吞掉。
+- 负控：临时给 `tool-state-machine` 追加 `pub fn __drift_probe()` → exit 1 / ADDITIVE；从基线注入不存在的声明 → exit 1 / BREAKING；还原后 exit 0。
+
+### 验证
+
+- `python3 scripts/tests/test_public_api_snapshot.py` → `Ran 9 tests ... OK`
+- `python3 scripts/public_api_snapshot.py --check docs/api/public-api-baseline.txt` → `public API baseline OK (4 crates)`
+- `cargo run -p knowledge-contracts --bin check_contracts` → `OK —— 10 个模块契约版本/方法/章节全部一致（契约面 1.0.0）`
+- `python3 -c "yaml.safe_load(ci.yml)"` → yaml ok
+
+### 仍然开放
+
+- E8.3 远程 Git consumer（全新 CARGO_HOME + 固定 URL/SHA + 空缓存构建）——需要联网，本轮未做，脚本与复现命令待补。
+- E8.4 编译期资源逐项权属（27 个 unique assets 的来源/许可/hash/再分发权），现有 `core_compile_asset_audit.py` 只查源码路径存在。
+- E8.5 逐包发布 ADR（保持仓库内独立 package / 迁 workspace / 独立仓库 / crates.io 四选一）。
+- `cargo-public-api` 未安装；当前基线是词法等价物，语义级 API diff 仍是升级项。
+- E1.3 / 剩余 E1.10 / E1.11 / E1.13 与 E2–E11 其余阶段照旧。
+
+## E1.3 adapter 终局映射收敛（2026-12-11，同批次续）
+
+- `crates/tool-engine/src/adapter/mod.rs` 新增 `pub(crate) type OutcomeParts = (ToolRunStatus, Option<Value>, Option<String>, Option<EnvelopeError>)` 与三个构造器：`failed_parts(category, code, message, retryable)`（summary = `"{category}: {message}"`）、`timed_out_parts(message)`（TIMEOUT / -32002 / 不可重试）、`cancelled_parts(message)`（CANCELLED / -32004 / 不可重试）。
+- `native_rust.rs` / `podman_host.rs` 的 Failed/TimedOut/Cancelled 三个匹配臂改为调用上述构造器；`python_worker.rs` 的 TimedOut/Cancelled 同样收敛，其 Failed 臂保留原样——worker 侧 `-32004` 需要把 `Failed` 升格为 `Cancelled` 终态且沿用 worker 原码/retryable，与另两个 adapter 的语义不同，强并会改变行为。
+- 各适配器仍保留自身的 `Err(failure)` 传输层臂，因为码不同（`NATIVE_TRANSPORT_FAILED` / `CONTAINER_TRANSPORT_FAILED` / `WORKER_TRANSPORT_FAILED`）且 summary 文案面向用户不同。
+- 验证：`cargo check -p tool-engine --all-targets` Finished；`cargo clippy -p tool-engine --all-targets -- -D warnings` 干净；`cargo test -p tool-engine` 26 个 suite 全 `ok`（含 runner_conformance 13、python_worker_e2e 10、python_worker_venv_e2e 8、podman_host_e2e 5）；`public_api_snapshot.py --check` OK；`arch_dep_check.py` violations=0。

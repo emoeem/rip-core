@@ -1129,7 +1129,8 @@ fn corpus_path() -> IntelResult<std::path::PathBuf> {
         .map(|d| d.join("rtis").join("knowledge.db"))
         .ok_or_else(|| {
             IntelError::Invalid(
-                "rtis 语料库未挂载：设 RP_RTIS_DB（文件）或 RIP_DOMAIN_EXPORT（domain 导出根）".into(),
+                "rtis 语料库未挂载：设 RP_RTIS_DB（文件）或 RIP_DOMAIN_EXPORT（domain 导出根）"
+                    .into(),
             )
         })
 }

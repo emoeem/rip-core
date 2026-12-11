@@ -19,9 +19,9 @@
 //!   schemas/sarif/sarif-schema-2.1.0.json 编译期内嵌）。
 
 use crate::ir::ReportIr;
+use database::jsonschema_lite;
 use serde::Serialize;
 use serde_json::Value;
-use database::jsonschema_lite;
 
 /// SARIF 2.1.0 官方 schema 文本（编译期内嵌；资产单点
 /// schemas/sarif/sarif-schema-2.1.0.json——oasis-tcs/sarif-spec main 分支

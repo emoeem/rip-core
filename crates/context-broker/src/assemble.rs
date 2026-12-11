@@ -26,7 +26,7 @@ use crate::cache::{BrokerCache, CacheValidation, TTL_SCHEMA};
 use crate::error::ContextBrokerError;
 use crate::estimate::est_tokens;
 use crate::intent::{classify, emit_intent_event, IntentConfig};
-use crate::manifest::{ItemRow, ManifestRow, ManifestStore, RefEventRow};
+use crate::manifest::{ContextManifestStore, ItemRow, ManifestRow, ManifestStore, RefEventRow};
 use crate::policy::BudgetPolicy;
 use crate::score::{candidate_est_tokens, score_candidate_with_keywords, ScoreWeights};
 use crate::source::{Candidate, ContextSource};
@@ -71,23 +71,23 @@ pub struct AssembleRequest {
 
 /// 装配引擎（设计稿 §10 Broker：sources + policy + intent config + manifest
 /// store + audit；cache 面 P4-5 加入；evidence 固化面 SK-1/P6-9 加入）。
-pub struct Broker {
+pub struct Broker<M: ContextManifestStore = ManifestStore> {
     sources: Vec<Box<dyn ContextSource>>,
     policy: BudgetPolicy,
     intent_config: IntentConfig,
-    store: ManifestStore,
+    store: M,
     audit: Option<AuditEngine>,
     cache: Option<Arc<BrokerCache>>,
     evidence: Option<Arc<resource_engine::sqlite::SqliteResourceRepository>>,
 }
 
-impl Broker {
+impl<M: ContextManifestStore> Broker<M> {
     /// 构造（sources 顺序即 L0/L1 计数与候选收集顺序；无缓存位）。
     pub fn new(
         sources: Vec<Box<dyn ContextSource>>,
         policy: BudgetPolicy,
         intent_config: IntentConfig,
-        store: ManifestStore,
+        store: M,
         audit: Option<AuditEngine>,
     ) -> Self {
         Self {
@@ -124,7 +124,7 @@ impl Broker {
     }
 
     /// 清单 store 只读访问（对账/测试用）。
-    pub fn store(&self) -> &ManifestStore {
+    pub fn store(&self) -> &M {
         &self.store
     }
 

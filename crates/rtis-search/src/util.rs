@@ -32,7 +32,13 @@ pub fn py_json(v: &serde_json::Value) -> String {
 pub fn py_json_ordered(pairs: &[(&str, serde_json::Value)]) -> String {
     let body: Vec<String> = pairs
         .iter()
-        .map(|(k, v)| format!("{}: {}", py_json(&serde_json::Value::String((*k).into())), py_json(v)))
+        .map(|(k, v)| {
+            format!(
+                "{}: {}",
+                py_json(&serde_json::Value::String((*k).into())),
+                py_json(v)
+            )
+        })
         .collect();
     format!("{{{}}}", body.join(", "))
 }

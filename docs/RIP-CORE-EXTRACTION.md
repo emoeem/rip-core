@@ -6,9 +6,9 @@
 
 | 项 | 值 |
 | --- | --- |
-| 状态 | 初稿，待验收 |
-| 日期 | 2026-12-09 |
-| 适用版本 | git `46d81c33`，工作树 `main` |
+| 状态 | 审计基线；直接复用清单仍需逐项验收 |
+| 日期 | 2026-12-10 |
+| 适用版本 | Git HEAD `d9155892`；工作树含未提交改动 |
 | 相关 | `docs/RIP-DOC-IA-SPEC.md`（结构判据）、`docs/DOC-STANDARD.md`（数字口径） |
 
 ## 一、怎么读这份清单
@@ -208,7 +208,8 @@ src 348 行 1 文件，单元测试在 `lib.rs` 内（5 条），独立 tests �
 ### 6.1 现有实现位置
 
 - 装配主入口：`crates/context-broker/src/assemble.rs:132`（`assemble`），`:665`（`expand`，按需展开 L3），`:797`（`manifest`，清单落库）。
-- 源端口（trait）：`crates/context-broker/src/source.rs:61`（`ContextSource`），`:68`（`candidates`），`:77`（`candidates_for_task`），`:87`（`load`），`:92`（`brief_for`）。
+- 源端口（trait）：`crates/context-broker/src/source.rs`（`ContextSource`：`candidates`、`candidates_for_task`、`load`、`brief_for`）。
+- 清单持久化端口：`crates/context-broker/src/manifest.rs`（`ContextManifestStore`），默认实现仍是 SQLite `ManifestStore`。
 - 七个源实现：`crates/context-broker/src/sources/` 下 artifact、curated_knowledge、knowledge、plugin、registry、rtis、rulepack 七个文件，全部声明在 `crates/context-broker/src/sources/mod.rs:8` 到 `:14`（文件共 14 行）。
 - 预算策略：`crates/context-broker/src/policy.rs:129`（`BudgetPolicy`），`:189`（`default_for`），`:382`（`allocate`）；七个预算分量在 `:43` 起的 `BudgetComponent`。
 - 打分：`crates/context-broker/src/score.rs:456` 行内，权重常量 `W_FAMILY_MATCH` 等五个。
@@ -219,7 +220,7 @@ src 348 行 1 文件，单元测试在 `lib.rs` 内（5 条），独立 tests �
 
 `Broker::assemble(&AssembleRequest) -> Result<AssembledContext, ContextBrokerError>`：入参是一个意图查询加预算，出参是分好层的上下文加预算报告加引用清单。这是「给模型喂什么」的唯一入口。
 
-`ContextSource` trait 五个方法，是这个 crate 最值得单独拿走的资产：它把「从哪取候选」和「怎么装配」彻底分开，新项目只要实现三个方法（`id`、`candidates`、`load`）就能接一个新数据源。
+`ContextSource` trait 把「从哪取候选」和「怎么装配」分开；`ContextManifestStore` 又把「如何保存装配清单」和「如何装配」分开。新项目可以分别注入自己的数据源与 Manifest Store，但 DTO 和词表仍依赖 context-broker/domain。
 
 ### 6.3 剥离红队语义要动什么
 
@@ -307,6 +308,21 @@ src 7258 行 20 文件，tests 4922 行 13 文件，生产代码命中 54 行 6 
 - `plugin-registry`：src 4471 行 13 文件，tests 1132 行 2 文件，生产代码命中 0 行 → 改造量 0 文件 0 行。
 - `plugin-runtime`：src 11800 行 19 文件，tests 4294 行 10 文件，生产代码命中 30 行 2 文件 → 改造量 2 文件 30 行（下界）。
 - 上界 5864 行，即两个命中文件总行数：`crates/plugin-runtime/src/ingest.rs` 4547 加 `crates/plugin-runtime/src/lib.rs` 1317。实际只改 30 行所在的两段与一行 re-export。
+
+### 7.6 2026-12-10 Store Port 实施更新
+
+在原审计快照之后，Plugin Knowledge Source 已完成第一阶段的存储适配抽取：
+
+- `crates/plugin-runtime/src/ingest.rs` 现在负责 Manifest 校验、内容类型路由、Parser 编排和批次组装；解析器/来源收集代码已位于 `ingest/` 子模块。
+- `KnowledgeSourceStore` trait、`IngestBatch` 与 `IngestWriteReport` 定义了来源权益校验和批次持久化边界。
+- `ingest_knowledge_source_with_store` 允许调用方注入自有 Adapter；旧 SQLite `Pool` 入口继续兼容。
+- 原 SQLite SQL、事务、幂等、changed 统计与 Nuclei 快照对账（将本次快照与已存条目比较并标记缺失项）移至 `crates/plugin-runtime/src/ingest/sqlite_store.rs`。
+- `crates/plugin-runtime/tests/knowledge_source_store_port.rs` 以外部 integration-test crate 实现内存 Adapter，并实际解析 Markdown fixture 后接收批次。
+
+这不是独立 SDK 完成声明：Parser/Collector、DTO 和 RuntimeError 仍属于
+plugin-runtime；来源读取仍存在 RTIS/Nuclei SQLite 格式耦合；事务、dry-run 和
+来源权益要求还需 Adapter conformance suite。细节与验收边界见
+[RIP-CORE-KNOWLEDGE-SOURCE-STORE-PORT.md](RIP-CORE-KNOWLEDGE-SOURCE-STORE-PORT.md)。
 
 ## 八、知识层 trait 契约（knowledge-contracts）
 
@@ -401,6 +417,17 @@ src 792 行 14 文件，tests 157 行 1 文件，生产代码命中 0 行 → �
 
 src 3571 行 15 文件，tests 1532 行 8 文件，生产代码命中 44 行 7 文件 → 改造量 7 文件 44 行（下界），上界 2899 行（7 个命中文件总行数）。改动集中处在 `crates/report-engine/src/ir.rs`（445 行）与 `crates/report-engine/src/qc.rs`（721 行）；五个渲染文件各改 3 到 5 行。
 
+## 3.6 2026-12-10 Tool State Machine 独立包实施更新
+
+已新增 `crates/tool-state-machine`，作为零依赖独立 package：
+
+- 把八个运行状态、11 个合法迁移、终态不可迁出和取消请求状态规则放入中性 package。
+- `tool-engine::state` 保留 `domain::ToolRunStatus` 旧签名，负责类型映射并委托独立状态机。
+- parity test 确保原公开 transition list 与独立 package 一致；`contract_min_set` 全路径继续通过。
+- package 被显式排除于 Workspace，CI 独立 test/fmt/clippy，外部 consumer 直接依赖验证。
+
+此批没有移动 `Engine`、Runner Adapter、持久化、预算、Artifact（执行产物记录）或 Envelope（标准化执行结果信封）；这些仍属于 Tool Engine 的编排与运行时边界。详见 [RIP-CORE-TOOL-STATE-MACHINE.md](RIP-CORE-TOOL-STATE-MACHINE.md)。
+
 ## 十、检索原语（search-engine + knowledge-orchestrator）
 
 ### 10.1 现有实现位置
@@ -408,7 +435,8 @@ src 3571 行 15 文件，tests 1532 行 8 文件，生产代码命中 44 行 7 �
 - SQLite 侧索引：`crates/search-engine/src/index.rs:216`（`build`），`:130`（`build_with_plugin_db`），`:142`（`rebuild_with_rtis_curation`），`:198`（`build_with_rtis_curation`）。
 - 查询：`crates/search-engine/src/query.rs:24`（`SearchEngine`），`:36`（`build_match_query`），`:83`（`search`）。
 - 权重：`crates/search-engine/src/weights.rs:17`（`FTS_BM25_WEIGHT = 0.5`，另两分量 0.3 与 0.2）。
-- PostgreSQL 侧原语（`crates/knowledge-orchestrator/src/search.rs`）：`:86`（`bm25_search`）、`:160`（`vector_search`）、`:255`（`rrf_fuse`）、`:292`（`mmr_diversify`）、`:340`（`hybrid_search`）、`:685`（`rerank_search`）。
+- PostgreSQL 侧原语（`crates/knowledge-orchestrator/src/search.rs`）：`bm25_search`、`vector_search`、兼容包装 `rrf_fuse` / `mmr_diversify`、`hybrid_search`、`rerank_search`。
+- 通用融合算法现已抽至独立包 `crates/retrieval-fusion/src/lib.rs`。
 - 两个可调常量：`RRF_K = 60.0`（`:25`）、`DEFAULT_MMR_LAMBDA = 0.7`（`:27`）。
 - 双库归并：`crates/unified-search/src/lib.rs:422`（`unified_search`），`:52`（`UnifiedSearch`）。
 
@@ -420,14 +448,68 @@ BM25（一种按词频与文档长度打分的文本相关性算法，是全文�
 
 `SearchEngine::search(&SearchQuery) -> Hits`：SQLite 侧一次查询，内部走 FTS5（SQLite 的全文索引模块），索引是无内容模式（contentless，只存倒排不存原文）。
 `bm25_search(pool, filters, query, limit)`：PostgreSQL 侧走 `pg_search` 扩展的 `@@@` 操作符。
-`rrf_fuse(&[Vec<SearchHit>], limit) -> Vec<SearchHit>` 与 `mmr_diversify(&[SearchHit], lambda, limit)`：两个纯函数，不碰数据库，是这一节最值得单独拿走的部分。
+`retrieval-fusion` 的 `reciprocal_rank_fusion<T: FusionHit>` 与 `maximal_marginal_relevance<T: FusionHit>`：两个纯函数，不碰数据库；RIP `SearchHit` 通过适配 trait 接入，原包装函数保留。
 
 ### 10.3 剥离红队语义要动什么
 
 - `search-engine` 生产代码命中 68 行 5 文件，62 行集中在 `crates/search-engine/src/index.rs`（42 行）与 `crates/search-engine/src/bin/rp-search-index.rs`（20 行）。
 - 要删的是：`rebuild_with_rtis_curation` 系列四个入口（`:142`、`:160`、`:179`、`:198`）与两个载入函数 `load_rtis_curated_pocs`（`:1143`）、`load_rtis_candidate_weapons`（`:929`）。它们读 RIP 的 JSON 导出与 overlay 覆盖文件，整段删除。
-- `knowledge-orchestrator` 生产代码命中 0 行（`crates/knowledge-orchestrator/src/search.rs` 一处是注释）。要拿走的是四个函数，不是整个 crate；这四个函数的净行数约 180 行，但从 784 行文件里摘出来要连带 `SearchHit`、`SearchFilters` 两个类型，实际搬运约 300 行。
+- `knowledge-orchestrator` 的融合算法已移出；`PgPool`、`SearchFilters`、BM25/vector SQL、治理过滤和 reranker 仍留在编排层。通用包不携带 `SearchHit` 或 `SearchFilters`，消费者实现 `FusionHit` 即可。
 - `search-engine/src/neutral.rs`（246 行）读的是中性 JSON 导出格式，可以保留作为「外部索引导入」的示例。
+
+### 10.7 2026-12-10 Plugin Knowledge Parser Port 实施更新
+
+`KnowledgeSourceParser` 与 `BuiltinKnowledgeSourceParser` 已作为注入边界加入
+plugin-runtime；`ingest_knowledge_source_with_adapters` 可同时注入 parser 和 store。
+原 `with_store` API 保持兼容并使用默认 parser。权限、内容类型白名单、rights policy、
+来源快照和 max_entries 仍由 orchestrator 执行。详见
+[RIP-CORE-KNOWLEDGE-SOURCE-STORE-PORT.md](RIP-CORE-KNOWLEDGE-SOURCE-STORE-PORT.md)。
+
+### 10.8 2026-12-10 Runner Port ownership correction
+
+`RunDriver`、`MockDriver` 与 `PythonWorkerDriver` 已下沉至 `tool-engine::runner`；
+`agent_engine::tool_link` 保留兼容 re-export。第三方消费者可直接实现 `tool_engine::RunDriver`。
+当前 trait 仍接收 `&Engine`，尚未完成 storage-neutral `RunnerContext` / `RunControl` 拆分。
+详见 [RIP-CORE-RUNNER-PORT.md](RIP-CORE-RUNNER-PORT.md)。
+
+### 10.9 2026-12-10 Knowledge Store v2 typed contract
+
+新增 `knowledge_contracts::knowledge_store_v2::KnowledgeStoreV2`，显式 workspace scope、
+typed filter/page/patch 与审计化 deprecate；legacy v1 保持兼容。当前仍无生产 PG adapter，
+禁止将不安全的 v1 直接桥接到生产写入。详见
+[knowledge-store-v2.md](../crates/knowledge-contracts/contracts/knowledge-store-v2.md)。
+
+### 10.10 2026-12-10 Ingestion Engine v2 adapter
+
+新增 `knowledge_contracts::ingestion_v2::IngestionEngineV2` 与
+`knowledge-orchestrator::PostgresIngestionEngine`，映射现有持久化作业表及其五态/幂等/lease/retry；
+没有新增迁移，也没有伪造 cancel。当前机器未配置 `RP_TEST_PG_DSN`，live PG adapter integration
+仍待部署验收。详见
+[ingestion-v2.md](../crates/knowledge-contracts/contracts/ingestion-v2.md)。
+
+### 10.6 2026-12-10 Retrieval L1 Adapter 实施更新
+
+`search-engine::SearchEngine` 已实现 `knowledge_contracts::retrieval::Retrieval`：
+
+- `search` 接收 SearchQuery serde 形状，返回序列化 SearchHit。
+- `fuse` 与 `diversify` 解析通用 Hit payload，委托 `retrieval-fusion`。
+- malformed payload 与后端错误映射到 `ContractError`，不向调用方泄漏 SQLite 错误类型。
+- PostgreSQL `PostgresRetrieval` 也已接入同一 trait，使用 hybrid BM25 + pgvector；workspace_id 与 approved_only 过滤仍在 SQL 前置。
+- 两个后端的 search JSON shape 仍不同（v1 使用 Value）；live PG 扩展集成与跨后端排名 parity 未完成。
+
+详见 [RIP-CORE-RETRIEVAL-PORT.md](RIP-CORE-RETRIEVAL-PORT.md)。
+
+### 10.5 2026-12-10 RRF / MMR 独立包实施更新
+
+已完成 `crates/retrieval-fusion`，它是显式排除于主 Workspace 的独立 Cargo package：
+
+- 零第三方依赖，不引用 RIP domain、数据库、索引或运行时类型。
+- `FusionHit` 由消费者实现，算法通过稳定 ID 合并、按 rank 计算 RRF，并按 score/ID 确定性排序。
+- MMR 以归一化相关分和词面 Jaccard 相似度做贪心选择；非有限 lambda 回退默认值，越界 lambda clamp，零 limit 返回空集。
+- `knowledge-orchestrator::search::SearchHit` 适配 `FusionHit`，旧 `rrf_fuse`、`mmr_diversify` 和常量保留，hybrid 与 rerank 流程不改。
+- 独立 package 通过自己的 test/fmt/clippy；CI 与外部临时 Cargo consumer 都执行它。主三分架构 baseline 未修改。
+
+限制：Jaccard 是词面相似度代理，不是 embedding cosine；该 package 尚未发布，SemVer 仍未承诺。详见 [RIP-CORE-RETRIEVAL-FUSION.md](RIP-CORE-RETRIEVAL-FUSION.md)。
 
 ### 10.4 接入方式
 
@@ -592,11 +674,11 @@ src 3574 行 6 文件，tests 3687 行 4 文件，生产代码命中 0 行 → �
 | 直接可复用 | 知识层 trait 契约 | 生产代码 0 命中，零反向依赖 |
 | 直接可复用 | 插件注册 | 生产代码 0 命中，仅测试数据含词汇；**搬走时须同时复制仓库根 `schemas/`**（`crates/plugin-registry/src/manifest.rs:30` 用 `include_str!` 在编译期读 `schemas/plugin-manifest/v1.json`，这份资产不在 crate 目录里，单搬 crate 会编译失败）|
 | 抽 trait 后可复用 | 工具执行状态机与适配器 | 5 行绑定两个工具 id，删后可编译 |
-| 抽 trait 后可复用 | 上下文装配与预算分配 | 54 行加 1 整文件，trait 端口本身干净 |
+| 部分可复用 | 上下文装配与预算分配 | ContextSource 与 ContextManifestStore 双端口已接入；DTO/Intent/词表与预算模型仍依赖 context-broker/domain |
 | 抽 trait 后可复用 | 插件知识摄取 | 30 行三类白名单，通用管线完整 |
 | 抽 trait 后可复用 | 报告中间表示与渲染 | 44 行透传段，渲染器骨架重资产 |
 | 抽 trait 后可复用 | 检索原语（BM25 与向量） | 68 行 overlay 链路，算法与数据源可分离 |
-| 抽 trait 后可复用 | 检索融合原语（RRF 与 MMR） | 纯函数，函数签名绑 PgPool 与过滤类型 |
+| 直接可复用 | 检索融合原语（RRF 与 MMR） | `retrieval-fusion` 独立 package，无第三方依赖；外部 consumer 已验证 |
 | 抽 trait 后可复用 | 文档与媒体通道编排 | 词汇 0 命中，但强依赖 tool-engine 公开 API |
 | 不建议复用 | 域模型的知识卡与知识条目枚举 | 枚举值本身是 RIP 领域词汇，改名即失义 |
 | 不建议复用 | 上下文装配里的旧知识库源 | 整文件 517 行是子进程协议适配，无通用面 |
@@ -676,4 +758,4 @@ src 3574 行 6 文件，tests 3687 行 4 文件，生产代码命中 0 行 → �
 补充事实两项：
 
 - workspace member 共 32 个（`cargo metadata --no-deps` 实测）；`crates/` 目录 31 项，第 32 个是 `tests/Cargo.toml` 的 `rp-eri-parity`。
-- 工具清单去重后 46 个（45 个 json 加 17 个 yaml，其中 16 组同名双格式）；族分布为 network 17、knowledge 10、document 10、data_processing 3、utility 2、source_code 2、browser_automation 1。
+- 工具清单去重后 46 个（45 个 json 加 17 个 yaml，其中 16 组同名双格式）；族分布按 46 个去重 id 计为 network 17、knowledge 10、document 10、data_processing 3、utility 2、source_code 2、web_http 1、browser_automation 1；web_http 无 json 孪生。

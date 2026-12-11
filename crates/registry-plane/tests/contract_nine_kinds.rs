@@ -157,7 +157,10 @@ fn sample(kind: &str) -> serde_json::Value {
     obj.insert("lifecycle".into(), serde_json::json!(lifecycle));
     obj.insert("trust_level".into(), serde_json::json!(trust));
     obj.insert("permission_level".into(), serde_json::json!(perm));
-    obj.insert("contract_ref".into(), serde_json::json!("schemas/registry-entry/v1.json"));
+    obj.insert(
+        "contract_ref".into(),
+        serde_json::json!("schemas/registry-entry/v1.json"),
+    );
     obj.insert("ext".into(), ext);
     base
 }
@@ -200,8 +203,8 @@ fn all_nine_kinds_validate_under_one_model() {
         let mut v = sample(kind);
         // content_hash 必须与规范化 JSON 一致，否则契约层会拒（这是设计）。
         let recomputed = RegistryEntry::recompute_content_hash(&v);
-    let obj = v.as_object_mut().expect("object");
-    obj.insert("content_hash".into(), serde_json::json!(recomputed));
+        let obj = v.as_object_mut().expect("object");
+        obj.insert("content_hash".into(), serde_json::json!(recomputed));
         let path = write_manifest(&dir, &format!("{kind}.json"), &v);
         let entry = plane
             .validate_manifest(&path)
@@ -230,9 +233,18 @@ fn all_nine_kinds_validate_under_one_model() {
             ("rollout_stage", e.rollout_stage.as_str().to_string()),
             ("source_system", e.source_system.clone()),
         ] {
-            assert!(!value.trim().is_empty(), "{} 的 {name} 不能为空", e.kind.as_str());
+            assert!(
+                !value.trim().is_empty(),
+                "{} 的 {name} 不能为空",
+                e.kind.as_str()
+            );
         }
-        assert_eq!(e.content_hash.len(), 64, "{} content_hash 必须是 sha256 hex", e.kind.as_str());
+        assert_eq!(
+            e.content_hash.len(),
+            64,
+            "{} content_hash 必须是 sha256 hex",
+            e.kind.as_str()
+        );
     }
 
     // 扩展字段隔离：四类 external 的 owner_crate 必须是各自的 owner crate。
@@ -264,7 +276,10 @@ fn all_nine_kinds_validate_under_one_model() {
 
     // 每类的 ext 必须带上自己的扩展键（不是空对象）。
     for e in &parsed {
-        let ext = e.ext.as_object().unwrap_or_else(|| panic!("{} 缺 ext", e.kind.as_str()));
+        let ext = e
+            .ext
+            .as_object()
+            .unwrap_or_else(|| panic!("{} 缺 ext", e.kind.as_str()));
         assert!(!ext.is_empty(), "{} 的 ext 不能为空", e.kind.as_str());
     }
 

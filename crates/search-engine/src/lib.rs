@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod contract_adapter;
 pub mod error;
 pub mod index;
 pub mod model;
@@ -34,5 +35,7 @@ pub use model::{
     BuildReport, Hits, IndexDoc, SearchFilters, SearchHit, SearchIdentity, SearchQuery,
     WeightsSnapshot,
 };
-pub use neutral::{load_export, parse_export, NeutralExport, NeutralPoc, NEUTRAL_EXPORT_SCHEMA_VERSION};
+pub use neutral::{
+    load_export, parse_export, NeutralExport, NeutralPoc, NEUTRAL_EXPORT_SCHEMA_VERSION,
+};
 pub use query::SearchEngine;

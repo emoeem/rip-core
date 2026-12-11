@@ -49,8 +49,8 @@ fn build_db(path: &Path) {
     let applied = migrate(&pool, &migrations_dir()).unwrap();
     assert_eq!(
         applied.last().map(|m| m.version),
-        Some(36),
-        "真实迁移链 001..036 应全应用（033 = KSE review history，034 = 来源级数据权利，035 = registry entry，036 = registry audit hooks）"
+        Some(37),
+        "真实迁移链 001..037 应全应用（033 = KSE review history，034 = 来源级数据权利，035 = registry entry，036 = registry audit hooks，037 = tool_run_progress）"
     );
     pool.with_conn(|c| {
         c.execute_batch(
@@ -124,7 +124,7 @@ fn migration_033_backup_restore_returns_to_unreviewed_pre_migration_state() {
             .iter()
             .map(|migration| migration.version)
             .collect::<Vec<_>>(),
-        vec![33, 34, 35, 36]
+        vec![33, 34, 35, 36, 37]
     );
     assert_eq!(
         pool.with_conn(|conn| conn.query_row(

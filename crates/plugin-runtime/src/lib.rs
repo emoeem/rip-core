@@ -50,9 +50,12 @@ pub use health::{
     ProbeOutcome, MIN_INTERVAL,
 };
 pub use ingest::{
-    ingest_knowledge_source, ingest_knowledge_source_with_opts, report_json as ingest_report_json,
-    IngestOptions, IngestReport, StixDecodedBundle, CONTENT_KINDS, EXTENDED_CONTENT_KINDS,
-    INGEST_PERMISSION_REQUIRED, RTIS_CONTENT_KINDS,
+    ingest_knowledge_source, ingest_knowledge_source_with_adapters,
+    ingest_knowledge_source_with_opts, ingest_knowledge_source_with_store,
+    report_json as ingest_report_json, BuiltinKnowledgeSourceParser, IngestBatch, IngestOptions,
+    IngestReport, IngestWriteReport, KnowledgeSourceParser, KnowledgeSourceStore,
+    StixDecodedBundle, CONTENT_KINDS, EXTENDED_CONTENT_KINDS, INGEST_PERMISSION_REQUIRED,
+    RTIS_CONTENT_KINDS,
 };
 pub use paths::{
     LayoutReport, PathsError, PluginPaths, ResolveOptions, CONFIG_KEY_DATA_DIR,
@@ -91,7 +94,8 @@ pub struct RuntimeError {
 }
 
 impl RuntimeError {
-    fn new(code: &str, message: impl Into<String>) -> Self {
+    /// Construct a machine-readable runtime error for adapters and callers.
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
             code: code.to_string(),
             message: message.into(),

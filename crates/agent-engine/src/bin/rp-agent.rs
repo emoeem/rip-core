@@ -36,9 +36,8 @@ use agent_engine::store::AgentStore;
 use agent_engine::tool_link::{PythonWorkerDriver, ToolLink};
 use agent_engine::LoopConfig;
 use context_broker::{
-    resolve_rt_bin,
-    ArtifactSource, Broker, BrokerCache, CuratedKnowledgeSource, IntentConfig, ManifestStore,
-    PluginSource, RegistrySource, RtisSource, RulepackSource,
+    resolve_rt_bin, ArtifactSource, Broker, BrokerCache, CuratedKnowledgeSource, IntentConfig,
+    ManifestStore, PluginSource, RegistrySource, RtisSource, RulepackSource,
 };
 use database::{DbPath, Pool, PoolConfig};
 use std::path::{Path, PathBuf};

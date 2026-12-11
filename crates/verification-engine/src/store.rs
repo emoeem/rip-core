@@ -12,14 +12,14 @@
 //!   和契约测试）。
 
 use crate::contract::{
-    SCHEMA_VERSION, id_prefix_matches, validate_event_doc, validate_item_doc, validate_plan_doc,
+    id_prefix_matches, validate_event_doc, validate_item_doc, validate_plan_doc, SCHEMA_VERSION,
 };
-use database::Pool;
 use database::rusqlite::OptionalExtension;
+use database::Pool;
 use domain::time::now_iso;
 use domain::verification::{ErrorCategory, PlanStatus, ResultStatus};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fmt;
 

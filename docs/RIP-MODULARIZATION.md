@@ -2,7 +2,7 @@
 
 | 状态 | 日期 | 适用版本 | 相关 |
 | --- | --- | --- | --- |
-| 已验证，脚本与基线可复跑 | 2026-12-09 | HEAD `46d81c33` | `scripts/arch_three_way_check.py`、`scripts/three_way_baseline.json`、`docs/architecture-3.0/audit-f4/layers.json` |
+| 已复核，脚本与基线可复跑 | 2026-12-10 | HEAD `d9155892`（工作树有未提交改动） | `scripts/arch_three_way_check.py`、`scripts/three_way_baseline.json`、`docs/architecture-3.0/audit-f4/layers.json` |
 
 ## 一、这是什么，不做什么
 
@@ -29,7 +29,7 @@
 - 传递依赖（A 依赖 B、B 依赖 C，则 A 间接依赖 C）。
 - 入度（有多少个 crate 依赖它，越大越靠地基）。
 - 出度（它依赖了多少个 crate，越大越靠上层）。
-- 词汇命中（用正则 `rtis|red.?team|红队|pentest|vuln|wsw` 扫出的非注释生产代码行数）。
+词汇命中（用正则 rtis|red.?team|红队|pentest|vuln|wsw 扫出的非注释生产代码行数）。
 - 门禁（合入前必须全部通过的自动检查）。
 - 收口（代码、测试、文档三项都达到验收条件，不等于功能完备）。
 - 落盘（把内存数据写成磁盘文件）。
@@ -158,7 +158,7 @@ $ python3 scripts/arch_three_way_check.py
   [dev] runtime-gateway -> tool-registry (dev)
   [dev] tool-engine -> runtime-gateway (dev)
 词汇命中（kernel 档，非注释生产行）:
-  ...（12 个有命中的 crate 逐行列出，完整输出见 7.3）
+  ...（11 个有命中的 crate 逐行列出，完整输出见 7.3）
 RESULT: PASS, violations=0
 $ echo $?
 0
@@ -594,7 +594,7 @@ python3 scripts/arch_domain_coupling_check.py
 
 长这样：把 `rtis_poc_id` 改成 `source_a_item_id`，把 `RTIS` 改成 `SRC_A`。词汇命中确实降下来了，但代码可读性一起没了，而且检查器只是在正则上被绕过。
 
-正确写法：先判断这个词是不是业务专属。若是，就按反例五与六的办法抽出去；若只是恰好撞上正则的通用英文词（典型是 `vulnerability` 出现在停用词表或数据源字段名里），就在基线的备注里写明并保留，不要为了指标改名字。词汇上限是筛查工具，不是目标。
+正确写法：先判断这个词是不是业务专属。若是，就按反例五与六的办法抽出去；若只是通用英文词（例如 vulnerability），词法规则不应把它当成独立的 vuln token。不要为了指标改业务标识符。词汇上限是筛查工具，不是目标。
 
 ## 七、已知缺口与待核实
 
@@ -607,14 +607,14 @@ python3 scripts/arch_domain_coupling_check.py
 
 ### 7.2 词汇口径只数非注释生产行，不计语义
 
-正则 `rtis|red.?team|红队|pentest|vuln|wsw` 会把 `vulnerability` 这类通用英文词计入。
+正则 rtis|red.?team|红队|pentest|vuln|wsw 会把 vulnerability 这类通用英文词计入。
 已知偏高样本：`context-broker` 的停用词表、`intel-db` 的 `batch_review` 里对 `vulnerability` 实体类型的字符串比较。
 本轮的处置是把这些 crate 的上限按实测值登记而不是按零登记，并用 T6 防止它变成永久豁免。
 更细的口径需要人工逐行确认，本轮未做。
 
 ### 7.3 词汇上限只登记了 12 个 crate
 
-24 个 kernel crate 里，12 个实测有命中（verification-engine 69、search-engine 68、intel-db 60、
+24 个 kernel crate 里，12 个实测有命中（verification-engine 69、search-engine 64、intel-db 60、
 context-broker 54、report-engine 44、plugin-runtime 30、domain 14、agent-engine 8、
 tool-engine 5、unified-search 5、registry-plane 1、workflow-engine 1），12 个实测为零。
 有命中的都登记了上限，零命中的只登记了「期望保持零」，靠 T5 在新增命中时报警。
@@ -645,7 +645,7 @@ tool-engine 5、unified-search 5、registry-plane 1、workflow-engine 1），12 
 
 - PostgreSQL 侧的三档相关统计（全部在 55432 口，本轮该端口未监听）。三分结论不依赖 PG 侧数据，故不影响本文结论。
 - `apps/server` 与 `web/` 是否含业务语义。这两部分是 app 档的等价位，未逐文件做词汇扫描。若将来要把它们也纳入三档统计，需要先补这一步。
-- 三档切分在其他产品上的实际可搬性。本轮只证明了「摘掉业务层内核能编译、测试不新增失败」，**没有**在另一个仓库里真的搬过去编译一次。这是本结论最强的一处边界，下一轮若要提升证据等级，需要做一次真实的跨仓搬迁实验。
+- 三档切分在其他产品上的完整可搬性。2026-12-10 已新增独立消费者 package，实际通过 path dependency 接入五个直接可复用 crate 并运行公开 API 断言；但尚未在干净环境从远程 Git 固定 revision 拉取，也没有覆盖全部 24 个 kernel crate。这是当前跨仓证据的边界。
 
 ### 7.7 什么会推翻本文的结论
 
@@ -653,7 +653,7 @@ tool-engine 5、unified-search 5、registry-plane 1、workflow-engine 1），12 
 
 第一，如果 `domain` crate（L0 纯类型库）开始依赖某个业务包，那它不是类型库了，kernel 与 domain 的边界要重画。
 
-第二，如果内核里那 12 个有词汇命中的 crate 中，某几个的命中比例继续上升（当前密度最高的 `search-engine` 是 15.19‰、`report-engine` 12.32‰、`verification-engine` 9.1‰），说明业务语义在往内核里长，需要在那几个 crate 上单独设更严的上限或提前做第三级拆分。
+第二，如果内核里那 12 个有词汇命中的 crate 中，某几个命中比例继续上升，说明业务语义在往内核里长，需要在那些 crate 上单独设更严的上限或提前做第三级拆分。当前命中较多的 crate 包括 search-engine、verification-engine、intel-db 与 report-engine。
 
 第三，如果 dev 边开始出现跨档（当前 8 条全部是 kernel 到 kernel），说明测试本身在依赖业务层，摘掉业务线后测试跑不起来，那时要把 dev 边界也纳入判定。
 

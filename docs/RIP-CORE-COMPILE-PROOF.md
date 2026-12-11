@@ -6,8 +6,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 状态 | 初稿，待验收 |
-| 日期 | 2026-12-09 |
+| 状态 | 历史隔离编译实验已完成；外部消费者实测见补充证明 |
+| 日期 | 2026-12-09（历史实验） |
 | 复核对象 | `docs/RIP-CORE-EXTRACTION.md` 第十四节「三分结论表」的「直接可复用」五行（`:572`–`:576`） |
 | 仓库 | `/media/emo/code/pensting/rip-core`，HEAD `46d81c33` |
 | 实验目录 | `experiments/core-reuse-compile/` |

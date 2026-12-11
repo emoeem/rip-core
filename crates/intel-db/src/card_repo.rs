@@ -707,6 +707,217 @@ pub fn dedup_scan_same_content(pool: &PgPool, workspace_id: &str) -> IntelResult
     Ok(created)
 }
 
+// ===== v2 typed workspace-scoped store surface（HANDOVER §5.1） =====
+//
+// 分工（F2 唯一写入方矩阵）：`knowledge_cards` / `knowledge_review_log` 的
+// INSERT/UPDATE/DELETE 只允许出现在本文件；v2 契约的合并与校验（merged-record
+// validation）在 knowledge-orchestrator 的薄 adapter 里做，通过这里的
+// lock / save / log 三段式事务原语落地。这样 intel-db 不反向依赖
+// knowledge-contracts（dependency-baseline 无该边）。
+
+/// v2 卡片行视图（workspace 作用域；时间戳已转 RFC3339）。
+#[derive(Debug, Clone)]
+pub struct CardV2Row {
+    pub knowledge_id: String,
+    pub workspace_id: String,
+    pub knowledge_type: String,
+    pub title: String,
+    pub summary: String,
+    pub content: String,
+    pub structured_content: Option<Value>,
+    pub confidence: f32,
+    pub quality_score: Option<f32>,
+    pub verification_status: String,
+    pub review_status: String,
+    pub evidence_level: Option<String>,
+    pub source_trust: String,
+    pub ai_derived: bool,
+    pub quality_flags: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// v1 与 v2 共用的列清单（顺序与 [`map_card_v2_row`] 一致）。
+const CARD_V2_COLUMNS: &str = "knowledge_id, workspace_id, knowledge_type, title, summary, \
+     content, structured_content, confidence, quality_score, verification_status, \
+     review_status, evidence_level, source_trust, ai_derived, quality_flags, \
+     created_at, updated_at";
+
+fn map_card_v2_row(row: &postgres::Row) -> CardV2Row {
+    let created: std::time::SystemTime = row.get(15);
+    let updated: std::time::SystemTime = row.get(16);
+    CardV2Row {
+        knowledge_id: row.get(0),
+        workspace_id: row.get(1),
+        knowledge_type: row.get(2),
+        title: row.get(3),
+        summary: row.get(4),
+        content: row.get(5),
+        structured_content: row.get(6),
+        confidence: row.get(7),
+        quality_score: row.get(8),
+        verification_status: row.get(9),
+        review_status: row.get(10),
+        evidence_level: row.get(11),
+        source_trust: row.get(12),
+        ai_derived: row.get(13),
+        quality_flags: row.get(14),
+        created_at: crate::document_repo::timestamp_to_string(created),
+        updated_at: crate::document_repo::timestamp_to_string(updated),
+    }
+}
+
+/// v2 列表过滤（词表值由 adapter 从契约枚举转成存储词形后传入）。
+#[derive(Debug, Clone, Default)]
+pub struct CardV2Filter {
+    pub knowledge_type: Option<String>,
+    pub review_status: Option<String>,
+    pub verified_only: bool,
+    pub ai_derived_only: bool,
+}
+
+/// 按 (id, workspace) 读取；作用域不匹配按不存在处理（不泄露跨租户存在性）。
+pub fn get_card_v2(
+    pool: &PgPool,
+    workspace_id: &str,
+    card: &KnowledgeCardId,
+) -> IntelResult<Option<CardV2Row>> {
+    let mut conn = pool.get()?;
+    let sql = format!(
+        "SELECT {CARD_V2_COLUMNS} FROM knowledge_cards WHERE knowledge_id = $1 AND workspace_id = $2"
+    );
+    let row = conn.query_opt(&sql, &[&card.as_str(), &workspace_id])?;
+    Ok(row.as_ref().map(map_card_v2_row))
+}
+
+/// 事务内加行锁读取（读-合并-校验-写 的读一半；FOR UPDATE 阻断并发丢更新）。
+pub fn lock_card_v2_tx(
+    tx: &mut postgres::Transaction<'_>,
+    workspace_id: &str,
+    card: &KnowledgeCardId,
+) -> IntelResult<Option<CardV2Row>> {
+    let sql = format!(
+        "SELECT {CARD_V2_COLUMNS} FROM knowledge_cards \
+         WHERE knowledge_id = $1 AND workspace_id = $2 FOR UPDATE"
+    );
+    let row = tx.query_opt(&sql, &[&card.as_str(), &workspace_id])?;
+    Ok(row.as_ref().map(map_card_v2_row))
+}
+
+/// 写回合并后的记录（可变列全量覆盖；normalized_hash 随 content 重算）。
+/// 返回库里 `updated_at` 转换后的 RFC3339 字符串。
+pub fn save_card_v2_tx(tx: &mut postgres::Transaction<'_>, row: &CardV2Row) -> IntelResult<String> {
+    let norm = normalized_hash(&row.content);
+    let updated = tx.query_one(
+        "UPDATE knowledge_cards
+            SET title = $3, summary = $4, content = $5, structured_content = $6,
+                confidence = $7, verification_status = $8, evidence_level = $9,
+                source_trust = $10, ai_derived = $11, quality_flags = $12,
+                normalized_hash = $13, updated_at = now()
+          WHERE knowledge_id = $1 AND workspace_id = $2
+        RETURNING updated_at",
+        &[
+            &row.knowledge_id,
+            &row.workspace_id,
+            &row.title,
+            &row.summary,
+            &row.content,
+            &row.structured_content,
+            &row.confidence,
+            &row.verification_status,
+            &row.evidence_level,
+            &row.source_trust,
+            &row.ai_derived,
+            &row.quality_flags,
+            &norm,
+        ],
+    )?;
+    let ts: std::time::SystemTime = updated.get(0);
+    Ok(crate::document_repo::timestamp_to_string(ts))
+}
+
+/// 事务内逻辑废弃：置 DEPRECATED + 追加一条审核日志；已废弃则原样返回
+/// （幂等，不重复追加日志；物理删除不在此面，契约明示）。
+pub fn deprecate_card_v2_tx(
+    tx: &mut postgres::Transaction<'_>,
+    workspace_id: &str,
+    card: &KnowledgeCardId,
+    actor: &str,
+    reason: &str,
+) -> IntelResult<Option<CardV2Row>> {
+    let Some(mut row) = lock_card_v2_tx(tx, workspace_id, card)? else {
+        return Ok(None);
+    };
+    if row.review_status == ReviewStatus::Deprecated.as_str() {
+        return Ok(Some(row));
+    }
+    let from = row.review_status.clone();
+    let updated = tx.query_one(
+        "UPDATE knowledge_cards SET review_status = $3, updated_at = now()
+          WHERE knowledge_id = $1 AND workspace_id = $2
+        RETURNING updated_at",
+        &[
+            &card.as_str(),
+            &workspace_id,
+            &ReviewStatus::Deprecated.as_str(),
+        ],
+    )?;
+    let ts: std::time::SystemTime = updated.get(0);
+    row.review_status = ReviewStatus::Deprecated.as_str().to_string();
+    row.updated_at = crate::document_repo::timestamp_to_string(ts);
+    tx.execute(
+        "INSERT INTO knowledge_review_log (knowledge_id, from_status, to_status, decision, reason, reviewer)
+         VALUES ($1,$2,$3,'deprecated',$4,$5)",
+        &[&card.as_str(), &from, &row.review_status, &reason, &actor],
+    )?;
+    Ok(Some(row))
+}
+
+/// v2 列表：确定性排序 `(created_at, knowledge_id)` + 有界分页。
+/// 返回 `(行, 是否还有下一页)`；默认排除 DEPRECATED（显式要废弃态才包含）。
+pub fn list_cards_v2(
+    pool: &PgPool,
+    workspace_id: &str,
+    filter: &CardV2Filter,
+    offset: i64,
+    limit: i64,
+) -> IntelResult<(Vec<CardV2Row>, bool)> {
+    let include_deprecated =
+        filter.review_status.as_deref() == Some(ReviewStatus::Deprecated.as_str());
+    let sql = format!(
+        "SELECT {CARD_V2_COLUMNS} FROM knowledge_cards
+          WHERE workspace_id = $1
+            AND ($2::text IS NULL OR knowledge_type = $2)
+            AND ($3::text IS NULL OR review_status = $3)
+            AND (NOT $4::boolean OR verification_status = 'VERIFIED')
+            AND (NOT $5::boolean OR ai_derived)
+            AND ($6::boolean OR review_status <> 'DEPRECATED')
+          ORDER BY created_at, knowledge_id
+          LIMIT $7 OFFSET $8"
+    );
+    let mut conn = pool.get()?;
+    let rows = conn.query(
+        &sql,
+        &[
+            &workspace_id,
+            &filter.knowledge_type,
+            &filter.review_status,
+            &filter.verified_only,
+            &filter.ai_derived_only,
+            &include_deprecated,
+            &(limit + 1),
+            &offset,
+        ],
+    )?;
+    let has_more = rows.len() as i64 > limit;
+    let items = rows
+        .iter()
+        .take(limit as usize)
+        .map(map_card_v2_row)
+        .collect();
+    Ok((items, has_more))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

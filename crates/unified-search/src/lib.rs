@@ -9,7 +9,9 @@
 //! 一致（k=60）。
 
 use intel_db::IntelResult;
-use knowledge_orchestrator::search::{self as pg_search, SearchFilters as PgFilters, SearchHit as PgHit};
+use knowledge_orchestrator::search::{
+    self as pg_search, SearchFilters as PgFilters, SearchHit as PgHit,
+};
 use search_engine::model::{SearchFilters as SqliteFilters, SearchQuery as SqliteQuery};
 use serde::Serialize;
 use std::collections::HashMap;

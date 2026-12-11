@@ -11,6 +11,8 @@ description = "M4 统一检索引擎：FTS5 派生索引层（可重建）+ Sear
 database = { workspace = true }
 domain = { workspace = true }
 resource-engine = { workspace = true }
+knowledge-contracts = { workspace = true }
+retrieval-fusion = { path = "../retrieval-fusion", version = "0.2.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

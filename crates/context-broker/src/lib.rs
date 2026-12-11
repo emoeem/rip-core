@@ -25,6 +25,7 @@
 
 pub mod assemble;
 pub mod cache;
+pub mod contract_adapter;
 pub mod error;
 pub mod estimate;
 pub mod intent;
@@ -55,7 +56,7 @@ pub use intent::{
     classify, detect_slots, emit_intent_event, ClassifyResult, FamilyRule, IntentConfig,
     KnowledgeIntentRule, AMBIGUOUS_CONFIDENCE_THRESHOLD, INTENT_ACTION,
 };
-pub use manifest::{ItemRow, ManifestRow, ManifestStore, RefEventRow};
+pub use manifest::{ContextManifestStore, ItemRow, ManifestRow, ManifestStore, RefEventRow};
 pub use policy::{borrow_allowed, BudgetAllocation, BudgetComponent, BudgetPolicy};
 pub use score::{
     candidate_est_tokens, family_of, score_candidate, vetoes, CandidateMetrics, ScoreComponents,

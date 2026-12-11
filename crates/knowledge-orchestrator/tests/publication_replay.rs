@@ -10,8 +10,8 @@ use domain::kcard::{
     KnowledgeCardId, KnowledgeType, ReviewStatus, RiskFlag, SourceTrust, VerificationStatus,
 };
 use intel_db::card_repo::{self, CardInput};
-use knowledge_orchestrator::search::{self, SearchFilters};
 use intel_db::{open_pool, run_migrations, PgConfig};
+use knowledge_orchestrator::search::{self, SearchFilters};
 use serde_json::json;
 
 fn pool() -> Option<intel_db::PgPool> {

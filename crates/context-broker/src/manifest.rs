@@ -94,6 +94,34 @@ pub struct RefEventRow {
     pub created_at: String,
 }
 
+/// Context manifest persistence port used by the Broker.
+///
+/// Implementations must preserve append-only manifest semantics. Reads must
+/// return a consistent view for one manifest; `expanded_tokens` must derive
+/// usage from persisted `Expanded` events rather than mutating the manifest.
+pub trait ContextManifestStore: Send + Sync {
+    /// Append one immutable manifest header.
+    fn insert_manifest(&self, row: &ManifestRow) -> Result<(), ContextBrokerError>;
+    /// Append one selected item to a manifest.
+    fn insert_item(&self, row: &ItemRow) -> Result<(), ContextBrokerError>;
+    /// Append one reference lifecycle event and return its store-local sequence.
+    fn append_ref_event(
+        &self,
+        manifest_id: &str,
+        item_id: &str,
+        event: RefEvent,
+        detail_json: &str,
+    ) -> Result<i64, ContextBrokerError>;
+    /// Read a manifest header.
+    fn manifest(&self, manifest_id: &str) -> Result<Option<ManifestRow>, ContextBrokerError>;
+    /// Read manifest items in stable item-id order.
+    fn items(&self, manifest_id: &str) -> Result<Vec<ItemRow>, ContextBrokerError>;
+    /// Read manifest reference events in append order.
+    fn ref_events(&self, manifest_id: &str) -> Result<Vec<RefEventRow>, ContextBrokerError>;
+    /// Derive the total expanded-token usage from append-only events.
+    fn expanded_tokens(&self, manifest_id: &str) -> Result<u64, ContextBrokerError>;
+}
+
 /// 三表持久化门面（只追加；读回供对账与 expand 记账）。
 pub struct ManifestStore {
     pool: Pool,
@@ -327,5 +355,41 @@ impl ManifestStore {
             }
         }
         Ok(total)
+    }
+}
+
+impl ContextManifestStore for ManifestStore {
+    fn insert_manifest(&self, row: &ManifestRow) -> Result<(), ContextBrokerError> {
+        ManifestStore::insert_manifest(self, row)
+    }
+
+    fn insert_item(&self, row: &ItemRow) -> Result<(), ContextBrokerError> {
+        ManifestStore::insert_item(self, row)
+    }
+
+    fn append_ref_event(
+        &self,
+        manifest_id: &str,
+        item_id: &str,
+        event: RefEvent,
+        detail_json: &str,
+    ) -> Result<i64, ContextBrokerError> {
+        ManifestStore::append_ref_event(self, manifest_id, item_id, event, detail_json)
+    }
+
+    fn manifest(&self, manifest_id: &str) -> Result<Option<ManifestRow>, ContextBrokerError> {
+        ManifestStore::manifest(self, manifest_id)
+    }
+
+    fn items(&self, manifest_id: &str) -> Result<Vec<ItemRow>, ContextBrokerError> {
+        ManifestStore::items(self, manifest_id)
+    }
+
+    fn ref_events(&self, manifest_id: &str) -> Result<Vec<RefEventRow>, ContextBrokerError> {
+        ManifestStore::ref_events(self, manifest_id)
+    }
+
+    fn expanded_tokens(&self, manifest_id: &str) -> Result<u64, ContextBrokerError> {
+        ManifestStore::expanded_tokens(self, manifest_id)
     }
 }

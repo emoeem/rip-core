@@ -8,10 +8,10 @@
 //! execute_container_via_engine），容器族拆分：rip-gov（datasketch 词法面）
 //! vs rip-embed（ONNX 语义面），异构依赖分族。
 
-use intel_db::card_repo;
-use intel_db::{IntelError, IntelResult, PgPool};
 use domain::kcard::{KnowledgeCardId, RelationType};
 use domain::{NodeHealth, RuntimeNode, ToolRunStatus};
+use intel_db::card_repo;
+use intel_db::{IntelError, IntelResult, PgPool};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -499,20 +499,17 @@ pub fn embed_cards(
             pending.drain(..EMBED_BATCH.min(pending.len())).collect();
         let texts: Vec<String> = batch.iter().map(|(_, text)| text.clone()).collect();
         let vectors = provider.embed_texts(&texts)?;
-        let mut conn = pool.get()?;
-        let mut tx = conn.transaction()?;
-        for ((card_id, _), vector) in batch.iter().zip(vectors.iter()) {
-            tx.execute(
-                "INSERT INTO knowledge_card_vectors (card_id, embedding, embedding_model_id,
-                     embedding_version, dimension)
-                 VALUES ($1,$2,$3,$4,512)
-                 ON CONFLICT (card_id) DO UPDATE SET embedding = EXCLUDED.embedding,
-                     embedding_version = EXCLUDED.embedding_version, updated_at = now()",
-                &[&card_id, vector, &EMBED_MODEL_ID, &EMBED_VERSION],
-            )?;
-            embedded += 1;
-        }
-        tx.commit()?;
+        let writes: Vec<(String, pgvector::Vector)> = batch
+            .iter()
+            .zip(vectors)
+            .map(|((card_id, _), vector)| (card_id.clone(), vector))
+            .collect();
+        embedded += intel_db::embed_worker::upsert_card_vectors(
+            pool,
+            &writes,
+            EMBED_MODEL_ID,
+            EMBED_VERSION,
+        )?;
     }
     Ok(EmbedOutcome {
         embedded,

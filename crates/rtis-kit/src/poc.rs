@@ -540,15 +540,25 @@ fn fts_refresh_v2(conn: &Connection, poc_id: i64, row: &Map<String, Value>) -> R
         if text.trim().is_empty() {
             let p = get("path");
             if !p.is_empty() {
-                if let Ok(s) = std::fs::read_to_string(&p) { text = s; }
+                if let Ok(s) = std::fs::read_to_string(&p) {
+                    text = s;
+                }
             }
         }
         text
     };
     rtis_search::refresh_row(
-        conn, poc_id, &get("title"), &get("cve"), &get("component"),
-        &get("versions"), &get("tags"), &get("description"), &content,
-    ).map_err(|e| e.to_string())
+        conn,
+        poc_id,
+        &get("title"),
+        &get("cve"),
+        &get("component"),
+        &get("versions"),
+        &get("tags"),
+        &get("description"),
+        &content,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// 重建单行 FTS 索引。

@@ -46,15 +46,19 @@ test.describe("Knowledge review workspace", () => {
     page,
   }) => {
     // 先确认 API 侧真有数据，避免把「空列表」误当成 UI 正确。
-    const feedback = await (await page.request.get(
-      `${apiBase}/api/feedback-candidates?workspace_id=${FEEDBACK_WORKSPACE}&status=PENDING_REVIEW`,
-      { headers: auth },
-    )).json();
+    const feedback = await (
+      await page.request.get(
+        `${apiBase}/api/feedback-candidates?workspace_id=${FEEDBACK_WORKSPACE}&status=PENDING_REVIEW`,
+        { headers: auth },
+      )
+    ).json();
     expect(feedback.count).toBeGreaterThan(0);
-    const cards = await (await page.request.get(
-      `${apiBase}/api/knowledge-cards?workspace_id=${CARD_WORKSPACE}&status=CANDIDATE`,
-      { headers: auth },
-    )).json();
+    const cards = await (
+      await page.request.get(
+        `${apiBase}/api/knowledge-cards?workspace_id=${CARD_WORKSPACE}&status=CANDIDATE`,
+        { headers: auth },
+      )
+    ).json();
     expect(cards.count).toBeGreaterThan(0);
 
     await page.goto("/knowledge?view=review");

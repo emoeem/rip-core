@@ -105,9 +105,9 @@ fn p1_3_migrate_twice_no_diff_on_dev_copy() {
         versions,
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
-            34, 35, 36,
+            34, 35, 36, 37,
         ],
-        "discover must see all current migrations 001..036 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights; 035 = registry entry; 036 = registry audit hooks)"
+        "discover must see all current migrations 001..037 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights; 035 = registry entry; 036 = registry audit hooks)"
     );
 
     reset_dev_copy();
@@ -157,16 +157,17 @@ fn p1_3_migrate_twice_no_diff_on_dev_copy() {
             (34, "_knowledge_source_rights".to_string()),
             (35, "_registry_entry".to_string()),
             (36, "_registry_audit_hooks".to_string()),
+            (37, "_tool_run_progress".to_string()),
         ],
-        "first run must apply exactly 001..036"
+        "first run must apply exactly 001..037"
     );
 
     let dump1 = schema_dump(&pool);
     let uv1 = user_version(&pool);
     let sv1 = schema_version_rows(&pool);
     assert_eq!(
-        uv1, 36,
-        "user_version must be 36 after first run (chain tail 036)"
+        uv1, 37,
+        "user_version must be 37 after first run (chain tail 037)"
     );
     assert!(
         sv1.iter()

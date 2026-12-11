@@ -5,11 +5,7 @@ import { createElement } from "react";
 // jsdom is not a browser integration environment. Unit-test this wrapper's
 // contract with a semantic stand-in; browser rendering remains covered by E2E.
 vi.mock("@uiw/react-codemirror", () => ({
-  default: (props: {
-    value: string;
-    readOnly?: boolean;
-    "aria-label"?: string;
-  }) =>
+  default: (props: { value: string; readOnly?: boolean; "aria-label"?: string }) =>
     createElement("textarea", {
       value: props.value,
       readOnly: props.readOnly,

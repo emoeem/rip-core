@@ -210,9 +210,9 @@ test.describe("RIP 3.0 live API acceptance", () => {
     const listResponse = await request.get(`${apiBase}/api/tasks?limit=200`, { headers: auth });
     expect(listResponse.status()).toBe(200);
     const list = await listResponse.json();
-    expect(list.items.some((item: { task_id: string }) => item.task_id === created.item.task_id)).toBe(
-      true,
-    );
+    expect(
+      list.items.some((item: { task_id: string }) => item.task_id === created.item.task_id),
+    ).toBe(true);
 
     const invalid = await request.post(`${apiBase}/api/tasks`, {
       headers: auth,

@@ -33,10 +33,7 @@ test.describe("skill catalog", () => {
     await expect(page.getByTestId(`skill-row-${first.skill_id}`)).toBeVisible();
   });
 
-  test("filters by role with comma boundaries and reloads the list", async ({
-    page,
-    request,
-  }) => {
+  test("filters by role with comma boundaries and reloads the list", async ({ page, request }) => {
     await signedIn(page);
     await page.goto("/skills");
     await expect(page.getByTestId("skills-list-panel")).toContainText("125");
@@ -50,9 +47,7 @@ test.describe("skill catalog", () => {
     expect(reconBody.total).toBeLessThan(125);
 
     await page.getByTestId("skills-role").fill("recon");
-    await expect(page.getByTestId("skills-list-panel")).toContainText(
-      `（${reconBody.total} / `,
-    );
+    await expect(page.getByTestId("skills-list-panel")).toContainText(`（${reconBody.total} / `);
   });
 
   test("reads a skill body and shows its hash and size", async ({ page, request }) => {
@@ -139,5 +134,4 @@ test.describe("skill tool dependencies", () => {
     const empty = panel.getByText(/还没有候选工具依赖/);
     await expect(list.or(empty).first()).toBeVisible();
   });
-
 });

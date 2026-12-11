@@ -186,12 +186,7 @@ mod tests {
     #[test]
     fn timeout_kills_grandchildren_too() {
         let t0 = Instant::now();
-        let o = run(
-            &sh("sleep 30; true"),
-            Duration::from_millis(120),
-            None,
-        )
-        .unwrap();
+        let o = run(&sh("sleep 30; true"), Duration::from_millis(120), None).unwrap();
         assert!(o.timed_out);
         assert!(
             t0.elapsed() < Duration::from_secs(5),

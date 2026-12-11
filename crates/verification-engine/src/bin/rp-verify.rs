@@ -26,17 +26,17 @@
 //! RP_DB_PATH 指定 dev 库副本（缺省 memory 仅自检）；迁移由本 CLI 幂等应用
 //! （database::migrate，020 已在链）。
 
-use database::{DbPath, Pool, PoolConfig, migrate};
+use database::{migrate, DbPath, Pool, PoolConfig};
 use std::path::PathBuf;
 use std::process::exit;
 use std::time::Duration;
-use tool_engine::Engine;
 use tool_engine::adapter::egress_proxy::NetworkPlan;
 use tool_engine::adapter::podman_host::{PodmanHostAdapter, PodmanHostConfig};
+use tool_engine::Engine;
 use tool_registry::Registry;
-use verification_engine::evaluator::{OutcomeView, evaluate, normalized_doc};
+use verification_engine::evaluator::{evaluate, normalized_doc, OutcomeView};
 use verification_engine::fingerprint::{dedup_fingerprint, dedup_fingerprint_v2};
-use verification_engine::provider::{RtisPocProvider, execute_nuclei};
+use verification_engine::provider::{execute_nuclei, RtisPocProvider};
 use verification_engine::store::{NewItem, PlanStore};
 
 fn main() {
@@ -180,8 +180,8 @@ fn open_store() -> Result<PlanStore, String> {
     Ok(PlanStore::new(pool))
 }
 
-fn open_project_asset_store()
--> Result<verification_engine::project_assets::ProjectAssetStore, String> {
+fn open_project_asset_store(
+) -> Result<verification_engine::project_assets::ProjectAssetStore, String> {
     let path = std::env::var("RP_DB_PATH").unwrap_or_default();
     let db_path = if path.trim().is_empty() {
         DbPath::Memory
@@ -1287,7 +1287,7 @@ fn run() -> i32 {
         }
         "match" => {
             use verification_engine::matcher::{
-                KnowledgeChannel, MatchQuery, RtisPocChannel, UnifiedSearchChannel, run_match,
+                run_match, KnowledgeChannel, MatchQuery, RtisPocChannel, UnifiedSearchChannel,
             };
             let target = match args.required("target") {
                 Ok(v) => v,
@@ -1332,9 +1332,9 @@ fn run() -> i32 {
         }
         "plan-build" => {
             use verification_engine::matcher::{
-                KnowledgeChannel, MatchQuery, RtisPocChannel, UnifiedSearchChannel, run_match,
+                run_match, KnowledgeChannel, MatchQuery, RtisPocChannel, UnifiedSearchChannel,
             };
-            use verification_engine::planner::{PlanBudget, draft_from_match, persist_draft};
+            use verification_engine::planner::{draft_from_match, persist_draft, PlanBudget};
             let target = match args.required("target") {
                 Ok(v) => v,
                 Err(code) => return code,

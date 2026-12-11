@@ -208,7 +208,7 @@ fn parse_args() -> Result<Args, String> {
             }
             if rtis_export.is_some() != curation_overlay.is_some() {
                 return Err(
-                    "--rtis-export and --curation-overlay must be supplied together".to_string()
+                    "--rtis-export and --curation-overlay must be supplied together".to_string(),
                 );
             }
             Mode::Build { rebuild }

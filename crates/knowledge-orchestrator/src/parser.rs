@@ -20,12 +20,12 @@
 //! Docling，epub 走 PyMuPDF，markdown/txt/code 走 native_markdown，由容器
 //! 内部路由并如实记录 parser_metadata.parser）；ocr 兜底 → rip.parser.ocr。
 
+use domain::{NodeHealth, RuntimeNode, ToolRunStatus};
 use intel_db::ir::{
     Block, BlockSource, DocumentIr, DocumentMetadata, ExtractionQuality, ParserMetadata,
     QualityCheck, SourceMapping, Structure, StructureNode,
 };
 use intel_db::IntelError;
-use domain::{NodeHealth, RuntimeNode, ToolRunStatus};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};

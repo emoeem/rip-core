@@ -37,6 +37,77 @@ pub use crate::venv::{
 
 use serde_json::Value;
 
+use domain::ToolRunStatus;
+
+use crate::envelope::EnvelopeError;
+
+/// 适配器终局到信封四元组的统一形状：`(status, result, summary, error)`。
+///
+/// E1.3 之前 native_rust / podman_host / python_worker 各自手抄同一段
+/// FAILED/TIMED_OUT/CANCELLED 映射，改一处码表就要改三处；收敛到本模块后
+/// 三个 adapter 只保留各自的成功分支与产物收集。
+pub(crate) type OutcomeParts = (
+    ToolRunStatus,
+    Option<Value>,
+    Option<String>,
+    Option<EnvelopeError>,
+);
+
+/// `AdapterOutcome::Failed` 的信封映射（category/summary 由调用方给的文案决定，
+/// 码与 retryable 原样透传）。
+pub(crate) fn failed_parts(
+    category: String,
+    code: Value,
+    message: String,
+    retryable: bool,
+) -> OutcomeParts {
+    let summary = format!("{category}: {message}");
+    (
+        ToolRunStatus::Failed,
+        None,
+        Some(summary),
+        Some(EnvelopeError {
+            category,
+            code,
+            message,
+            retryable,
+            detail_ref: None,
+        }),
+    )
+}
+
+/// `AdapterOutcome::TimedOut` → TIMEOUT / -32002 / 不可重试。
+pub(crate) fn timed_out_parts(message: String) -> OutcomeParts {
+    (
+        ToolRunStatus::TimedOut,
+        None,
+        None,
+        Some(EnvelopeError {
+            category: "TIMEOUT".to_string(),
+            code: serde_json::json!(-32002),
+            message,
+            retryable: false,
+            detail_ref: None,
+        }),
+    )
+}
+
+/// `AdapterOutcome::Cancelled` → CANCELLED / -32004 / 不可重试。
+pub(crate) fn cancelled_parts(message: String) -> OutcomeParts {
+    (
+        ToolRunStatus::Cancelled,
+        None,
+        None,
+        Some(EnvelopeError {
+            category: "CANCELLED".to_string(),
+            code: serde_json::json!(-32004),
+            message,
+            retryable: false,
+            detail_ref: None,
+        }),
+    )
+}
+
 /// 适配器终局（信封组装前的中性形状，错误码保持 worker 协议原码）。
 #[derive(Debug, Clone, PartialEq)]
 pub enum AdapterOutcome {

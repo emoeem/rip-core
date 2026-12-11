@@ -81,9 +81,9 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
         versions,
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
-            34, 35, 36,
+            34, 35, 36, 37,
         ],
-        "discover must see all current migrations 001..036 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights decisions; 035 = registry entry; 036 = registry audit hooks)"
+        "discover must see all current migrations 001..037 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights decisions; 035 = registry entry; 036 = registry audit hooks; 037 = tool_run_progress)"
     );
 
     reset_dev_copy();
@@ -98,8 +98,8 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
     let last = first.last().expect("at least one migration applied");
     assert_eq!(
         (last.version, last.name.as_str()),
-        (36, "_registry_audit_hooks"),
-        "chain tail is now 036 (035 registry entry; 036 registry audit hooks; 034 V1 source data-rights decisions; 033 KSE source review history)"
+        (37, "_tool_run_progress"),
+        "chain tail is now 037 (037 tool_run_progress; 036 registry audit hooks; 035 registry entry; 034 V1 source data-rights decisions; 033 KSE source review history)"
     );
 
     let dump1 = schema_dump(&pool);
@@ -107,8 +107,8 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
         .with_conn(|c| c.query_row("PRAGMA user_version", [], |r| r.get(0)))
         .unwrap();
     assert_eq!(
-        uv, 36,
-        "user_version must be 36 after first run (chain tail 036)"
+        uv, 37,
+        "user_version must be 37 after first run (chain tail 037)"
     );
 
     // 第二次：执行器按 user_version 全跳过，零变更。

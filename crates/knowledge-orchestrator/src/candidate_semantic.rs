@@ -227,32 +227,24 @@ pub fn scan_candidates(
             .map(|candidate| candidate.text.clone())
             .collect();
         let vectors = provider.embed_texts(&texts)?;
-        let mut conn = pool.get()?;
-        let mut tx = conn.transaction()?;
-        for (candidate, vector) in batch.iter().zip(vectors.iter()) {
-            tx.execute(
-                "INSERT INTO knowledge_ingestion_candidate_vectors
-                    (candidate_id,workspace_id,candidate_type,embedding,embedding_model_id,
-                     embedding_version,embedding_input_sha256,dimension)
-                 VALUES ($1,$2,'nuclei_template',$3,$4,$5,$6,512)
-                 ON CONFLICT (candidate_id) DO UPDATE SET
-                    embedding=EXCLUDED.embedding,
-                    embedding_model_id=EXCLUDED.embedding_model_id,
-                    embedding_version=EXCLUDED.embedding_version,
-                    embedding_input_sha256=EXCLUDED.embedding_input_sha256,
-                    dimension=EXCLUDED.dimension,updated_at=now()",
-                &[
-                    &candidate.candidate_id,
-                    &workspace_id,
-                    vector,
-                    &EMBED_MODEL_ID,
-                    &EMBED_VERSION,
-                    &candidate.input_sha256,
-                ],
-            )?;
-            vectors_embedded += 1;
-        }
-        tx.commit()?;
+        let writes: Vec<intel_db::candidate_semantic::CandidateVectorWrite<'_>> = batch
+            .iter()
+            .zip(vectors.iter())
+            .map(
+                |(candidate, embedding)| intel_db::candidate_semantic::CandidateVectorWrite {
+                    candidate_id: &candidate.candidate_id,
+                    workspace_id,
+                    embedding,
+                    input_sha256: &candidate.input_sha256,
+                },
+            )
+            .collect();
+        vectors_embedded += intel_db::candidate_semantic::upsert_candidate_vectors(
+            pool,
+            &writes,
+            EMBED_MODEL_ID,
+            EMBED_VERSION,
+        )?;
     }
 
     let mut suggestions = Vec::new();
@@ -305,34 +297,27 @@ pub fn scan_candidates(
         }
     }
 
-    {
-        let mut conn = pool.get()?;
-        let mut tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM knowledge_ingestion_candidate_similarity_suggestions
-             WHERE ingestion_id=$1 AND workspace_id=$2",
-            &[&ingestion_id, &workspace_id],
+    let suggestion_writes: Vec<intel_db::candidate_semantic::CandidateSimilarityWrite<'_>> =
+        suggestions
+            .iter()
+            .map(|(source_id, matched_id, similarity)| {
+                intel_db::candidate_semantic::CandidateSimilarityWrite {
+                    source_candidate_id: source_id,
+                    matched_candidate_id: matched_id,
+                    similarity: *similarity,
+                }
+            })
+            .collect();
+    let suggestions_persisted =
+        intel_db::candidate_semantic::replace_candidate_similarity_suggestions(
+            pool,
+            ingestion_id,
+            workspace_id,
+            &suggestion_writes,
+            threshold,
+            EMBED_MODEL_ID,
+            EMBED_VERSION,
         )?;
-        for (source_id, matched_id, similarity) in &suggestions {
-            tx.execute(
-                "INSERT INTO knowledge_ingestion_candidate_similarity_suggestions
-                    (ingestion_id,source_candidate_id,matched_candidate_id,workspace_id,
-                     candidate_type,cosine_similarity,threshold,embedding_model_id,embedding_version)
-                 VALUES ($1,$2,$3,$4,'nuclei_template',$5,$6,$7,$8)",
-                &[
-                    &ingestion_id,
-                    source_id,
-                    matched_id,
-                    &workspace_id,
-                    similarity,
-                    &threshold,
-                    &EMBED_MODEL_ID,
-                    &EMBED_VERSION,
-                ],
-            )?;
-        }
-        tx.commit()?;
-    }
 
     Ok(CandidateSemanticOutcome {
         ingestion_id: ingestion_id.to_string(),
@@ -342,7 +327,7 @@ pub fn scan_candidates(
         skipped_source_candidates: source_candidates.saturating_sub(eligible_source_candidates),
         workspace_candidates_indexed: workspace_candidates.len(),
         vectors_embedded,
-        suggestions_persisted: suggestions.len(),
+        suggestions_persisted,
         threshold,
         top_k,
         embedding_model_id: EMBED_MODEL_ID,

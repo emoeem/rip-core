@@ -7,11 +7,11 @@
 //! 运行配置 RP_PG_DSN（intel-db lib.rs 缺省口径，指向 config 的图库）。
 //! exit: ok=0，运行失败=1，用法错误=2。
 
+use intel_db::{open_pool, PgConfig};
 use knowledge_orchestrator::run_manifest::{
     capture_manifest, load_manifest, output_diff, plan_replay, record_replay, seal_manifest,
     CaptureIdentity, ReplayAttempt, RunEnvironment,
 };
-use intel_db::{open_pool, PgConfig};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 

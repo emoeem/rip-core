@@ -5,3 +5,5 @@ package-lock.json
 qa/plugins/.run/
 qa/mcp/.run/
 qa/mcp/.run-e2e/
+
+pnpm-lock.yaml

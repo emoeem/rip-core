@@ -100,11 +100,7 @@ export function KnowledgeReviewView() {
       const body = { reviewer: reviewer.trim(), reason: reason.trim(), workspace_id: workspace };
       const result =
         target.kind === "feedback"
-          ? await decideFeedbackCandidate(
-              target.id,
-              decision as "promote" | "reject",
-              body,
-            )
+          ? await decideFeedbackCandidate(target.id, decision as "promote" | "reject", body)
           : await decideKnowledgeCard(
               target.id,
               decision as "approve" | "reject" | "quarantine" | "deprecate",
@@ -206,9 +202,7 @@ export function KnowledgeReviewView() {
                     void runExport();
                   }}
                 >
-                  {exportBusy
-                    ? translateUi("导出中…")
-                    : translateUi("导出已批准图谱为 STIX 2.1")}
+                  {exportBusy ? translateUi("导出中…") : translateUi("导出已批准图谱为 STIX 2.1")}
                 </button>
                 <span className="text-xs text-muted">
                   {translateUi("只导出已批准关系；结果经 stix2 校验后才算数。")}

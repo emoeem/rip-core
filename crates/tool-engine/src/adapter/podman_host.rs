@@ -41,7 +41,7 @@ use crate::adapter::egress_proxy::{
 use crate::adapter::{AdapterFailure, AdapterOutcome};
 use crate::envelope;
 use crate::envelope::{EnvelopeArtifact, EnvelopeError};
-use crate::RunRow;
+use crate::runner::RunnerOrchestrator;
 use crate::{DriveOutcome, Engine, EngineError, TerminalParts};
 
 /// Adapter 默认资源与行为配置（PHASE2-DESIGN §5.1.3 基线，可按工具族收紧；
@@ -885,33 +885,13 @@ fn collect_out_artifacts(
 /// 行同步复用引擎内部机制）。
 pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutcome, EngineError> {
     let engine = call.engine;
-    let row = engine.load_row(call.run_id)?;
-    if row.status != ToolRunStatus::Queued {
-        return Err(EngineError::NotStartable {
-            status: row.status,
-            run_id: call.run_id.to_string(),
-        });
-    }
-    let started = Instant::now();
-    let mut transcript = vec![ToolRunStatus::Queued];
-
-    // 第 2 行：QUEUED → PREPARING（镜像复核与工作区准备，§3.1 语义）。
-    engine.advance(
-        call.run_id,
-        ToolRunStatus::Queued,
-        ToolRunStatus::Preparing,
-        false,
-    )?;
-    transcript.push(ToolRunStatus::Preparing);
+    let mut orchestrator = RunnerOrchestrator::begin(engine, call.run_id)?;
+    let row = orchestrator.row().clone();
 
     // PREPARING：digest 引用二道校验 + 镜像在位（第 7 行：镜像缺失/digest 不符）。
     if !PodmanHostAdapter::image_ref_ok(call.image) {
         return preparing_failed(
-            engine,
-            call.run_id,
-            &row,
-            started,
-            transcript,
+            orchestrator,
             "DEPENDENCY",
             format!(
                 "image ref {:?} is not digest-pinned @sha256:<64hex>",
@@ -926,11 +906,7 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
         .map_err(|f| EngineError::Storage(f.message))?
     else {
         return preparing_failed(
-            engine,
-            call.run_id,
-            &row,
-            started,
-            transcript,
+            orchestrator,
             "DEPENDENCY",
             format!(
                 "image {:?} not present locally at the declared digest",
@@ -969,11 +945,7 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
                     Ok(host) => host,
                     Err(e) => {
                         return preparing_failed(
-                            engine,
-                            call.run_id,
-                            &row,
-                            started,
-                            transcript,
+                            orchestrator,
                             "POLICY_DENIED",
                             format!("egress allowlist host derivation failed: {e}"),
                             &call.adapter.config.node_id,
@@ -982,11 +954,7 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
                 },
                 None => {
                     return preparing_failed(
-                        engine,
-                        call.run_id,
-                        &row,
-                        started,
-                        transcript,
+                        orchestrator,
                         "POLICY_DENIED",
                         "egress_allowlist requires string input.url to derive the temporary allowlist host"
                             .to_string(),
@@ -1002,11 +970,7 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
                 Ok(proxy) => Some(proxy),
                 Err(e) => {
                     return preparing_failed(
-                        engine,
-                        call.run_id,
-                        &row,
-                        started,
-                        transcript,
+                        orchestrator,
                         "INFRA",
                         format!("egress proxy spawn failed: {e}"),
                         &call.adapter.config.node_id,
@@ -1024,11 +988,7 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
     if let Some(port) = egress_port {
         if !wait_port_ready(port, Duration::from_secs(1)) {
             return preparing_failed(
-                engine,
-                call.run_id,
-                &row,
-                started,
-                transcript,
+                orchestrator,
                 "INFRA",
                 format!("egress proxy port {port} not ready within 1s"),
                 &call.adapter.config.node_id,
@@ -1037,13 +997,7 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
     }
 
     // 第 6 行：PREPARING → RUNNING（容器创建）。
-    engine.advance(
-        call.run_id,
-        ToolRunStatus::Preparing,
-        ToolRunStatus::Running,
-        false,
-    )?;
-    transcript.push(ToolRunStatus::Running);
+    orchestrator.start_running()?;
 
     // 看门狗预算：budget.timeout_seconds（[1, 600000] 域，与 worker 路径同帽）。
     let budget = engine.resolved_budget(call.run_id)?;
@@ -1142,50 +1096,17 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
         }) => {
             cached = false;
             artifacts = collect_out_artifacts(engine, call.run_id, &ws, true)?;
-            (
-                ToolRunStatus::Failed,
-                None,
-                Some(format!("{category}: {message}")),
-                Some(EnvelopeError {
-                    category,
-                    code,
-                    message,
-                    retryable,
-                    detail_ref: None,
-                }),
-            )
+            crate::adapter::failed_parts(category, code, message, retryable)
         }
         Ok(AdapterOutcome::TimedOut { message }) => {
             cached = false;
             artifacts = collect_out_artifacts(engine, call.run_id, &ws, true)?;
-            (
-                ToolRunStatus::TimedOut,
-                None,
-                None,
-                Some(EnvelopeError {
-                    category: "TIMEOUT".to_string(),
-                    code: json!(-32002),
-                    message,
-                    retryable: false,
-                    detail_ref: None,
-                }),
-            )
+            crate::adapter::timed_out_parts(message)
         }
         Ok(AdapterOutcome::Cancelled { message }) => {
             cached = false;
             artifacts = collect_out_artifacts(engine, call.run_id, &ws, true)?;
-            (
-                ToolRunStatus::Cancelled,
-                None,
-                None,
-                Some(EnvelopeError {
-                    category: "CANCELLED".to_string(),
-                    code: json!(-32004),
-                    message,
-                    retryable: false,
-                    detail_ref: None,
-                }),
-            )
+            crate::adapter::cancelled_parts(message)
         }
         Err(failure) => {
             // RUNNING 期传输层失败：INFRA（第 10 行平台侧归类）。
@@ -1205,14 +1126,10 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
         }
     };
 
-    engine.advance(call.run_id, ToolRunStatus::Running, target, true)?;
-    transcript.push(target);
-
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    let envelope = engine.build_envelope(
-        &row,
+    orchestrator.terminalize(
         target,
         TerminalParts {
+            environment: None,
             result,
             error,
             summary,
@@ -1222,37 +1139,21 @@ pub fn execute_container_via_engine(call: ContainerCall<'_>) -> Result<DriveOutc
             runtime_type: "podman_host".to_string(),
             runtime_node_id: Some(call.adapter.config.node_id.clone()),
         },
-        elapsed_ms,
-    )?;
-    Ok(DriveOutcome {
-        envelope,
-        transcript,
-    })
+    )
 }
 
 /// 第 7 行：PREPARING → FAILED（镜像缺失/digest 不符等准备期失败）。
 #[allow(clippy::too_many_arguments)]
 fn preparing_failed(
-    engine: &Engine,
-    run_id: &str,
-    row: &RunRow,
-    started: Instant,
-    mut transcript: Vec<ToolRunStatus>,
+    orchestrator: RunnerOrchestrator<'_>,
     category: &str,
     message: String,
     node_id: &str,
 ) -> Result<DriveOutcome, EngineError> {
-    engine.advance(
-        run_id,
-        ToolRunStatus::Preparing,
-        ToolRunStatus::Failed,
-        true,
-    )?;
-    transcript.push(ToolRunStatus::Failed);
-    let envelope = engine.build_envelope(
-        row,
+    orchestrator.terminalize(
         ToolRunStatus::Failed,
         TerminalParts {
+            environment: None,
             result: None,
             error: Some(EnvelopeError {
                 category: category.to_string(),
@@ -1268,10 +1169,5 @@ fn preparing_failed(
             runtime_type: "podman_host".to_string(),
             runtime_node_id: Some(node_id.to_string()),
         },
-        started.elapsed().as_millis() as u64,
-    )?;
-    Ok(DriveOutcome {
-        envelope,
-        transcript,
-    })
+    )
 }

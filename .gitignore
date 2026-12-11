@@ -85,3 +85,6 @@ target-wt/
 # 测试与实验临时产物（不入库）
 .out/
 experiments/
+
+# Standalone excluded Core packages build in package-local target directories.
+crates/*/target/

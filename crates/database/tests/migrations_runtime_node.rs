@@ -70,25 +70,25 @@ fn p2_4a_migrate_twice_no_diff_on_memory() {
         versions,
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
-            34, 35, 36,
+            34, 35, 36, 37,
         ],
-        "discover must see all current migrations 001..036 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights; 035 = registry entry; 036 = registry audit hooks)"
+        "discover must see all current migrations 001..037 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights; 035 = registry entry; 036 = registry audit hooks; 037 = tool_run_progress)"
     );
 
     let pool = open_memory_pool();
 
-    // 第一次：全链 001..036 落地，链尾 036_registry_audit_hooks（007/008 落于链中段）。
+    // 第一次：全链 001..037 落地，链尾 037_tool_run_progress（007/008 落于链中段）。
     let first = migrate(&pool, &dir).unwrap();
     let last = first.last().expect("at least one migration applied");
     assert_eq!(
         (last.version, last.name.as_str()),
-        (36, "_registry_audit_hooks"),
-        "first run must land 036 last"
+        (37, "_tool_run_progress"),
+        "first run must land 037 last"
     );
 
     let dump1 = schema_dump(&pool);
     let uv1 = user_version(&pool);
-    assert_eq!(uv1, 36, "user_version must be 36 after first run");
+    assert_eq!(uv1, 37, "user_version must be 37 after first run");
 
     // 第二次：执行器按 user_version 全跳过，零变更。
     let second = migrate(&pool, &dir).unwrap();

@@ -110,7 +110,9 @@ fn die_json(code: &str, message: &str) -> ! {
 }
 
 /// 检索面嵌入容器配置（--run-db/--manifest-dir 绝对化，与治理扫描面同口径）。
-fn embed_cfg_from(args: &Args) -> IntelResult<knowledge_orchestrator::embed_worker::EmbedWorkerConfig> {
+fn embed_cfg_from(
+    args: &Args,
+) -> IntelResult<knowledge_orchestrator::embed_worker::EmbedWorkerConfig> {
     let mut cfg = knowledge_orchestrator::embed_worker::EmbedWorkerConfig::default();
     if let Some(p) = opt_flag(args, "run-db") {
         cfg.run_db = PathBuf::from(p);
@@ -586,13 +588,16 @@ fn main() {
                 }
                 match mode.as_str() {
                     "bm25" => {
-                        let hits = knowledge_orchestrator::search::bm25_search(&pool, &filters, &query, limit)?;
+                        let hits = knowledge_orchestrator::search::bm25_search(
+                            &pool, &filters, &query, limit,
+                        )?;
                         serde_json::to_value(hits).map_err(|e| IntelError::Invalid(e.to_string()))
                     }
                     "vector" => {
                         let cfg = embed_cfg_from(&args)?;
-                        let hits =
-                            knowledge_orchestrator::search::vector_search(&pool, &cfg, &filters, &query, limit)?;
+                        let hits = knowledge_orchestrator::search::vector_search(
+                            &pool, &cfg, &filters, &query, limit,
+                        )?;
                         serde_json::to_value(hits).map_err(|e| IntelError::Invalid(e.to_string()))
                     }
                     "hybrid" => {
@@ -606,7 +611,8 @@ fn main() {
                         // rerank 全链（P4-3）：hybrid 检索 + 正文批量读取 +
                         // rip.rerank.text 容器 pairwise 排序（R2 6.2 Reranking）。
                         let cfg = embed_cfg_from(&args)?;
-                        let mut rcfg = knowledge_orchestrator::search::RerankWorkerConfig::default();
+                        let mut rcfg =
+                            knowledge_orchestrator::search::RerankWorkerConfig::default();
                         if let Some(p) = opt_flag(&args, "rerank-manifest-dir") {
                             rcfg.manifest_dir = PathBuf::from(p);
                         }
@@ -668,8 +674,9 @@ fn main() {
                 rcfg.run_db = std::path::absolute(&rcfg.run_db)?;
                 rcfg.workspace_root = std::path::absolute(&rcfg.workspace_root)?;
                 rcfg.sqlite_migrations_dir = std::path::absolute(&rcfg.sqlite_migrations_dir)?;
-                let rows =
-                    knowledge_orchestrator::bench::run_benchmark(&pool, &cfg, &rcfg, &filters, &queries, k)?;
+                let rows = knowledge_orchestrator::bench::run_benchmark(
+                    &pool, &cfg, &rcfg, &filters, &queries, k,
+                )?;
                 serde_json::to_value(rows).map_err(|e| IntelError::Invalid(e.to_string()))
             }
             "embed-cards" => {
@@ -686,7 +693,8 @@ fn main() {
                 cfg.workspace_root = std::path::absolute(&cfg.workspace_root)?;
                 cfg.sqlite_migrations_dir = std::path::absolute(&cfg.sqlite_migrations_dir)?;
                 cfg.manifest_dir = std::path::absolute(&cfg.manifest_dir)?;
-                let outcome = knowledge_orchestrator::embed_worker::embed_cards(&pool, &workspace, &cfg)?;
+                let outcome =
+                    knowledge_orchestrator::embed_worker::embed_cards(&pool, &workspace, &cfg)?;
                 serde_json::to_value(outcome).map_err(|e| IntelError::Invalid(e.to_string()))
             }
             "semantic-scan" => {

@@ -25,7 +25,8 @@ pub struct SearchIdentity {
 }
 
 /// 检索查询。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SearchQuery {
     /// 关键词（ALIASES 别名扩展 + CJK_BRIDGE 桥接后做 FTS 匹配与覆盖计分）。
     /// 空关键词 = 过滤浏览模式（无 bm25 轴，仅 quality 轴归一）。
@@ -36,6 +37,17 @@ pub struct SearchQuery {
     pub limit: usize,
     /// 分页偏移。
     pub offset: usize,
+}
+
+impl Default for SearchQuery {
+    fn default() -> Self {
+        Self {
+            keywords: Vec::new(),
+            filters: SearchFilters::default(),
+            limit: 10,
+            offset: 0,
+        }
+    }
 }
 
 impl SearchQuery {
@@ -51,7 +63,8 @@ impl SearchQuery {
 }
 
 /// 过滤条件（全部为等值匹配；None = 不过滤）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SearchFilters {
     /// 质量等级（"A".."D"，对应 quality_grade）。
     pub grade: Option<String>,
@@ -111,7 +124,8 @@ pub struct WeightsSnapshot {
 }
 
 /// 单条命中。
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize, Default)]
+#[serde(default)]
 pub struct SearchHit {
     /// 稳定 ID。
     pub resource_id: String,

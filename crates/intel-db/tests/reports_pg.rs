@@ -12,7 +12,7 @@
 //! 4. list_reports_by_task：同 task 多条台账可列（created_at 升序）。
 
 use intel_db::report_repo::{self, FormatExportEntry, StoreReportInput};
-use intel_db::{PgConfig, open_pool, run_migrations};
+use intel_db::{open_pool, run_migrations, PgConfig};
 
 fn skip_unless_pg() -> Option<intel_db::PgPool> {
     let dsn = std::env::var("RP_TEST_PG_DSN").ok()?;
@@ -103,11 +103,9 @@ fn rep_prefix_roundtrip_ir_bytes() {
         "缺省台账为空对象",
     );
     // 不存在报告读面 = None。
-    assert!(
-        report_repo::load_report(&pool, "rep-does-not-exist")
-            .unwrap()
-            .is_none()
-    );
+    assert!(report_repo::load_report(&pool, "rep-does-not-exist")
+        .unwrap()
+        .is_none());
 }
 
 #[test]

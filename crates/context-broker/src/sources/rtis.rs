@@ -86,9 +86,10 @@ fn need_str(obj: &Value, key: &str, where_: &str) -> Result<String, ProtocolErro
 }
 
 fn need_argv(obj: &Value, key: &str, where_: &str) -> Result<Vec<String>, ProtocolError> {
-    let arr = obj.get(key).and_then(Value::as_array).ok_or_else(|| {
-        ProtocolError(format!("adapter.json 的 {where_}.{key} 必须是字符串数组"))
-    })?;
+    let arr = obj
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProtocolError(format!("adapter.json 的 {where_}.{key} 必须是字符串数组")))?;
     let mut out = Vec::with_capacity(arr.len());
     for v in arr {
         let s = v.as_str().ok_or_else(|| {
@@ -109,7 +110,10 @@ fn need_argv(obj: &Value, key: &str, where_: &str) -> Result<Vec<String>, Protoc
 pub fn parse_protocol(raw: &str) -> Result<RtisProtocol, ProtocolError> {
     let doc: Value = serde_json::from_str(raw)
         .map_err(|e| ProtocolError(format!("adapter.json 不是合法 JSON: {e}")))?;
-    let version = doc.get("schema_version").and_then(Value::as_i64).unwrap_or(-1);
+    let version = doc
+        .get("schema_version")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
     if version != 1 {
         return Err(ProtocolError(format!(
             "adapter.json 的 schema_version={version}，本内核只认 1"
@@ -319,13 +323,16 @@ impl RtisSource {
 
     /// 取单条全文（L3 展开；子命令与参数名来自 kit 的 adapter.json）。
     pub fn get_poc(&self, poc_id: i64) -> Result<Value, ContextBrokerError> {
-        let protocol = self.protocol.as_ref().ok_or_else(|| ContextBrokerError::Source {
-            source: RTIS_SOURCE_ID.to_string(),
-            reason: self
-                .protocol_error
-                .clone()
-                .unwrap_or_else(|| "kit 未提供 adapter.json".to_string()),
-        })?;
+        let protocol = self
+            .protocol
+            .as_ref()
+            .ok_or_else(|| ContextBrokerError::Source {
+                source: RTIS_SOURCE_ID.to_string(),
+                reason: self
+                    .protocol_error
+                    .clone()
+                    .unwrap_or_else(|| "kit 未提供 adapter.json".to_string()),
+            })?;
         let args = fill(&protocol.get_argv, &[("id", poc_id.to_string())]);
         self.run_json(&args)
     }

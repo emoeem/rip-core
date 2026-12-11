@@ -18,9 +18,11 @@
 //! 事务 + checksum（12-STORAGE 第三节纪律）。
 
 pub mod batch_review;
+pub mod candidate_semantic;
 pub mod card_repo;
 pub mod commit;
 pub mod document_repo;
+pub mod embed_worker;
 pub mod ingestion;
 pub mod ir;
 pub mod knowledge_graph;

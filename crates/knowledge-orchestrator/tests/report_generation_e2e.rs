@@ -4,8 +4,8 @@
 //! operations DB and Artifact directory are created under a unique temp path.
 
 use database::{DbPath, Pool, PoolConfig};
-use intel_db::{PgConfig, PgPool, open_pool, run_migrations};
-use serde_json::{Value, json};
+use intel_db::{open_pool, run_migrations, PgConfig, PgPool};
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;

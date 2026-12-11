@@ -1,0 +1,10 @@
+[package]
+name = "retrieval-fusion"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.99"
+authors = ["RIP core team"]
+description = "Database-agnostic reciprocal-rank fusion and maximal-marginal-relevance primitives"
+publish = false
+
+[dependencies]

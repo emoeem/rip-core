@@ -8,11 +8,9 @@ publish = false
 description = "Report Engine：Report IR v1 单源 + Markdown/HTML/JSON(SARIF)/PDF/DOCX 渲染器 + 导出质检三面（PHASE-6A D2/D4 + 6B D1-D7——IR 内存模型，渲染纯函数零 I/O；渲染函数禁 AI 重跑 :541；V0008 reports 落库属 6B intel-db 面）。"
 
 [dependencies]
-# D2① 依赖面（裁决 B 单 crate 修订）：domain（ID 类型词形根，零依赖纯类型库）+
-# serde/serde_json + database（jsonschema_lite 校验门面下沉落点——intel-db
-# ir.rs 先例同源）+ comrak（markdown→HTML 片段面 D5）。不依赖
-# verification-engine/wsw-runtime/agent-engine（渲染纯函数零重耦合）。
-domain = { workspace = true }
+# Report IR contract is a separate, database-agnostic package. Keep the old
+# report_engine::ir path as a compatibility re-export while callers migrate.
+report-contract = { path = "../report-contract", version = "0.2.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 database = { workspace = true }

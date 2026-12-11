@@ -6,10 +6,10 @@
 //! 与 parser.rs 的分工：parser 面携带输入文件与 staging 资产；本面为纯内联
 //! 计算（卡片文本进 items，候选对回内存），无输入文件与产物拷出。
 
-use intel_db::card_repo;
-use intel_db::{IntelError, IntelResult, PgPool};
 use domain::kcard::{KnowledgeCardId, RelationType};
 use domain::{NodeHealth, RuntimeNode, ToolRunStatus};
+use intel_db::card_repo;
+use intel_db::{IntelError, IntelResult, PgPool};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::OnceLock;

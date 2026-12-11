@@ -80,29 +80,59 @@ pub const DIMENSIONS: [&str; 10] = [
 /// 查询扩展表：把口语/画像维度翻成知识库里真实存在的技术词。
 pub fn query_expansion(key: &str) -> &'static [&'static str] {
     const TABLE: [(&str, &[&str]); 24] = [
-        ("white-label-landing", &["白牌 落地页 站群", "hex2bin 页面生成", "landing 跳转 参数"]),
-        ("白牌站群", &["白牌 落地页 站群", "站群 跳转中枢", "favicon 反查"]),
+        (
+            "white-label-landing",
+            &["白牌 落地页 站群", "hex2bin 页面生成", "landing 跳转 参数"],
+        ),
+        (
+            "白牌站群",
+            &["白牌 落地页 站群", "站群 跳转中枢", "favicon 反查"],
+        ),
         ("营销落地页", &["落地页 生成器 参数", "hex2bin"]),
-        ("博彩包网", &["包网 盘口 entrance api", "白牌 包网 加密通道"]),
+        (
+            "博彩包网",
+            &["包网 盘口 entrance api", "白牌 包网 加密通道"],
+        ),
         ("admin-backend", &["后台 入口 枚举", "管理后台 认证绕过"]),
         ("管理后台", &["后台 入口 枚举", "后台 越权"]),
-        ("cdn-fronted", &["CDN 源站 IP 发现", "CloudFront 源站", "边缘 回源"]),
-        ("reverse-proxy", &["反向代理 路径 归一化", "前缀 白名单 绕过"]),
+        (
+            "cdn-fronted",
+            &["CDN 源站 IP 发现", "CloudFront 源站", "边缘 回源"],
+        ),
+        (
+            "reverse-proxy",
+            &["反向代理 路径 归一化", "前缀 白名单 绕过"],
+        ),
         ("waf-fronted", &["WAF 绕过 编码", "统一 403 差分"]),
         ("spa", &["SPA bundle 接口提取", "source map 还原"]),
-        ("server-rendered-hex2bin", &["hex2bin 归一化 diff", "参数 语义 分离"]),
+        (
+            "server-rendered-hex2bin",
+            &["hex2bin 归一化 diff", "参数 语义 分离"],
+        ),
         ("miniprogram", &["小程序 wxapkg 解包", "小程序 签名 密钥"]),
-        ("encrypted-channel", &["加密通道 反推 key iv", "crypto_data 解密", "签名链 HMAC"]),
-        ("encrypted-response", &["响应加密 明文旁路", "加密响应 降级 重放"]),
+        (
+            "encrypted-channel",
+            &["加密通道 反推 key iv", "crypto_data 解密", "签名链 HMAC"],
+        ),
+        (
+            "encrypted-response",
+            &["响应加密 明文旁路", "加密响应 降级 重放"],
+        ),
         ("binary-response", &["octet-stream 响应 处理"]),
         ("file-stream", &["导出接口 越权 下载"]),
         ("openapi-documented", &["swagger 未授权 接口"]),
         ("object-storage", &["OSS bucket 未授权 列举"]),
         ("jwt", &["JWT alg none 弱密钥 kid"]),
         ("sa-token", &["sa-token JWT 伪造"]),
-        ("internal-reached", &["内网 网段 发现 gogo fscan", "域渗透 委派"]),
+        (
+            "internal-reached",
+            &["内网 网段 发现 gogo fscan", "域渗透 委派"],
+        ),
         ("spring-boot", &["actuator 未授权 heapdump"]),
-        ("spring-cloud-gateway", &["Spring Cloud Gateway CVE", "网关 路由 绕过"]),
+        (
+            "spring-cloud-gateway",
+            &["Spring Cloud Gateway CVE", "网关 路由 绕过"],
+        ),
         ("", &[]),
     ];
     TABLE
@@ -136,7 +166,10 @@ pub fn rtis_root() -> PathBuf {
 }
 
 pub fn redteam_root() -> PathBuf {
-    rtis_root().parent().map(|p| p.to_path_buf()).unwrap_or_else(rtis_root)
+    rtis_root()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(rtis_root)
 }
 
 /// `RTIS_KB` 优先，其次 `RT_KB`（`rt.py` 的口径），最后 `RTIS_ROOT/knowledge.db`。
@@ -192,7 +225,13 @@ pub fn tests_dir() -> PathBuf {
 
 /// 原实现在 import 时就 `mkdir` 这五个目录（后续所有写都假设它们存在）。
 pub fn ensure_dirs() -> std::io::Result<()> {
-    for d in [tasks_dir(), logs_dir(), reports_dir(), reg_dir(), tests_dir()] {
+    for d in [
+        tasks_dir(),
+        logs_dir(),
+        reports_dir(),
+        reg_dir(),
+        tests_dir(),
+    ] {
         std::fs::create_dir_all(d)?;
     }
     Ok(())
@@ -312,10 +351,7 @@ pub fn kb(cmd: &str, kwargs: Map<String, Value>) -> Value {
     }
     let payload = serde_json::to_string(&Value::Object(req)).unwrap_or_default();
     let out = crate::proc::run_with_input(
-        &[
-            "node".to_string(),
-            bridge.to_string_lossy().to_string(),
-        ],
+        &["node".to_string(), bridge.to_string_lossy().to_string()],
         Duration::from_secs(60),
         None,
         Some(payload),
@@ -330,7 +366,9 @@ pub fn kb(cmd: &str, kwargs: Map<String, Value>) -> Value {
     }
     match serde_json::from_str::<Value>(&raw) {
         Ok(v) => v,
-        Err(_) => json!({"ok": false, "error": format!("知识桥输出非 JSON: {}", take_chars(&raw, 300))}),
+        Err(_) => {
+            json!({"ok": false, "error": format!("知识桥输出非 JSON: {}", take_chars(&raw, 300))})
+        }
     }
 }
 
@@ -594,7 +632,11 @@ pub fn profile_set(
             if values.len() > 1 {
                 json!(values)
             } else {
-                values.first().cloned().map(|v| json!(v)).unwrap_or(Value::Null)
+                values
+                    .first()
+                    .cloned()
+                    .map(|v| json!(v))
+                    .unwrap_or(Value::Null)
             },
         );
         entry.insert("status".into(), json!(status));
@@ -627,12 +669,7 @@ pub fn profile_set(
 }
 
 /// 按 signal-catalog 做正则匹配 → 只给候选，不定案。
-pub fn profile_scan(
-    task: &mut Value,
-    url: &str,
-    headers_text: &str,
-    body_text: &str,
-) -> Value {
+pub fn profile_scan(task: &mut Value, url: &str, headers_text: &str, body_text: &str) -> Value {
     let cat = catalog();
     let signals = match cat.get("signals") {
         Some(Value::Array(a)) => a.clone(),
@@ -645,11 +682,7 @@ pub fn profile_scan(
         let m = sig.get("match").cloned().unwrap_or_else(|| json!({}));
         let any_mode = m.get("any").map(|v| truthy(Some(v))).unwrap_or(true);
         let mut results: Vec<bool> = Vec::new();
-        for (kind, sample) in [
-            ("header", headers_text),
-            ("body", body_text),
-            ("url", url),
-        ] {
+        for (kind, sample) in [("header", headers_text), ("body", body_text), ("url", url)] {
             let pats = match m.get(format!("{kind}_regex")) {
                 Some(Value::Array(a)) => a.clone(),
                 _ => Vec::new(),
@@ -673,10 +706,7 @@ pub fn profile_scan(
         if !matched {
             continue;
         }
-        let strength = sig
-            .get("strength")
-            .and_then(|s| s.as_f64())
-            .unwrap_or(0.5);
+        let strength = sig.get("strength").and_then(|s| s.as_f64()).unwrap_or(0.5);
         if let Some(imp) = sig.get("implies") {
             if truthy(Some(imp)) {
                 hits.push(json!({
@@ -733,7 +763,10 @@ pub fn profile_scan(
                 }
             }
             let cur_status = cur.get("status").and_then(|s| s.as_str()).unwrap_or("");
-            let cur_conf = cur.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.0);
+            let cur_conf = cur
+                .get("confidence")
+                .and_then(|c| c.as_f64())
+                .unwrap_or(0.0);
             let mut ev: Vec<Value> = match cur.get("evidence") {
                 Some(Value::Array(a)) => a.clone(),
                 _ => Vec::new(),
@@ -762,7 +795,9 @@ pub fn profile_scan(
             entry.insert("evidence".into(), json!(ev));
             entry.insert(
                 "alternatives".into(),
-                cur.get("alternatives").cloned().unwrap_or_else(|| json!([])),
+                cur.get("alternatives")
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
             );
             entry.insert("updated_at".into(), json!(now_iso()));
             if let Some(Value::Object(m)) = task
@@ -903,11 +938,7 @@ pub fn profile_summary(prof: &Value) -> String {
             continue;
         }
         let v = match e.get("value") {
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(py_scalar)
-                .collect::<Vec<_>>()
-                .join(","),
+            Some(Value::Array(a)) => a.iter().map(py_scalar).collect::<Vec<_>>().join(","),
             Some(other) => py_scalar(other),
             None => "None".into(),
         };
@@ -934,13 +965,18 @@ pub fn build_queries(task: &Value, extra: &[String]) -> Vec<Value> {
         qs.push(json!({"q": q, "origin": origin}));
     };
 
-    push(&mut qs, s_or(task, &["task", "objective"], "").as_str(), "objective");
-    push(&mut qs, s_or(task, &["task", "target"], "").as_str(), "target");
+    push(
+        &mut qs,
+        s_or(task, &["task", "objective"], "").as_str(),
+        "objective",
+    );
+    push(
+        &mut qs,
+        s_or(task, &["task", "target"], "").as_str(),
+        "target",
+    );
 
-    if let Some(Value::Object(prof)) = task
-        .get("environment")
-        .and_then(|e| e.get("site_profile"))
-    {
+    if let Some(Value::Object(prof)) = task.get("environment").and_then(|e| e.get("site_profile")) {
         for (d, e) in prof {
             let vals: Vec<Value> = match e.get("value") {
                 Some(Value::Array(a)) => a.clone(),
@@ -960,8 +996,7 @@ pub fn build_queries(task: &Value, extra: &[String]) -> Vec<Value> {
         }
     }
 
-    if let Some(Value::Array(obs)) = task.get("environment").and_then(|e| e.get("observations"))
-    {
+    if let Some(Value::Array(obs)) = task.get("environment").and_then(|e| e.get("observations")) {
         for sig in obs.clone() {
             let s = py_scalar(&sig);
             push(&mut qs, &s, &format!("signal:{s}"));
@@ -1180,7 +1215,12 @@ pub fn gate(task: &mut Value, extra: &[String], opts: &GateOpts) -> Value {
                     let Some(kid) = it.get("id").and_then(|x| x.as_i64()) else {
                         continue;
                     };
-                    let sc = 0.62 + if truthy(it.get("verified")) { 0.08 } else { 0.0 };
+                    let sc = 0.62
+                        + if truthy(it.get("verified")) {
+                            0.08
+                        } else {
+                            0.0
+                        };
                     match merged.get_mut(&kid) {
                         None => {
                             merged.insert(
@@ -1252,8 +1292,7 @@ pub fn gate(task: &mut Value, extra: &[String], opts: &GateOpts) -> Value {
             }
         }
     }
-    let arche_json: Map<String, Value> =
-        arche.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    let arche_json: Map<String, Value> = arche.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
 
     let mut gate_rec = Map::new();
     gate_rec.insert("at".into(), json!(now_iso()));
@@ -1266,16 +1305,15 @@ pub fn gate(task: &mut Value, extra: &[String], opts: &GateOpts) -> Value {
     gate_rec.insert("top_score".into(), json!(round_to(top_score, 4)));
     gate_rec.insert("sufficiency".into(), json!(suff));
     gate_rec.insert("archetypes".into(), Value::Object(arche_json.clone()));
-    gate_rec.insert("external_research_needed".into(), json!(suff != "sufficient"));
+    gate_rec.insert(
+        "external_research_needed".into(),
+        json!(suff != "sufficient"),
+    );
     gate_rec.insert("per_query".into(), json!(per_query));
 
     task["knowledge"]["search_status"] = json!("done");
-    task["knowledge"]["search_queries"] = json!(
-        queries
-            .iter()
-            .map(|q| opt_str(q, "q"))
-            .collect::<Vec<_>>()
-    );
+    task["knowledge"]["search_queries"] =
+        json!(queries.iter().map(|q| opt_str(q, "q")).collect::<Vec<_>>());
     let matched: Vec<Value> = ranked
         .iter()
         .map(|it| {
@@ -1411,9 +1449,18 @@ pub fn knowledge_select(task: &mut Value, ids: &[i64], reason: &str) -> Value {
         .collect();
     task["knowledge"]["selected_entries"] = json!(entries);
     for i in ids {
-        kb_event(&tid, "selected", Some(*i), Some(&json!({"via": "rtis.gate.select"})));
+        kb_event(
+            &tid,
+            "selected",
+            Some(*i),
+            Some(&json!({"via": "rtis.gate.select"})),
+        );
     }
-    log_event(&tid, "knowledge_select", Some(&json!({"ids": ids, "reason": reason})));
+    log_event(
+        &tid,
+        "knowledge_select",
+        Some(&json!({"ids": ids, "reason": reason})),
+    );
     json!({"selected": ids})
 }
 
@@ -1433,7 +1480,11 @@ pub fn knowledge_reject(task: &mut Value, ids: &[i64], reason: &str) -> Value {
     for i in ids {
         kb_event(&tid, "rejected", Some(*i), Some(&json!({"reason": reason})));
     }
-    log_event(&tid, "knowledge_reject", Some(&json!({"ids": ids, "reason": reason})));
+    log_event(
+        &tid,
+        "knowledge_reject",
+        Some(&json!({"ids": ids, "reason": reason})),
+    );
     json!({"rejected": ids, "reason": reason})
 }
 
@@ -1442,7 +1493,11 @@ pub fn knowledge_apply(task: &mut Value, ids: &[i64], note: &str) -> Value {
     for i in ids {
         kb_event(&tid, "applied", Some(*i), Some(&json!({"note": note})));
     }
-    log_event(&tid, "knowledge_apply", Some(&json!({"ids": ids, "note": note})));
+    log_event(
+        &tid,
+        "knowledge_apply",
+        Some(&json!({"ids": ids, "note": note})),
+    );
     json!({"applied": ids})
 }
 
@@ -1680,11 +1735,17 @@ pub fn handoff_create(task: &mut Value, input: &HandoffInput) -> Value {
     let yaml_text = dump_handoff_yaml(&rec);
     let _ = std::fs::write(&file, yaml_text);
 
-    if let Some(Value::Array(h)) = task.get_mut("execution").and_then(|e| e.get_mut("handoffs")) {
+    if let Some(Value::Array(h)) = task
+        .get_mut("execution")
+        .and_then(|e| e.get_mut("handoffs"))
+    {
         h.push(json!({"seq": seq, "role": input.role, "status": input.status, "path": file.to_string_lossy()}));
     }
     for fnd in &input.findings {
-        if let Some(Value::Array(v)) = task.get_mut("execution").and_then(|e| e.get_mut("findings")) {
+        if let Some(Value::Array(v)) = task
+            .get_mut("execution")
+            .and_then(|e| e.get_mut("findings"))
+        {
             v.push(json!({"at": now_iso(), "role": input.role, "finding": fnd}));
         }
     }
@@ -2142,7 +2203,11 @@ pub fn aar(task: &mut Value) -> Value {
     let _ = std::fs::create_dir_all(&d);
     let _ = jdump(&d.join("aar.json"), &rec);
     let _ = std::fs::write(d.join("aar.md"), aar_markdown(&rec));
-    log_event(&tid, "aar", Some(&json!({"phases_gap": arr_len(&rec, &["phase_gap"])})));
+    log_event(
+        &tid,
+        "aar",
+        Some(&json!({"phases_gap": arr_len(&rec, &["phase_gap"])})),
+    );
     rec
 }
 
@@ -2199,7 +2264,11 @@ pub fn aar_markdown(rec: &Value) -> String {
         format!("- 状态：{}", s_or(rec, &["status"], "")),
         format!(
             "- 站型画像：{}",
-            profile_summary(&rec.get("site_profile").cloned().unwrap_or_else(|| json!({})))
+            profile_summary(
+                &rec.get("site_profile")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}))
+            )
         ),
         format!(
             "- 工作流：{}",
@@ -2294,7 +2363,12 @@ pub fn run_tests(case: &str) -> Value {
             &["example-landing.test".to_string()],
             &[],
         );
-        let r = profile_scan(&mut t, "https://example-landing.test/?_s=1", "", &sample_body);
+        let r = profile_scan(
+            &mut t,
+            "https://example-landing.test/?_s=1",
+            "",
+            &sample_body,
+        );
         let values: Vec<String> = as_list(r.get("applied")).iter().map(py_scalar).collect();
         let has_gen = values.iter().any(|v| v.contains("hex2bin-page"));
         let has_biz = values.iter().any(|v| v.contains("business_type="));
@@ -2309,9 +2383,12 @@ pub fn run_tests(case: &str) -> Value {
             }),
             "命中 hex2bin-page 并给出 business_type 候选",
         );
-        let conf = getv(&t, &["environment", "site_profile", "business_type", "confidence"])
-            .as_f64()
-            .unwrap_or(0.0);
+        let conf = getv(
+            &t,
+            &["environment", "site_profile", "business_type", "confidence"],
+        )
+        .as_f64()
+        .unwrap_or(0.0);
         record(
             &mut results,
             "T1b 置信度不是 1.0（不允许单信号定案）",
@@ -2364,10 +2441,24 @@ pub fn run_tests(case: &str) -> Value {
 
     // T3 路由
     if sample_exists {
-        let mut t2 = blank_task("白牌站群落地页", "https://example-landing.test/", "recon", &[], &[]);
-        profile_scan(&mut t2, "https://example-landing.test/?_s=1", "", &sample_body);
+        let mut t2 = blank_task(
+            "白牌站群落地页",
+            "https://example-landing.test/",
+            "recon",
+            &[],
+            &[],
+        );
+        profile_scan(
+            &mut t2,
+            "https://example-landing.test/?_s=1",
+            "",
+            &sample_body,
+        );
         let r2 = route(&mut t2);
-        let ids: Vec<String> = as_list(r2.get("selected")).iter().map(|s| py_scalar(s.get("id").unwrap_or(&Value::Null))).collect();
+        let ids: Vec<String> = as_list(r2.get("selected"))
+            .iter()
+            .map(|s| py_scalar(s.get("id").unwrap_or(&Value::Null)))
+            .collect();
         record(
             &mut results,
             "T3 工作流路由（白牌 → WF-01）",
@@ -2393,7 +2484,14 @@ pub fn run_tests(case: &str) -> Value {
 
     // T4 知识调用审计
     let mut t3 = blank_task("审计事件链验证", "kb-audit-test", "recon", &[], &[]);
-    let g = gate(&mut t3, &["hex2bin 参数 diff".to_string()], &GateOpts { limit: 5, record_events: true });
+    let g = gate(
+        &mut t3,
+        &["hex2bin 参数 diff".to_string()],
+        &GateOpts {
+            limit: 5,
+            record_events: true,
+        },
+    );
     let mut kw = Map::new();
     kw.insert("run".into(), json!(s_or(&t3, &["task", "id"], "")));
     kw.insert("limit".into(), json!(200));
@@ -2404,7 +2502,10 @@ pub fn run_tests(case: &str) -> Value {
         Vec::new()
     };
     let kinds: Vec<String> = {
-        let mut v: Vec<String> = ev.iter().map(|e| py_scalar(e.get("event").unwrap_or(&Value::Null))).collect();
+        let mut v: Vec<String> = ev
+            .iter()
+            .map(|e| py_scalar(e.get("event").unwrap_or(&Value::Null)))
+            .collect();
         v.sort();
         v.dedup();
         v
@@ -2491,8 +2592,15 @@ pub fn run_tests(case: &str) -> Value {
     let ok_reject = r_no.contains("\"ok\": false");
     let mut with_reason = self_exe();
     with_reason.extend(
-        ["task", "transition", &tid9, "WORKFLOW_PLANNING", "--reason", "回归测试：直接进入规划"]
-            .map(String::from),
+        [
+            "task",
+            "transition",
+            &tid9,
+            "WORKFLOW_PLANNING",
+            "--reason",
+            "回归测试：直接进入规划",
+        ]
+        .map(String::from),
     );
     let _ = crate::proc::run(&with_reason, Duration::from_secs(60), None);
     let t9b = load_task(&tid9);
@@ -2534,7 +2642,9 @@ pub fn run_tests(case: &str) -> Value {
     if let Ok(eng) = std::fs::read_dir(engagements_dir()) {
         for e in eng.flatten() {
             let agents = e.path().join("agents");
-            let Ok(rd) = std::fs::read_dir(agents) else { continue };
+            let Ok(rd) = std::fs::read_dir(agents) else {
+                continue;
+            };
             for f in rd.flatten() {
                 let p = f.path();
                 if p.extension().and_then(|x| x.to_str()) != Some("md") {
@@ -2559,7 +2669,13 @@ pub fn run_tests(case: &str) -> Value {
     let reg = registry();
     let wfs = as_list(reg.get("workflows"));
     let required = [
-        "id", "name", "description", "trigger", "phases", "related_skills", "stop_conditions",
+        "id",
+        "name",
+        "description",
+        "trigger",
+        "phases",
+        "related_skills",
+        "stop_conditions",
         "excluded_activities",
     ];
     let mut bad_wf: Vec<Value> = Vec::new();
@@ -2570,7 +2686,8 @@ pub fn run_tests(case: &str) -> Value {
             .filter(|k| !truthy(wf.get(*k)))
             .collect();
         if !miss.is_empty() {
-            bad_wf.push(json!({"id": wf.get("id").cloned().unwrap_or(Value::Null), "missing": miss}));
+            bad_wf
+                .push(json!({"id": wf.get("id").cloned().unwrap_or(Value::Null), "missing": miss}));
         }
     }
     let core = ["WF-00", "WF-01", "WF-02", "WF-03"];
@@ -2590,8 +2707,20 @@ pub fn run_tests(case: &str) -> Value {
     // T13 全链路（离线）
     let mut t13 = blank_task("全链路回归", "example.test", "recon", &[], &[]);
     save_task(&mut t13);
-    profile_scan(&mut t13, "https://example.test/?_s=1", "", r#"document.write(hex2bin("3c"))"#);
-    let g13 = gate(&mut t13, &[], &GateOpts { limit: 5, record_events: true });
+    profile_scan(
+        &mut t13,
+        "https://example.test/?_s=1",
+        "",
+        r#"document.write(hex2bin("3c"))"#,
+    );
+    let g13 = gate(
+        &mut t13,
+        &[],
+        &GateOpts {
+            limit: 5,
+            record_events: true,
+        },
+    );
     let r13 = route(&mut t13);
     let h13 = handoff_create(
         &mut t13,
@@ -2608,7 +2737,11 @@ pub fn run_tests(case: &str) -> Value {
         },
     );
     let a13 = aar(&mut t13);
-    let gate_hits = g13.get("gate").and_then(|x| x.get("hits")).and_then(|x| x.as_i64()).unwrap_or(0);
+    let gate_hits = g13
+        .get("gate")
+        .and_then(|x| x.get("hits"))
+        .and_then(|x| x.as_i64())
+        .unwrap_or(0);
     let chain_ok = gate_hits > 0
         && truthy(r13.get("selected"))
         && truthy(h13.get("ok"))
@@ -2635,7 +2768,11 @@ pub fn run_tests(case: &str) -> Value {
         .collect();
     let wf_linked = as_list(rec.get("items"))
         .iter()
-        .filter(|x| as_list(x.get("why")).iter().any(|w| w.as_str() == Some("workflow")))
+        .filter(|x| {
+            as_list(x.get("why"))
+                .iter()
+                .any(|w| w.as_str() == Some("workflow"))
+        })
         .count();
     record(
         &mut results,
@@ -2731,7 +2868,11 @@ pub fn sync_roles(apply: bool) -> Value {
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default();
-            let block = if role == "plan" { &lead_block } else { &exec_block };
+            let block = if role == "plan" {
+                &lead_block
+            } else {
+                &exec_block
+            };
             if block.is_empty() {
                 skipped.push(f.to_string_lossy().to_string());
                 continue;
@@ -2968,7 +3109,11 @@ fn emit(v: &Value) {
 /// argparse 的 `invalid choice` 文案：`(choose from 'a', 'b')`。
 /// 逐字对齐不是为了好看 —— 运维与 CI 里有按这段文本判「参数写错」的脚本。
 fn quoted_choices(items: &[&str]) -> String {
-    items.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ")
+    items
+        .iter()
+        .map(|s| format!("'{s}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn invalid_choice(arg: &str, value: &str, choices: &[&str]) -> String {
@@ -2981,7 +3126,11 @@ fn invalid_choice(arg: &str, value: &str, choices: &[&str]) -> String {
 pub fn dispatch(argv: &[String]) -> Result<i32, String> {
     let _ = ensure_dirs();
     let a = Args::parse(argv)?;
-    let cmd = a.pos.first().cloned().ok_or_else(|| "the following arguments are required: cmd".to_string())?;
+    let cmd = a
+        .pos
+        .first()
+        .cloned()
+        .ok_or_else(|| "the following arguments are required: cmd".to_string())?;
     match cmd.as_str() {
         "task" => cmd_task(&a),
         "profile" => cmd_profile(&a),
@@ -3019,13 +3168,22 @@ pub fn dispatch(argv: &[String]) -> Result<i32, String> {
 }
 
 fn cmd_task(a: &Args) -> Result<i32, String> {
-    let sub = a.pos.get(1).cloned().ok_or_else(|| "task: 缺少子命令".to_string())?;
+    let sub = a
+        .pos
+        .get(1)
+        .cloned()
+        .ok_or_else(|| "task: 缺少子命令".to_string())?;
     match sub.as_str() {
         "new" => {
-            let objective = a.one("objective").ok_or_else(|| "the following arguments are required: --objective".to_string())?;
+            let objective = a
+                .one("objective")
+                .ok_or_else(|| "the following arguments are required: --objective".to_string())?;
             let target = a.one_or("target", "");
             let task_type = a.one_or("type", "recon");
-            if !matches!(task_type.as_str(), "recon" | "vuln" | "exploit" | "internal" | "full") {
+            if !matches!(
+                task_type.as_str(),
+                "recon" | "vuln" | "exploit" | "internal" | "full"
+            ) {
                 return Err(format!(
                     "argument --type: invalid choice: '{task_type}' (choose from 'recon', 'vuln', 'exploit', 'internal', 'full')"
                 ));
@@ -3118,7 +3276,10 @@ fn cmd_task(a: &Args) -> Result<i32, String> {
                     STATES.iter().position(|s| *s == cur),
                     STATES.iter().position(|s| *s == target),
                 ) else {
-                    die(&format!("状态 {cur} 不在主链上，先回到主链再前进（用 --reason）"), 2);
+                    die(
+                        &format!("状态 {cur} 不在主链上，先回到主链再前进（用 --reason）"),
+                        2,
+                    );
                 };
                 if j < i {
                     die(
@@ -3129,27 +3290,47 @@ fn cmd_task(a: &Args) -> Result<i32, String> {
                 skipped = STATES[i + 1..j].iter().map(|s| s.to_string()).collect();
             }
             t["task"]["status"] = json!(target);
-            if let Some(Value::Array(h)) = t.get_mut("task").and_then(|x| x.get_mut("status_history")) {
-                h.push(json!({"at": now_iso(), "state": target, "reason": reason, "skipped": skipped}));
+            if let Some(Value::Array(h)) =
+                t.get_mut("task").and_then(|x| x.get_mut("status_history"))
+            {
+                h.push(
+                    json!({"at": now_iso(), "state": target, "reason": reason, "skipped": skipped}),
+                );
             }
             if !skipped.is_empty() {
-                if let Some(Value::Array(sp)) = t.get_mut("task").and_then(|x| x.get_mut("skipped_phases")) {
+                if let Some(Value::Array(sp)) =
+                    t.get_mut("task").and_then(|x| x.get_mut("skipped_phases"))
+                {
                     for s in &skipped {
                         sp.push(json!({"state": s, "reason": reason, "at": now_iso()}));
                     }
                 }
             }
             save_task(&mut t);
-            log_event(&tid, "transition", Some(&json!({"from": cur, "to": target, "skipped": skipped})));
+            log_event(
+                &tid,
+                "transition",
+                Some(&json!({"from": cur, "to": target, "skipped": skipped})),
+            );
             emit(&json!({"ok": true, "from": cur, "to": target, "skipped": skipped}));
         }
-        other => return Err(invalid_choice("task_cmd", other, &["new", "list", "show", "transition"])),
+        other => {
+            return Err(invalid_choice(
+                "task_cmd",
+                other,
+                &["new", "list", "show", "transition"],
+            ))
+        }
     }
     Ok(0)
 }
 
 fn cmd_profile(a: &Args) -> Result<i32, String> {
-    let sub = a.pos.get(1).cloned().ok_or_else(|| "profile: 缺少子命令".to_string())?;
+    let sub = a
+        .pos
+        .get(1)
+        .cloned()
+        .ok_or_else(|| "profile: 缺少子命令".to_string())?;
     let tid = a.req(2, "task_id")?;
     let mut t = load_task(&tid);
     match sub.as_str() {
@@ -3160,7 +3341,10 @@ fn cmd_profile(a: &Args) -> Result<i32, String> {
             }
             let confidence = a
                 .one("confidence")
-                .map(|v| v.parse::<f64>().map_err(|_| format!("argument --confidence: invalid float value: '{v}'")))
+                .map(|v| {
+                    v.parse::<f64>()
+                        .map_err(|_| format!("argument --confidence: invalid float value: '{v}'"))
+                })
                 .transpose()?
                 .unwrap_or(1.0);
             let status = a.one_or("status", "confirmed");
@@ -3170,9 +3354,15 @@ fn cmd_profile(a: &Args) -> Result<i32, String> {
             let evidence = a.one_or("evidence", "");
             let r = profile_set(&mut t, &assignments, confidence, &status, &evidence);
             save_task(&mut t);
-            log_event(&tid, "profile_set", Some(&json!({"changed": r.get("changed")})));
-            emit(&json!({"ok": true, "changed": r.get("changed").cloned().unwrap_or_else(|| json!([])),
-                         "profile": profile_explain(&t)}));
+            log_event(
+                &tid,
+                "profile_set",
+                Some(&json!({"changed": r.get("changed")})),
+            );
+            emit(
+                &json!({"ok": true, "changed": r.get("changed").cloned().unwrap_or_else(|| json!([])),
+                         "profile": profile_explain(&t)}),
+            );
         }
         "scan" => {
             let mut headers = a
@@ -3217,7 +3407,13 @@ fn cmd_profile(a: &Args) -> Result<i32, String> {
             }
             emit(&Value::Object(v));
         }
-        other => return Err(invalid_choice("profile_cmd", other, &["set", "scan", "show"])),
+        other => {
+            return Err(invalid_choice(
+                "profile_cmd",
+                other,
+                &["set", "scan", "show"],
+            ))
+        }
     }
     Ok(0)
 }
@@ -3227,17 +3423,26 @@ fn cmd_gate(a: &Args) -> Result<i32, String> {
     let limit = parse_limit(a.one("limit"), 12)?;
     let extra = a.many("extra");
     let mut t = load_task(&tid);
-    let r = gate(&mut t, &extra, &GateOpts { limit, record_events: !a.has("no-events") });
+    let r = gate(
+        &mut t,
+        &extra,
+        &GateOpts {
+            limit,
+            record_events: !a.has("no-events"),
+        },
+    );
     save_task(&mut t);
     let top: Vec<Value> = as_list(r.get("dossier"))
         .iter()
-        .map(|it| json!({
-            "id": it.get("id").cloned().unwrap_or(Value::Null),
-            "title": it.get("title").cloned().unwrap_or(Value::Null),
-            "score": it.get("score").cloned().unwrap_or(Value::Null),
-            "verified": it.get("verified").cloned().unwrap_or(Value::Null),
-            "category": it.get("category").cloned().unwrap_or(Value::Null),
-        }))
+        .map(|it| {
+            json!({
+                "id": it.get("id").cloned().unwrap_or(Value::Null),
+                "title": it.get("title").cloned().unwrap_or(Value::Null),
+                "score": it.get("score").cloned().unwrap_or(Value::Null),
+                "verified": it.get("verified").cloned().unwrap_or(Value::Null),
+                "category": it.get("category").cloned().unwrap_or(Value::Null),
+            })
+        })
         .collect();
     emit(&json!({
         "ok": true,
@@ -3249,7 +3454,11 @@ fn cmd_gate(a: &Args) -> Result<i32, String> {
 }
 
 fn cmd_knowledge(a: &Args) -> Result<i32, String> {
-    let sub = a.pos.get(1).cloned().ok_or_else(|| "knowledge: 缺少子命令".to_string())?;
+    let sub = a
+        .pos
+        .get(1)
+        .cloned()
+        .ok_or_else(|| "knowledge: 缺少子命令".to_string())?;
     let tid = a.req(2, "task_id")?;
     let ids = parse_ids(a.one("ids"));
     if a.one("ids").is_none() {
@@ -3261,7 +3470,13 @@ fn cmd_knowledge(a: &Args) -> Result<i32, String> {
         "select" => knowledge_select(&mut t, &ids, &reason),
         "reject" => knowledge_reject(&mut t, &ids, &reason),
         "apply" => knowledge_apply(&mut t, &ids, &reason),
-        other => return Err(invalid_choice("knowledge_cmd", other, &["select", "reject", "apply"])),
+        other => {
+            return Err(invalid_choice(
+                "knowledge_cmd",
+                other,
+                &["select", "reject", "apply"],
+            ))
+        }
     };
     let mut v = Map::new();
     v.insert("ok".into(), json!(true));
@@ -3285,17 +3500,31 @@ fn cmd_route(a: &Args) -> Result<i32, String> {
 }
 
 fn cmd_handoff(a: &Args) -> Result<i32, String> {
-    let sub = a.pos.get(1).cloned().ok_or_else(|| "handoff: 缺少子命令".to_string())?;
+    let sub = a
+        .pos
+        .get(1)
+        .cloned()
+        .ok_or_else(|| "handoff: 缺少子命令".to_string())?;
     let tid = a.req(2, "task_id")?;
     let mut t = load_task(&tid);
     let r = match sub.as_str() {
         "new" => {
-            let role = a.one("role").ok_or_else(|| "the following arguments are required: --role".to_string())?;
-            if !matches!(role.as_str(), "recon" | "assess" | "vuln-scan" | "exploit" | "internal" | "plan") {
+            let role = a
+                .one("role")
+                .ok_or_else(|| "the following arguments are required: --role".to_string())?;
+            if !matches!(
+                role.as_str(),
+                "recon" | "assess" | "vuln-scan" | "exploit" | "internal" | "plan"
+            ) {
                 return Err(format!("argument --role: invalid choice: '{role}'"));
             }
-            let status = a.one("status").ok_or_else(|| "the following arguments are required: --status".to_string())?;
-            if !matches!(status.as_str(), "completed" | "partial" | "blocked" | "failed") {
+            let status = a
+                .one("status")
+                .ok_or_else(|| "the following arguments are required: --status".to_string())?;
+            if !matches!(
+                status.as_str(),
+                "completed" | "partial" | "blocked" | "failed"
+            ) {
                 return Err(format!("argument --status: invalid choice: '{status}'"));
             }
             handoff_create(
@@ -3329,7 +3558,11 @@ fn cmd_handoff(a: &Args) -> Result<i32, String> {
 }
 
 fn cmd_skills(a: &Args) -> Result<i32, String> {
-    let sub = a.pos.get(1).cloned().ok_or_else(|| "skills: 缺少子命令".to_string())?;
+    let sub = a
+        .pos
+        .get(1)
+        .cloned()
+        .ok_or_else(|| "skills: 缺少子命令".to_string())?;
     match sub.as_str() {
         "index" => {
             let idx = build_skill_index();
@@ -3351,7 +3584,11 @@ fn cmd_skills(a: &Args) -> Result<i32, String> {
 }
 
 fn cmd_tools(a: &Args) -> Result<i32, String> {
-    let sub = a.pos.get(1).cloned().ok_or_else(|| "tools: 缺少子命令".to_string())?;
+    let sub = a
+        .pos
+        .get(1)
+        .cloned()
+        .ok_or_else(|| "tools: 缺少子命令".to_string())?;
     let reg = match sub.as_str() {
         "check" => build_tool_registry(),
         "list" => {
@@ -3492,7 +3729,9 @@ mod tests {
     #[test]
     fn query_expansion_covers_the_documented_archetypes() {
         // 表里的条目本身是「短语」（空格分隔的多词），不是单词
-        assert!(query_expansion("white-label-landing").iter().any(|q| q.contains("白牌")));
+        assert!(query_expansion("white-label-landing")
+            .iter()
+            .any(|q| q.contains("白牌")));
         assert!(query_expansion("no-such-archetype").is_empty());
     }
 
@@ -3557,7 +3796,16 @@ mod tests {
 
     #[test]
     fn args_accept_space_form_inline_form_nargs_and_bool_flags() {
-        let a = args(&["gate", "t1", "--limit", "5", "--extra", "a", "b", "--no-events"]);
+        let a = args(&[
+            "gate",
+            "t1",
+            "--limit",
+            "5",
+            "--extra",
+            "a",
+            "b",
+            "--no-events",
+        ]);
         assert_eq!(a.pos, vec!["gate".to_string(), "t1".to_string()]);
         assert_eq!(a.one("limit").unwrap(), "5");
         assert_eq!(a.many("extra"), vec!["a".to_string(), "b".to_string()]);
@@ -3581,8 +3829,14 @@ mod tests {
 
     #[test]
     fn yaml_scalar_quotes_only_when_it_must() {
-        assert_eq!(yaml_scalar(&json!("white-label-landing")), "white-label-landing");
-        assert_eq!(yaml_scalar(&json!("2026-12-03T11:00:00+08:00")), "'2026-12-03T11:00:00+08:00'");
+        assert_eq!(
+            yaml_scalar(&json!("white-label-landing")),
+            "white-label-landing"
+        );
+        assert_eq!(
+            yaml_scalar(&json!("2026-12-03T11:00:00+08:00")),
+            "'2026-12-03T11:00:00+08:00'"
+        );
         assert_eq!(yaml_scalar(&json!("有: 冒号")), "'有: 冒号'");
         assert_eq!(yaml_scalar(&json!("")), "''");
         assert_eq!(yaml_scalar(&json!([])), "[]");

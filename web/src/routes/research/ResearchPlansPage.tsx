@@ -131,22 +131,19 @@ export function ResearchPlansPage() {
           { template, network: executeNetworks[plan.plan_id] ?? "none" },
         );
         setDispatchNote(
-          `${translateUi("已受理")}（pid ${accepted.pid}，network ${accepted.network}）：`
-            + translateUi("结论在计划项的五态里，需轮询；模板摘要")
-            + ` ${accepted.template_sha256.slice(0, 16)}…`,
+          `${translateUi("已受理")}（pid ${accepted.pid}，network ${accepted.network}）：` +
+            translateUi("结论在计划项的五态里，需轮询；模板摘要") +
+            ` ${accepted.template_sha256.slice(0, 16)}…`,
         );
       } else if (action === "report") {
         const generated = await apiSend<{
           report_id: string;
           evaluation_status: string;
-        }>(
-          "POST",
-          `/api/research/plans/${encodeURIComponent(plan.plan_id)}/report`,
-        );
+        }>("POST", `/api/research/plans/${encodeURIComponent(plan.plan_id)}/report`);
         setDispatchNote(
-          `${translateUi("报告已生成")} ${generated.report_id} · `
-            + `${translateUi("评估状态")} ${generated.evaluation_status} · `
-            + translateUi("缺少独立 ground truth 时不会标为 PASS。"),
+          `${translateUi("报告已生成")} ${generated.report_id} · ` +
+            `${translateUi("评估状态")} ${generated.evaluation_status} · ` +
+            translateUi("缺少独立 ground truth 时不会标为 PASS。"),
         );
       } else {
         await apiSend<{ plan_id: string; status: string }>(
@@ -324,7 +321,9 @@ export function ResearchPlansPage() {
                             [plan.plan_id]: event.target.value,
                           }))
                         }
-                        placeholder={"id: control\ninfo:\n  name: ...\n  author: ...\n  description: ..."}
+                        placeholder={
+                          "id: control\ninfo:\n  name: ...\n  author: ...\n  description: ..."
+                        }
                       />
                     </label>
                     <label className="form-control w-40 gap-1">

@@ -22,9 +22,13 @@ pub trait Retrieval: Send + Sync {
 
 | 方法 | 输入 | 输出 |
 |---|---|---|
-| `search` | 查询 + 过滤（JSON） | 命中列表（按相关度排序） |
-| `fuse` | 多通道命中列表（JSON） | 融合排序列表 |
-| `diversify` | 命中列表 + `lambda` | 去冗余后的列表 |
+| `search` | 后端适配器定义的 JSON 查询形状；必须文档化过滤与分页字段 | 命中列表（按相关度排序） |
+| `fuse` | `{channels: [[Hit]], limit?, k?}` | 融合排序列表；同一稳定 ID 跨通道归并 |
+| `diversify` | `{hits: [Hit], limit?}` + `lambda` 参数 | 去冗余后的列表；相关分应归一到 [0,1] |
+
+当前有两个具体 Adapter：`search-engine::SearchEngine` 的 search 接受序列化 SearchQuery（keywords / filters / limit / offset），映射到 SQLite FTS5/BM25；`knowledge-orchestrator::retrieval_adapter::PostgresRetrieval` 接受 query / workspace_id / knowledge_type / approved_only / json_contains / limit，映射到 PostgreSQL BM25 + pgvector hybrid search。两个 Adapter 的 fuse/diversify 都复用独立 `retrieval-fusion` package。
+
+注意：v1 trait 仍使用 `serde_json::Value`，请求 schema 尚未统一；后续 v2 应引入 typed `RetrievalRequest` 与 hit envelope。
 
 ## 状态与数据归属
 

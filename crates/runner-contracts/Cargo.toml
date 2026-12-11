@@ -1,0 +1,10 @@
+[package]
+name = "runner-contracts"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+publish = false
+description = "Storage-neutral execution contracts for pluggable RIP Tool Runners"
+
+[dependencies]
+serde_json = "1.0"

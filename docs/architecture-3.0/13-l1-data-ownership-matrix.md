@@ -2,6 +2,7 @@
 
 Date: 2026-12-04
 Git HEAD: `2ab9003c335c676cb95f0f4b68ba2e75c99cfa8c`（worktree 基线 main）
+Last verified: 2026-12-10，当前工作树 HEAD `d91558927a45b808f1cc8844128b091247f9b2ac` + 未提交改动（F2 ownership / matrix 检查通过）
 契约面：`knowledge-contracts` 1.0.0（`crates/knowledge-contracts/`）
 
 > 本矩阵回答 F2 验收 a3「模块间共享数据有唯一归属方，同一份知识数据不出现两个写入方」。
@@ -42,7 +43,7 @@ Git HEAD: `2ab9003c335c676cb95f0f4b68ba2e75c99cfa8c`（worktree 基线 main）
 | `knowledge_entity_sources` | PG | Entity & Relation | `crates/intel-db/src/knowledge_graph.rs:1288` project_stix_relationship_candidates()；<br>`crates/intel-db/src/knowledge_graph.rs:343` register_entity_ref_tx() |
 | `knowledge_evidence_provenance` | PG | Ingestion | `crates/intel-db/src/maintenance.rs:250` ingest_report() |
 | `knowledge_feedback_candidates` | PG | Ingestion | `crates/intel-db/src/maintenance.rs:225` ingest_report()；<br>`crates/intel-db/src/maintenance.rs:338` promote_feedback_candidate()；<br>`crates/intel-db/src/maintenance.rs:491` reject_feedback_candidate()；<br>`crates/intel-db/src/maintenance.rs:547` reuse_duplicate_candidate() |
-| `knowledge_ingest` | SQLite | 非 L1 · L2 来源层 | `crates/plugin-runtime/src/ingest.rs:560` write_all() |
+| `knowledge_ingest` | SQLite | 非 L1 · L2 来源层 | `crates/plugin-runtime/src/ingest.rs:54` SQL_INSERT_KNOWLEDGE_INGEST |
 | `knowledge_ingestion_candidate_evidence` | PG | Ingestion | `crates/intel-db/src/ingestion.rs:1061` process_document_revision() |
 | `knowledge_ingestion_candidate_similarity_suggestions` | PG | Ingestion | `crates/intel-db/src/candidate_semantic.rs:312` scan_candidates()；<br>`crates/intel-db/src/candidate_semantic.rs:318` scan_candidates() |
 | `knowledge_ingestion_candidate_vectors` | PG | Ingestion | `crates/intel-db/src/candidate_semantic.rs:234` scan_candidates() |
@@ -55,7 +56,7 @@ Git HEAD: `2ab9003c335c676cb95f0f4b68ba2e75c99cfa8c`（worktree 基线 main）
 | `knowledge_relation_review_log` | PG | Knowledge Graph | `crates/intel-db/src/batch_review.rs:1050` apply_batch()；<br>`crates/intel-db/src/batch_review.rs:567` undo()；<br>`crates/intel-db/src/knowledge_graph.rs:894` decide_relation() ⚠；<br>`crates/intel-db/src/knowledge_graph.rs:816` review_entity_source() ⚠ |
 | `knowledge_relations` | PG | Entity & Relation | `crates/intel-db/src/batch_review.rs:1039` apply_batch() ⚠；<br>`crates/intel-db/src/batch_review.rs:563` undo() ⚠；<br>`crates/intel-db/src/knowledge_graph.rs:590` add_relation_tx()；<br>`crates/intel-db/src/knowledge_graph.rs:890` decide_relation()；<br>`crates/intel-db/src/knowledge_graph.rs:1367` project_stix_relationship_candidates()；<br>`crates/intel-db/src/knowledge_graph.rs:812` review_entity_source() |
 | `knowledge_review_log` | PG | Knowledge Store | `crates/intel-db/src/card_repo.rs:258` add_relation()；<br>`crates/intel-db/src/card_repo.rs:548` decide_tx() |
-| `knowledge_source_entry` | SQLite | 非 L1 · L2 来源层 | `crates/plugin-runtime/src/ingest.rs:527` reconcile_nuclei_source_snapshot()；<br>`crates/plugin-runtime/src/ingest.rs:621` write_all()；<br>`crates/plugin-runtime/src/knowledge_review.rs:85` set_review_status() |
+| `knowledge_source_entry` | SQLite | 非 L1 · L2 来源层 | `crates/plugin-runtime/src/ingest.rs:48` SQL_RECONCILE_NUCLEI_SOURCE_SNAPSHOT；<br>`crates/plugin-runtime/src/ingest.rs:59` SQL_INSERT_KNOWLEDGE_SOURCE_ENTRY；<br>`crates/plugin-runtime/src/knowledge_review.rs:85` set_review_status() |
 | `knowledge_source_review_log` | SQLite | 非 L1 · L2 来源层 | `crates/plugin-runtime/src/knowledge_review.rs:91` set_review_status() |
 | `knowledge_source_rights` | SQLite | 非 L1 · L2 来源层 | `crates/plugin-runtime/src/source_rights.rs:196` set_source_rights() |
 | `knowledge_source_rights_review_log` | SQLite | 非 L1 · L2 来源层 | `crates/plugin-runtime/src/source_rights.rs:233` set_source_rights() |

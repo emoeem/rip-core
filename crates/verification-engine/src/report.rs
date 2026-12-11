@@ -2,7 +2,7 @@
 
 use crate::store::{EvidenceRecord, PlanItemRecord, PlanRecord};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Artifact identity assigned by Tool Engine to a P5 Evidence payload.

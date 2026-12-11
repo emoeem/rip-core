@@ -131,3 +131,28 @@
 | 统一入口与成熟依赖 ADR | [ui-redesign/decisions/](ui-redesign/decisions/) |
 | 本地浏览器设计原型（样例数据，非生产） | [ui-redesign/prototype/](ui-redesign/prototype/) |
 | M1 原型验收、截图证据和 Figma 未完成项 | [ui-redesign/M1-PROTOTYPE-ACCEPTANCE.md](ui-redesign/M1-PROTOTYPE-ACCEPTANCE.md) |
+
+> **后续全部工作交接主文档：** [HANDOVER-RIP-CORE-COMPLETION.md](HANDOVER-RIP-CORE-COMPLETION.md)。接手者应先按该文档完成基线检查，再执行分阶段剩余任务。
+
+## RIP Core：跨项目复用与治理
+
+| 想知道什么 | 看哪份 |
+|---|---|
+| 当前 Core 治理进度、验收结果和未完成事项 | [RIP-CORE-IMPLEMENTATION-STATUS.md](RIP-CORE-IMPLEMENTATION-STATUS.md) |
+| 外部 Cargo package 接入五个核心 crate 的实测 | [RIP-CORE-EXTERNAL-CONSUMER-PROOF.md](RIP-CORE-EXTERNAL-CONSUMER-PROOF.md) |
+| Plugin Knowledge Source 的 Store Port、SQLite Adapter 与解耦边界 | [RIP-CORE-KNOWLEDGE-SOURCE-STORE-PORT.md](RIP-CORE-KNOWLEDGE-SOURCE-STORE-PORT.md) |
+| 独立检索融合包（RRF / MMR）与消费者契约 | [RIP-CORE-RETRIEVAL-FUSION.md](RIP-CORE-RETRIEVAL-FUSION.md) |
+| 独立工具执行状态机 package 与旧 API 适配 | [RIP-CORE-TOOL-STATE-MACHINE.md](RIP-CORE-TOOL-STATE-MACHINE.md) |
+| Context Broker 的 Manifest Store Port 与 SQLite 默认适配器 | [RIP-CORE-CONTEXT-MANIFEST-STORE-PORT.md](RIP-CORE-CONTEXT-MANIFEST-STORE-PORT.md) |
+| Retrieval L1 契约与 SQLite FTS5/BM25 Adapter | [RIP-CORE-RETRIEVAL-PORT.md](RIP-CORE-RETRIEVAL-PORT.md) |
+| 独立 Runner v2 执行契约、Python Worker Adapter 与后续边界 | [RIP-CORE-RUNNER-PORT.md](RIP-CORE-RUNNER-PORT.md) |
+| 独立 Report IR v1 契约与 fail-closed 校验包 | [RIP-CORE-REPORT-CONTRACT.md](RIP-CORE-REPORT-CONTRACT.md) |
+| Rust 编译期资源闭包与外部资产交付清单 | [RIP-CORE-COMPILE-ASSET-AUDIT.md](RIP-CORE-COMPILE-ASSET-AUDIT.md) |
+| 第三方依赖 unmaintained / yanked 风险与升级决策 | [RIP-CORE-DEPENDENCY-RISK.md](RIP-CORE-DEPENDENCY-RISK.md) |
+| 其他项目如何选择 crate 与接入依赖 | [RIP-CORE-CONSUMER-QUICKSTART.md](RIP-CORE-CONSUMER-QUICKSTART.md) |
+| Kernel / Domain / App 的拆分边界 | [RIP-MODULARIZATION.md](RIP-MODULARIZATION.md) |
+| 原始能力提取与复用成本 | [RIP-CORE-EXTRACTION.md](RIP-CORE-EXTRACTION.md) |
+
+
+- [Knowledge Store v2 contract](../crates/knowledge-contracts/contracts/knowledge-store-v2.md)
+- [Ingestion Engine v2 contract](../crates/knowledge-contracts/contracts/ingestion-v2.md)

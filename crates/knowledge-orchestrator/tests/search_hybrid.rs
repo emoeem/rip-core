@@ -9,9 +9,9 @@
 
 use domain::kcard::{KnowledgeType, ReviewStatus, RiskFlag, SourceTrust, VerificationStatus};
 use intel_db::card_repo::{self, CardInput};
+use intel_db::{open_pool, run_migrations, PgConfig};
 use knowledge_orchestrator::embed_worker::EmbedWorkerConfig;
 use knowledge_orchestrator::search::{self, SearchFilters};
-use intel_db::{open_pool, run_migrations, PgConfig};
 
 fn skip_unless_pg() -> Option<r2d2::Pool<r2d2_postgres::PostgresConnectionManager<postgres::NoTls>>>
 {
@@ -270,7 +270,8 @@ fn rerank_search_reorders_hybrid_candidates() {
         workspace_root: repo_root.join("rip-data/parse/test-ws"),
         ..Default::default()
     };
-    let embedded = knowledge_orchestrator::embed_worker::embed_cards(&pool, "ws-p4-rerank", &cfg).unwrap();
+    let embedded =
+        knowledge_orchestrator::embed_worker::embed_cards(&pool, "ws-p4-rerank", &cfg).unwrap();
     assert!(embedded.embedded >= 3, "rerank 测试三卡补向量");
 
     // rerank 前：hybrid 检索（RRF 融合排序，词面/语义无关卡可能混入前列）。

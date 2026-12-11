@@ -1,6 +1,8 @@
 # Knowledge Store 模块契约
 
-**契约版本**：1.0.0
+**契约版本**：1.0.0（legacy compatibility surface）
+
+> 本 v1 接口保留兼容，不建议新实现采用。其 workspace scope 缺失、JSON filter 未定型且 delete 语义由实现方决定。新消费者应采用并行的 [Knowledge Store v2](knowledge-store-v2.md) 类型化契约。
 
 ## 职责声明
 

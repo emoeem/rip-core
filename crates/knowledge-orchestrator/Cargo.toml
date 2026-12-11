@@ -27,6 +27,9 @@ tool-engine = { workspace = true }
 tool-registry = { workspace = true }
 runtime-gateway = { workspace = true }
 document-router = { workspace = true }
+# 通用 RRF/MMR 数学原语；独立 package，不纳入 RIP workspace 依赖分层。
+retrieval-fusion = { path = "../retrieval-fusion", version = "0.2.0" }
+knowledge-contracts = { workspace = true }
 # P5 可复现面：ResearchRunManifest 契约单一来源在 research-engine。
 research-engine = { path = "../research-engine" }
 # rp-report CLI 组合 P5 计划/Evidence 与冻结 Report IR。

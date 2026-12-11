@@ -138,7 +138,10 @@ fn connector_envelope_roundtrips_through_contract() {
     assert_eq!(back.operation, Operation::Health);
     let again = back.to_value().expect("to_value again");
     assert_eq!(again["operation"], value["operation"]);
-    assert_eq!(again["correlation"]["trace_id"], value["correlation"]["trace_id"]);
+    assert_eq!(
+        again["correlation"]["trace_id"],
+        value["correlation"]["trace_id"]
+    );
 }
 
 /// 契约不是「什么收什么」：负控必须真的红。
@@ -202,7 +205,10 @@ fn connector_contract_rejects_malformed_envelopes() {
         "correlation": {"run_id": "r", "trace_id": "t"},
         "request": {"url": "https://example.invalid/"},
     });
-    assert!(validate_instance(&schema, &v).is_err(), "未知 operation 必须被拒");
+    assert!(
+        validate_instance(&schema, &v).is_err(),
+        "未知 operation 必须被拒"
+    );
 }
 
 /// Connector 信封的语义检查（schema 之外的一致性）：auth 与 transport 的互斥。

@@ -563,6 +563,7 @@ dependencies = [
  "audit-engine",
  "database",
  "domain",
+ "knowledge-contracts",
  "resource-engine",
  "search-engine",
  "serde",
@@ -1841,12 +1842,14 @@ dependencies = [
  "document-router",
  "domain",
  "intel-db",
+ "knowledge-contracts",
  "pgvector",
  "postgres",
  "r2d2",
  "r2d2_postgres",
  "report-engine",
  "research-engine",
+ "retrieval-fusion",
  "runtime-gateway",
  "serde",
  "serde_json",
@@ -3032,14 +3035,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "report-contract"
+version = "0.2.0"
+dependencies = [
+ "jsonschema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "report-engine"
 version = "0.2.0"
 dependencies = [
  "comrak",
  "crc32fast",
  "database",
- "domain",
  "pdf-writer",
+ "report-contract",
  "serde",
  "serde_json",
  "skrifa",
@@ -3109,6 +3121,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "retrieval-fusion"
+version = "0.2.0"
 
 [[package]]
 name = "ring"
@@ -3200,6 +3216,13 @@ dependencies = [
  "regex",
  "rusqlite",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "runner-contracts"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 
@@ -3424,7 +3447,9 @@ version = "0.2.0"
 dependencies = [
  "database",
  "domain",
+ "knowledge-contracts",
  "resource-engine",
+ "retrieval-fusion",
  "serde",
  "serde_json",
 ]
@@ -4166,12 +4191,14 @@ version = "0.2.0"
 dependencies = [
  "database",
  "domain",
+ "runner-contracts",
  "runtime-gateway",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
  "tool-registry",
+ "tool-state-machine",
 ]
 
 [[package]]
@@ -4184,6 +4211,10 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
 ]
+
+[[package]]
+name = "tool-state-machine"
+version = "0.2.0"
 
 [[package]]
 name = "tower"

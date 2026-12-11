@@ -48,7 +48,8 @@ use tool_registry::hash::sha256_hex;
 use crate::adapter::{AdapterFailure, AdapterOutcome};
 use crate::capability::{CapabilityId, CapabilityProvider, Freshness};
 use crate::envelope::{EnvelopeArtifact, EnvelopeError};
-use crate::{DriveOutcome, Engine, EngineError, RunRow, TerminalParts};
+use crate::runner::RunnerOrchestrator;
+use crate::{DriveOutcome, Engine, EngineError, TerminalParts};
 
 /// 读侧流式帽的帧封装容差（结果侧真帽 = `max_output_bytes`，由
 /// envelope::truncate 强制；读侧帽放宽 64 KiB 让合法帧完整到达，使截断
@@ -1675,49 +1676,19 @@ pub fn execute_native_rust_via_engine(
 ) -> Result<DriveOutcome, EngineError> {
     let engine = call.engine;
     let adapter = call.adapter;
-    let row = engine.load_row(call.run_id)?;
-    if row.status != ToolRunStatus::Queued {
-        return Err(EngineError::NotStartable {
-            status: row.status,
-            run_id: call.run_id.to_string(),
-        });
-    }
-    let started = Instant::now();
-    let mut transcript = vec![ToolRunStatus::Queued];
-
-    // 第 2 行：QUEUED → PREPARING（allowlist/钉值/能力校验，D7 五态映射）。
-    engine.advance(
-        call.run_id,
-        ToolRunStatus::Queued,
-        ToolRunStatus::Preparing,
-        false,
-    )?;
-    transcript.push(ToolRunStatus::Preparing);
+    let mut orchestrator = RunnerOrchestrator::begin(engine, call.run_id)?;
+    let row = orchestrator.row().clone();
 
     // PREPARING 校验（拒绝即 preparing_failed，零子进程拉起）。
     let prepared = match adapter.prepare(call.manifest, &row, call.capability) {
         Ok(p) => p,
         Err(reject) => {
-            return preparing_failed(
-                engine,
-                adapter,
-                call.run_id,
-                &row,
-                started,
-                transcript,
-                &reject,
-            );
+            return preparing_failed(orchestrator, adapter, &reject);
         }
     };
 
     // 第 6 行：PREPARING → RUNNING（子进程 + 看门狗 + 取消轮询）。
-    engine.advance(
-        call.run_id,
-        ToolRunStatus::Preparing,
-        ToolRunStatus::Running,
-        false,
-    )?;
-    transcript.push(ToolRunStatus::Running);
+    orchestrator.start_running()?;
 
     // 看门狗预算：budget.timeout_seconds（[1, 600000] 域，与 worker/podman 同帽）。
     let budget = engine.resolved_budget(call.run_id)?;
@@ -1817,50 +1788,17 @@ pub fn execute_native_rust_via_engine(
         }) => {
             cached = false;
             artifacts = collect_out_artifacts(engine, call.run_id, ws, true)?;
-            (
-                ToolRunStatus::Failed,
-                None,
-                Some(format!("{category}: {message}")),
-                Some(EnvelopeError {
-                    category,
-                    code,
-                    message,
-                    retryable,
-                    detail_ref: None,
-                }),
-            )
+            crate::adapter::failed_parts(category, code, message, retryable)
         }
         Ok(AdapterOutcome::TimedOut { message }) => {
             cached = false;
             artifacts = collect_out_artifacts(engine, call.run_id, ws, true)?;
-            (
-                ToolRunStatus::TimedOut,
-                None,
-                None,
-                Some(EnvelopeError {
-                    category: "TIMEOUT".to_string(),
-                    code: json!(-32002),
-                    message,
-                    retryable: false,
-                    detail_ref: None,
-                }),
-            )
+            crate::adapter::timed_out_parts(message)
         }
         Ok(AdapterOutcome::Cancelled { message }) => {
             cached = false;
             artifacts = collect_out_artifacts(engine, call.run_id, ws, true)?;
-            (
-                ToolRunStatus::Cancelled,
-                None,
-                None,
-                Some(EnvelopeError {
-                    category: "CANCELLED".to_string(),
-                    code: json!(-32004),
-                    message,
-                    retryable: false,
-                    detail_ref: None,
-                }),
-            )
+            crate::adapter::cancelled_parts(message)
         }
         Err(failure) => {
             // RUNNING 期传输层失败：INFRA（第 10 行平台侧归类）。
@@ -1880,14 +1818,10 @@ pub fn execute_native_rust_via_engine(
         }
     };
 
-    engine.advance(call.run_id, ToolRunStatus::Running, target, true)?;
-    transcript.push(target);
-
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    let envelope = engine.build_envelope(
-        &row,
+    orchestrator.terminalize(
         target,
         TerminalParts {
+            environment: None,
             result,
             error,
             summary,
@@ -1897,35 +1831,19 @@ pub fn execute_native_rust_via_engine(
             runtime_type: "native_rust".to_string(),
             runtime_node_id: Some(adapter.config.node_id.clone()),
         },
-        elapsed_ms,
-    )?;
-    Ok(DriveOutcome {
-        envelope,
-        transcript,
-    })
+    )
 }
 
 /// 第 7 行：PREPARING → FAILED（allowlist/钉值/能力/资源面拒绝，D7 映射）。
 fn preparing_failed(
-    engine: &Engine,
+    orchestrator: RunnerOrchestrator<'_>,
     adapter: &NativeRustAdapter,
-    run_id: &str,
-    row: &RunRow,
-    started: Instant,
-    mut transcript: Vec<ToolRunStatus>,
     reject: &PreparingReject,
 ) -> Result<DriveOutcome, EngineError> {
-    engine.advance(
-        run_id,
-        ToolRunStatus::Preparing,
-        ToolRunStatus::Failed,
-        true,
-    )?;
-    transcript.push(ToolRunStatus::Failed);
-    let envelope = engine.build_envelope(
-        row,
+    orchestrator.terminalize(
         ToolRunStatus::Failed,
         TerminalParts {
+            environment: None,
             result: None,
             error: Some(EnvelopeError {
                 category: reject.category.to_string(),
@@ -1941,12 +1859,7 @@ fn preparing_failed(
             runtime_type: "native_rust".to_string(),
             runtime_node_id: Some(adapter.config.node_id.clone()),
         },
-        started.elapsed().as_millis() as u64,
-    )?;
-    Ok(DriveOutcome {
-        envelope,
-        transcript,
-    })
+    )
 }
 
 #[cfg(test)]

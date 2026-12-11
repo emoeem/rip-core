@@ -34,6 +34,7 @@ members = [
     "crates/registry-plane",
     "tests",
 ]
+exclude = ["crates/retrieval-fusion", "crates/tool-state-machine", "crates/report-contract", "crates/runner-contracts"]
 
 [workspace.package]
 version = "0.2.0"
@@ -181,3 +182,10 @@ strip = "debuginfo"
 # line-tables-only 只保留行号表（panic 栈仍能定位到源文件行），实测 204MB -> 73MB。
 # 需要完整变量视图时用一次性覆盖：CARGO_PROFILE_DEV_DEBUG=2 cargo build ...
 debug = "line-tables-only"
+# 体积基线（2026-12-09）：33 个 bin × 506 依赖，incremental 单目录曾达 19G。
+# 关掉增量编译（改一次全量重编一次那些 bin，但不再堆 incremental/）。
+# 需要增量时用一次性覆盖：CARGO_INCREMENTAL=1 cargo build ...
+incremental = false
+# 本 workspace 自身 crate 轻优化：opt-level=0 下 rp-server 的 SQLite 查询与
+# JSON 序列化明显偏慢；只优化自己的代码，依赖保持默认。
+opt-level = 1

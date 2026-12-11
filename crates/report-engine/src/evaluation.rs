@@ -1,6 +1,6 @@
 //! Deterministic completeness assessment for a stored Report IR.
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// Assess which report-quality dimensions are supported by the persisted IR.
 ///

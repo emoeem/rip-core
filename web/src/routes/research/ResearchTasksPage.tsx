@@ -127,9 +127,7 @@ export function ResearchTasksPage() {
       <PageHeader
         title={translateUi("研究任务")}
         actions={
-          <span className="badge badge-ghost">
-            {translateUi("任务真源：RTIS；导入镜像只读")}
-          </span>
+          <span className="badge badge-ghost">{translateUi("任务真源：RTIS；导入镜像只读")}</span>
         }
       />
 

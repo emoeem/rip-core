@@ -280,8 +280,18 @@ pub fn build_row(sk: &Skill) -> Map<String, Value> {
 /// serde_json::Map 是 BTreeMap，直接序列化会变成字母序（category/code/content…），
 /// 对着看很别扭。所以这一行手拼。
 const ROW_ORDER: [&str; 12] = [
-    "title", "code", "kind", "category", "source", "verified", "verified_note", "tags", "content",
-    "description", "usage", "language",
+    "title",
+    "code",
+    "kind",
+    "category",
+    "source",
+    "verified",
+    "verified_note",
+    "tags",
+    "content",
+    "description",
+    "usage",
+    "language",
 ];
 
 /// 按 `ROW_ORDER` 拼一行紧凑 JSON。
@@ -1910,9 +1920,7 @@ pub fn apply_overlay(apply: bool) -> Result<String, String> {
             rtis_search::kmeta::FROZEN_BASIS.to_string(),
         ));
         sets.push("updated_at = ?".to_string());
-        vals.push(rusqlite::types::Value::Text(
-            rtis_search::util::now_iso_ms(),
-        ));
+        vals.push(rusqlite::types::Value::Text(rtis_search::util::now_iso_ms()));
         vals.push(rusqlite::types::Value::Integer(kid));
         if apply {
             con.execute(
@@ -2070,11 +2078,17 @@ mod tests {
     #[test]
     fn short_title_prefers_topic_before_colon() {
         assert_eq!(
-            short_title("业务逻辑漏洞挖掘：状态机跳跃、负数/零值", "hunt-business-logic"),
+            short_title(
+                "业务逻辑漏洞挖掘：状态机跳跃、负数/零值",
+                "hunt-business-logic"
+            ),
             "业务逻辑漏洞挖掘"
         );
         // 冒号前不足 6 字 → 退回 name（避免把「当目标为…」这种半句当标题）
-        assert_eq!(short_title("当目标：很短的半句", "some-skill"), "some-skill");
+        assert_eq!(
+            short_title("当目标：很短的半句", "some-skill"),
+            "some-skill"
+        );
         assert_eq!(short_title("", "fallback-name"), "fallback-name");
     }
 
@@ -2124,7 +2138,9 @@ mod tests {
     fn assessment_rejects_claims_without_evidence() {
         // 「写着 valid，实际只有一句话」必须被拒
         let v = json!({"artifact_validity": "valid"});
-        assert!(validate_poc_assessment(&v, false).unwrap_err().contains("requires evidence_refs"));
+        assert!(validate_poc_assessment(&v, false)
+            .unwrap_err()
+            .contains("requires evidence_refs"));
 
         // complete 但没有清单 / 没有产物
         let v = json!({"evidence_completeness": "complete"});
@@ -2135,13 +2151,17 @@ mod tests {
 
         // 远程 URL 不能当 evidence_artifacts（无法核 SHA-256）
         let v = json!({"evidence_artifacts": [{"ref": "https://x/y", "sha256": "a".repeat(64), "kind": "source"}]});
-        assert!(validate_poc_assessment(&v, false).unwrap_err().contains("local bytes"));
+        assert!(validate_poc_assessment(&v, false)
+            .unwrap_err()
+            .contains("local bytes"));
     }
 
     #[test]
     fn assessment_artifact_sha256_must_be_64_lowercase_hex() {
-        let mk = |d: &str| json!({"evidence_artifacts": [{"ref": "a.md", "sha256": d, "kind": "source"}],
-                                   "evidence_refs": ["a.md"]});
+        let mk = |d: &str| {
+            json!({"evidence_artifacts": [{"ref": "a.md", "sha256": d, "kind": "source"}],
+                                   "evidence_refs": ["a.md"]})
+        };
         assert!(validate_poc_assessment(&mk(&"a".repeat(64)), false).is_err()); // 缺 captured_at
         assert!(validate_poc_assessment(&mk(&"A".repeat(64)), false).is_err()); // 大写不合法
         assert!(validate_poc_assessment(&mk(&"a".repeat(63)), false).is_err());
@@ -2154,7 +2174,10 @@ mod tests {
         let root = Path::new("/media/emo/code/pensting/rip-core");
         let cand = root.join("../../etc/passwd");
         assert!(!within(root, &cand), "带 .. 的路径必须判成越界");
-        assert!(within(root, &root.join("README.md")), "仓库内的不存在的文件仍算在界内");
+        assert!(
+            within(root, &root.join("README.md")),
+            "仓库内的不存在的文件仍算在界内"
+        );
     }
 
     #[test]

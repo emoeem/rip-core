@@ -14,10 +14,10 @@ use intel_db::commit;
 use intel_db::document_repo::{self, ImportInput};
 use intel_db::ir::DocumentIr;
 use intel_db::object_store::LocalFsStore;
+use intel_db::{health, run_migrations, IntelError, IntelResult, PgConfig};
 use knowledge_orchestrator::parser::{
     DocumentParser, HostParserProvider, ParserProviderConfig, PodmanParserProvider,
 };
-use intel_db::{health, run_migrations, IntelError, IntelResult, PgConfig};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

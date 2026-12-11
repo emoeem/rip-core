@@ -107,10 +107,7 @@ fn req_string(row: &Value, key: &str, id: i64) -> Result<String, SearchError> {
 /// 解析中性导出的 JSON 文本。
 pub fn parse_export(raw: &str, origin: &Path) -> Result<NeutralExport, SearchError> {
     let doc: Value = serde_json::from_str(raw).map_err(|e| {
-        SearchError::IndexNotReady(format!(
-            "中性导出不是合法 JSON {}: {e}",
-            origin.display()
-        ))
+        SearchError::IndexNotReady(format!("中性导出不是合法 JSON {}: {e}", origin.display()))
     })?;
     let version = doc.get("schema_version").and_then(Value::as_i64);
     if version != Some(NEUTRAL_EXPORT_SCHEMA_VERSION) {
@@ -119,15 +116,12 @@ pub fn parse_export(raw: &str, origin: &Path) -> Result<NeutralExport, SearchErr
             origin.display()
         )));
     }
-    let rows = doc
-        .get("rows")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            SearchError::IndexNotReady(format!(
-                "中性导出 {} 的 `rows` 必须是数组",
-                origin.display()
-            ))
-        })?;
+    let rows = doc.get("rows").and_then(Value::as_array).ok_or_else(|| {
+        SearchError::IndexNotReady(format!(
+            "中性导出 {} 的 `rows` 必须是数组",
+            origin.display()
+        ))
+    })?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let id = row.get("id").and_then(Value::as_i64).ok_or_else(|| {

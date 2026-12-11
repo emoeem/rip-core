@@ -2,9 +2,9 @@
 
 | 项 | 值 |
 | --- | --- |
-| 状态 | 现状快照，随代码变动需按第七节命令重采 |
+| 状态 | 历史现状快照；不代表当前工作树实时状态 |
 | 日期 | 2026-12-09 |
-| 适用版本 | 仓库 `/media/emo/code/pensting/rip-core`，HEAD `46d81c33` |
+| 适用版本 | 历史快照 HEAD `46d81c33`；当前基线见 `RIP-CORE-IMPLEMENTATION-STATUS.md` |
 | 相关 | `docs/RIP-DOC-IA-SPEC.md`、`docs/RIP-STATUS-LEDGER.md`、`docs/architecture-3.0/audit-f4/layers.json` |
 
 ## 一、这是什么

@@ -199,10 +199,7 @@ export function App() {
               element={lazyElement(<ResearchEvidenceDetailPage />)}
             />
             <Route path="research/coverage" element={lazyElement(<ResearchCoveragePage />)} />
-            <Route
-              path="research/reports"
-              element={lazyElement(<ResearchReportsPage />)}
-            />
+            <Route path="research/reports" element={lazyElement(<ResearchReportsPage />)} />
             <Route path="agents" element={lazyElement(<AgentsPage />)} />
             <Route path="workflows" element={lazyElement(<WorkflowsPage />)} />
             <Route path="settings" element={lazyElement(<SettingsPage />)} />

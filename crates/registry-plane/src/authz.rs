@@ -32,7 +32,11 @@ impl CallerToken {
     }
 
     /// 构造任意上界（供配置载入与测试）。
-    pub fn new(caller_id: &str, permission_ceiling: &'static str, trust_ceiling: TrustLevel) -> Self {
+    pub fn new(
+        caller_id: &str,
+        permission_ceiling: &'static str,
+        trust_ceiling: TrustLevel,
+    ) -> Self {
         Self {
             caller_id: caller_id.to_string(),
             permission_ceiling,
@@ -95,7 +99,12 @@ mod tests {
     use crate::model::*;
     use serde_json::Value;
 
-    fn entry(lifecycle: Lifecycle, governance: Governance, level: &str, trust: TrustLevel) -> RegistryEntry {
+    fn entry(
+        lifecycle: Lifecycle,
+        governance: Governance,
+        level: &str,
+        trust: TrustLevel,
+    ) -> RegistryEntry {
         RegistryEntry {
             entry_id: "tool:x@1.0.0".into(),
             kind: Kind::Tool,
@@ -125,32 +134,57 @@ mod tests {
 
     #[test]
     fn disabled_not_invokable() {
-        let e = entry(Lifecycle::Disabled, Governance::Active, "T0", TrustLevel::Official);
+        let e = entry(
+            Lifecycle::Disabled,
+            Governance::Active,
+            "T0",
+            TrustLevel::Official,
+        );
         assert!(!can_invoke(&e, &CallerToken::default_for("c")));
     }
 
     #[test]
     fn quarantined_not_invokable() {
-        let e = entry(Lifecycle::Enabled, Governance::Quarantined, "T0", TrustLevel::Official);
+        let e = entry(
+            Lifecycle::Enabled,
+            Governance::Quarantined,
+            "T0",
+            TrustLevel::Official,
+        );
         assert!(!can_invoke(&e, &CallerToken::default_for("c")));
     }
 
     #[test]
     fn off_rollout_not_invokable() {
-        let mut e = entry(Lifecycle::Enabled, Governance::Active, "T0", TrustLevel::Official);
+        let mut e = entry(
+            Lifecycle::Enabled,
+            Governance::Active,
+            "T0",
+            TrustLevel::Official,
+        );
         e.rollout_stage = RolloutStage::Off;
         assert!(!can_invoke(&e, &CallerToken::default_for("c")));
     }
 
     #[test]
     fn enabling_needs_all_three() {
-        let e = entry(Lifecycle::Enabled, Governance::Active, "T0", TrustLevel::Official);
+        let e = entry(
+            Lifecycle::Enabled,
+            Governance::Active,
+            "T0",
+            TrustLevel::Official,
+        );
         assert!(can_invoke(&e, &CallerToken::default_for("c")));
     }
 
     #[test]
     fn permission_ceiling_enforced() {
-        let e = entry(Lifecycle::Enabled, Governance::Active, "T2", TrustLevel::Official);
+        let e = entry(
+            Lifecycle::Enabled,
+            Governance::Active,
+            "T2",
+            TrustLevel::Official,
+        );
         assert!(!can_invoke(&e, &CallerToken::default_for("c")));
         let t1 = CallerToken::new("c", "T1", TrustLevel::Registered);
         assert!(!can_invoke(&e, &t1));
@@ -160,7 +194,12 @@ mod tests {
 
     #[test]
     fn trust_ceiling_enforced() {
-        let e = entry(Lifecycle::Enabled, Governance::Active, "T0", TrustLevel::Local);
+        let e = entry(
+            Lifecycle::Enabled,
+            Governance::Active,
+            "T0",
+            TrustLevel::Local,
+        );
         assert!(!can_invoke(&e, &CallerToken::default_for("c")));
         let wide = CallerToken::new("c", "T0", TrustLevel::Untrusted);
         assert!(can_invoke(&e, &wide));
@@ -168,14 +207,24 @@ mod tests {
 
     #[test]
     fn stricter_trust_always_ok() {
-        let e = entry(Lifecycle::Enabled, Governance::Active, "T0", TrustLevel::Official);
+        let e = entry(
+            Lifecycle::Enabled,
+            Governance::Active,
+            "T0",
+            TrustLevel::Official,
+        );
         let narrow = CallerToken::new("c", "T0", TrustLevel::Official);
         assert!(can_invoke(&e, &narrow));
     }
 
     #[test]
     fn canary_goes_through_bucket() {
-        let mut e = entry(Lifecycle::Enabled, Governance::Active, "T0", TrustLevel::Official);
+        let mut e = entry(
+            Lifecycle::Enabled,
+            Governance::Active,
+            "T0",
+            TrustLevel::Official,
+        );
         e.rollout_stage = RolloutStage::Canary;
         e.rollout_percent = 0;
         assert!(!can_invoke_with_rollout(&e, &CallerToken::default_for("c")));

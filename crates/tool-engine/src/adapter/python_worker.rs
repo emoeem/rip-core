@@ -23,9 +23,14 @@ use serde_json::{json, Map, Value};
 
 use crate::adapter::{map_worker_code, AdapterFailure, AdapterOutcome, EnvelopeOverride};
 use crate::envelope::{self, EnvelopeError};
+use crate::runner::RunnerOrchestrator;
 use crate::venv::{self, VenvConfig, VenvIdentity, VenvProbeFailure};
 use crate::{DriveOutcome, Engine, EngineError, TerminalParts};
 use domain::ToolRunStatus;
+use runner_contracts::{
+    RunControl, RunnerBudget, RunnerContext, RunnerFailure, RunnerOutcome,
+    RunnerRequest, RunnerV2,
+};
 
 /// worker 进程配置（Manifest runtime 块的运行面投影；登记侧持久化属 P1-7）。
 #[derive(Debug, Clone)]
@@ -220,8 +225,8 @@ impl PythonWorkerAdapter {
         }
     }
 
-    /// 单次执行：obtain（复用或新进程）→ §4.2 映射下发 execute → 等待响应行
-    /// （cancel_after 到点转发 cancel，协作式取消）→ 中性终局。
+    /// 单次执行：obtain（复用或新进程）→ §4.2 映射下发 execute → 等待响应行。
+    /// `cancel_after` 是旧调用方的兼容入口；新消费者应实现 [`RunControl`]。
     pub fn execute(
         &self,
         task: &Value,
@@ -230,6 +235,42 @@ impl PythonWorkerAdapter {
         idempotency_key: Option<&str>,
         cancel_after: Option<Duration>,
     ) -> Result<AdapterOutcome, AdapterFailure> {
+        self.execute_inner(
+            task,
+            timeout_ms,
+            max_output_bytes,
+            idempotency_key,
+            |elapsed| Ok(cancel_after.is_some_and(|after| elapsed >= after)),
+        )
+    }
+
+    /// Execute under a storage-neutral cooperative control channel.
+    pub fn execute_with_control(
+        &self,
+        task: &Value,
+        timeout_ms: u64,
+        max_output_bytes: u64,
+        idempotency_key: Option<&str>,
+        control: &dyn RunControl,
+    ) -> Result<AdapterOutcome, AdapterFailure> {
+        self.execute_inner(task, timeout_ms, max_output_bytes, idempotency_key, |_| {
+            control
+                .cancellation_requested()
+                .map_err(|error| AdapterFailure::new(error.to_string()))
+        })
+    }
+
+    fn execute_inner<F>(
+        &self,
+        task: &Value,
+        timeout_ms: u64,
+        max_output_bytes: u64,
+        idempotency_key: Option<&str>,
+        mut cancellation_requested: F,
+    ) -> Result<AdapterOutcome, AdapterFailure>
+    where
+        F: FnMut(Duration) -> Result<bool, AdapterFailure>,
+    {
         let _serial = self
             .exec_lock
             .lock()
@@ -254,8 +295,8 @@ impl PythonWorkerAdapter {
         send_line(&mut worker.stdin, &request)
             .map_err(|e| AdapterFailure::new(format!("write execute: {e}")))?;
 
-        // 读循环：cancel_after 到点转发 cancel（§4.2），总期限 = worker 预算
-        // + 平台余量（worker 内 timer 会在 timeout_ms 处主动交付 timeout 响应）。
+        // Poll RunControl at bounded intervals so external cancellation does not
+        // depend on an Engine/SQLite handle being passed into this adapter.
         let overall = Duration::from_millis(timeout_ms).saturating_add(Duration::from_secs(15));
         let start = Instant::now();
         let mut cancel_sent = false;
@@ -267,24 +308,19 @@ impl PythonWorkerAdapter {
                     timeout_ms
                 )));
             }
-            if let Some(after) = cancel_after {
-                if !cancel_sent && elapsed >= after {
-                    let cancel_req = json!({
-                        "jsonrpc": "2.0",
-                        "id": self.next_id.fetch_add(1, Ordering::SeqCst),
-                        "method": "cancel",
-                        "params": {"target_request_id": request_id},
-                    });
-                    send_line(&mut worker.stdin, &cancel_req)
-                        .map_err(|e| AdapterFailure::new(format!("write cancel: {e}")))?;
-                    cancel_sent = true;
-                }
+            if !cancel_sent && cancellation_requested(elapsed)? {
+                let cancel_req = json!({
+                    "jsonrpc": "2.0",
+                    "id": self.next_id.fetch_add(1, Ordering::SeqCst),
+                    "method": "cancel",
+                    "params": {"target_request_id": request_id},
+                });
+                send_line(&mut worker.stdin, &cancel_req)
+                    .map_err(|e| AdapterFailure::new(format!("write cancel: {e}")))?;
+                cancel_sent = true;
             }
-            let until_cancel = cancel_after
-                .filter(|_| !cancel_sent)
-                .map(|a| a.saturating_sub(elapsed));
-            let wait = until_cancel
-                .unwrap_or(overall - elapsed)
+            let wait = (overall - elapsed)
+                .min(Duration::from_millis(50))
                 .max(Duration::from_millis(5));
             match worker.rx.recv_timeout(wait) {
                 Ok(line) => {
@@ -669,35 +705,12 @@ pub struct AdapterCall<'a> {
 /// 信封（ROADMAP P1-6 判据）。状态跃迁与 tool_run 行同步复用引擎内部机制。
 pub fn execute_via_engine(call: AdapterCall<'_>) -> Result<DriveOutcome, EngineError> {
     let engine = call.engine;
-    let row = engine.load_row(call.run_id)?;
-    if row.status != ToolRunStatus::Queued {
-        return Err(EngineError::NotStartable {
-            status: row.status,
-            run_id: call.run_id.to_string(),
-        });
-    }
-    let started = Instant::now();
-    let mut transcript = vec![ToolRunStatus::Queued];
-
-    // 第 2 行：QUEUED → PREPARING（握手预热在本阶段，§3.1 PREPARING 语义）。
-    engine.advance(
-        call.run_id,
-        ToolRunStatus::Queued,
-        ToolRunStatus::Preparing,
-        false,
-    )?;
-    transcript.push(ToolRunStatus::Preparing);
+    let mut orchestrator = RunnerOrchestrator::begin(engine, call.run_id)?;
+    let row = orchestrator.row().clone();
     if let Err(failure) = call.adapter.ensure_ready() {
         // 第 7 行：PREPARING → FAILED（握手/进程失败，INFRA；RT-2 venv 探测
         // 拒绝面经 envelope_override 按 D7 五态映射交付，状态仍落 FAILED——
         // 状态机 PREPARING→FAILED 为唯一合法终局，fail-closed 不回退）。
-        engine.advance(
-            call.run_id,
-            ToolRunStatus::Preparing,
-            ToolRunStatus::Failed,
-            true,
-        )?;
-        transcript.push(ToolRunStatus::Failed);
         let (category, code, message, retryable, summary) = match failure.envelope_override {
             Some(override_shape) => (
                 override_shape.category,
@@ -714,10 +727,10 @@ pub fn execute_via_engine(call: AdapterCall<'_>) -> Result<DriveOutcome, EngineE
                 Some("worker 握手失败（INFRA）".to_string()),
             ),
         };
-        let envelope = engine.build_envelope(
-            &row,
+        return orchestrator.terminalize(
             ToolRunStatus::Failed,
             TerminalParts {
+                environment: None,
                 result: None,
                 error: Some(EnvelopeError {
                     category,
@@ -733,27 +746,11 @@ pub fn execute_via_engine(call: AdapterCall<'_>) -> Result<DriveOutcome, EngineE
                 runtime_type: "python_worker".to_string(),
                 runtime_node_id: None,
             },
-            started.elapsed().as_millis() as u64,
-        )?;
-        return Ok(DriveOutcome {
-            envelope,
-            transcript,
-        });
+        );
     }
 
     // 第 6 行：PREPARING → RUNNING（initialize 完成后 execute 送达）。
-    engine.advance(
-        call.run_id,
-        ToolRunStatus::Preparing,
-        ToolRunStatus::Running,
-        false,
-    )?;
-    transcript.push(ToolRunStatus::Running);
-
-    // D-TC-04：本驱动将转发协作式取消，先把取消请求时刻记入 run 行。
-    if call.cancel_after.is_some() {
-        engine.request_cancel(call.run_id)?;
-    }
+    orchestrator.start_running()?;
 
     // §4.2 映射：timeout_seconds×1000 → timeout_ms（[1, 600000] 域）。
     let budget = engine.resolved_budget(call.run_id)?;
@@ -761,24 +758,120 @@ pub fn execute_via_engine(call: AdapterCall<'_>) -> Result<DriveOutcome, EngineE
         .timeout_seconds
         .saturating_mul(1000)
         .clamp(1, 600_000);
-    // §4.2 映射：input → task（run_id 不进 task）；submit_key 直通 idempotency_key。
+    let mut runner_runtime_type = "python_worker".to_string();
+    let mut runner_runtime_node_id = Some("host-cachyos".to_string());
+    let mut runner_artifacts: Vec<envelope::EnvelopeArtifact> = Vec::new();
+
     // B2 薄包装工具先经结构化 Adapter 的请求侧整形（面向工具的 input →
     // {"args": [...]}，无规则工具恒等返回）；整形失败按 VALIDATION 拒绝。
-    let outcome =
+    let outcome: Result<AdapterOutcome, AdapterFailure> =
         match crate::adapter::structured_output::shape_task(&row.tool_id, &row.input_sanitized) {
-            Err(e) => Ok(AdapterOutcome::Failed {
+            Err(error) => Ok(AdapterOutcome::Failed {
                 category: "VALIDATION".to_string(),
                 code: json!(-32602),
-                message: format!("task shaping failed: {e}"),
+                message: format!("task shaping failed: {error}"),
                 retryable: false,
             }),
-            Ok(task_for_worker) => call.adapter.execute(
-                &task_for_worker,
-                timeout_ms,
-                budget.max_output_bytes,
-                row.submit_key.as_deref(),
-                call.cancel_after,
-            ),
+            Ok(task_for_worker) => {
+                let request = RunnerRequest {
+                    run_id: row.run_id.clone(),
+                    tool_id: row.tool_id.clone(),
+                    tool_version: row.tool_version.clone(),
+                    task: task_for_worker,
+                    budget: RunnerBudget::try_new(timeout_ms, budget.max_output_bytes)
+                        .map_err(|error| EngineError::Storage(error.to_string()))?,
+                    idempotency_key: row.submit_key.clone(),
+                };
+                let context: RunnerContext = engine.runner_context(call.run_id)?;
+                let control = crate::EngineRunControl::new(engine, call.run_id, call.cancel_after);
+                match RunnerV2::execute(call.adapter, &request, &context, &control) {
+                    Ok(execution) => {
+                        runner_runtime_type = if execution.environment.runtime_type.is_empty() {
+                            "python_worker".to_string()
+                        } else {
+                            execution.environment.runtime_type
+                        };
+                        runner_runtime_node_id = execution.environment.runtime_node_id;
+                        let mut invalid_artifact = None;
+                        for (index, artifact) in execution.artifacts.iter().enumerate() {
+                            if let Err(error) = artifact.validate() {
+                                invalid_artifact = Some(error.to_string());
+                                break;
+                            }
+                            let artifact_id = format!("art-{}-runner-{index}", call.run_id);
+                            if let Err(error) = domain::ArtifactId::try_new(artifact_id.clone()) {
+                                invalid_artifact = Some(error.to_string());
+                                break;
+                            }
+                            runner_artifacts.push(envelope::EnvelopeArtifact {
+                                artifact_id,
+                                role: artifact.role.clone(),
+                                uri: artifact.uri.clone(),
+                                sha256: artifact.sha256.clone(),
+                                size_bytes: artifact.size_bytes,
+                                mime_type: artifact.mime_type.clone(),
+                                provenance: artifact.provenance.clone(),
+                            });
+                        }
+                        if let Some(error) = invalid_artifact {
+                            runner_artifacts.clear();
+                            Ok(AdapterOutcome::Failed {
+                                category: "EXECUTION".to_string(),
+                                code: json!("INVALID_RUNNER_ARTIFACT"),
+                                message: format!(
+                                    "Runner returned invalid artifact metadata: {error}"
+                                ),
+                                retryable: false,
+                            })
+                        } else {
+                            engine.insert_artifacts(call.run_id, &runner_artifacts)?;
+                            Ok(match execution.outcome {
+                                RunnerOutcome::Succeeded {
+                                    data,
+                                    cached,
+                                    usage,
+                                } => AdapterOutcome::Succeeded {
+                                    data,
+                                    cached,
+                                    usage,
+                                },
+                                RunnerOutcome::Failed {
+                                    category,
+                                    code,
+                                    message,
+                                    retryable,
+                                } => AdapterOutcome::Failed {
+                                    category,
+                                    code,
+                                    message,
+                                    retryable,
+                                },
+                                RunnerOutcome::TimedOut { message } => {
+                                    AdapterOutcome::TimedOut { message }
+                                }
+                                RunnerOutcome::Cancelled { message } => AdapterOutcome::Failed {
+                                    category: "CANCELLED".to_string(),
+                                    code: json!(-32004),
+                                    message,
+                                    retryable: false,
+                                },
+                            })
+                        }
+                    }
+                    Err(RunnerFailure {
+                        category,
+                        code,
+                        message,
+                        retryable,
+                        ..
+                    }) => Ok(AdapterOutcome::Failed {
+                        category,
+                        code,
+                        message,
+                        retryable,
+                    }),
+                }
+            }
         };
     // B2 响应侧结构化：薄包装原样 stdout → output_schema 形状（失败 EXECUTION）。
     let outcome = match outcome {
@@ -808,7 +901,7 @@ pub fn execute_via_engine(call: AdapterCall<'_>) -> Result<DriveOutcome, EngineE
         other => other,
     };
 
-    let mut artifacts: Vec<envelope::EnvelopeArtifact> = Vec::new();
+    let mut artifacts: Vec<envelope::EnvelopeArtifact> = runner_artifacts;
     let mut truncated_flag = false;
     let cached;
     let (target, result, summary, error) = match outcome {
@@ -902,33 +995,11 @@ pub fn execute_via_engine(call: AdapterCall<'_>) -> Result<DriveOutcome, EngineE
         }
         Ok(AdapterOutcome::TimedOut { message }) => {
             cached = false;
-            (
-                ToolRunStatus::TimedOut,
-                None,
-                None,
-                Some(EnvelopeError {
-                    category: "TIMEOUT".to_string(),
-                    code: json!(-32002),
-                    message,
-                    retryable: false,
-                    detail_ref: None,
-                }),
-            )
+            crate::adapter::timed_out_parts(message)
         }
         Ok(AdapterOutcome::Cancelled { message }) => {
             cached = false;
-            (
-                ToolRunStatus::Cancelled,
-                None,
-                None,
-                Some(EnvelopeError {
-                    category: "CANCELLED".to_string(),
-                    code: json!(-32004),
-                    message,
-                    retryable: false,
-                    detail_ref: None,
-                }),
-            )
+            crate::adapter::cancelled_parts(message)
         }
         Err(failure) => {
             // RUNNING 期传输层失败：INFRA（第 10 行平台侧归类）。
@@ -948,27 +1019,18 @@ pub fn execute_via_engine(call: AdapterCall<'_>) -> Result<DriveOutcome, EngineE
         }
     };
 
-    engine.advance(call.run_id, ToolRunStatus::Running, target, true)?;
-    transcript.push(target);
-
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    let envelope = engine.build_envelope(
-        &row,
+    orchestrator.terminalize(
         target,
         TerminalParts {
+            environment: None,
             result,
             error,
             summary,
             artifacts,
             truncated: truncated_flag,
             cached,
-            runtime_type: "python_worker".to_string(),
-            runtime_node_id: Some("host-cachyos".to_string()),
+            runtime_type: runner_runtime_type,
+            runtime_node_id: runner_runtime_node_id,
         },
-        elapsed_ms,
-    )?;
-    Ok(DriveOutcome {
-        envelope,
-        transcript,
-    })
+    )
 }

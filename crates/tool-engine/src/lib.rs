@@ -23,12 +23,21 @@ pub mod image_ledger;
 pub mod mock_runner;
 pub mod policy;
 pub mod request;
+pub mod runner;
 pub mod state;
 pub mod venv;
+
+pub use runner::{
+    MockDriver, NoopRunControl, PythonWorkerDriver, PythonWorkerRunner, RunControl,
+    RunControlError, RunDriver, RunnerArtifact, RunnerBudget, RunnerContext, RunnerContractError,
+    RunnerEnvironment, RunnerExecution, RunnerFailure, RunnerOutcome, RunnerProgress,
+    RunnerRequest, RunnerV2,
+};
 
 use std::time::Instant;
 
 use database::{DbError, Pool};
+use database::rusqlite::OptionalExtension;
 use domain::ToolRunStatus;
 use serde_json::{json, Value};
 use tool_registry::Registry;
@@ -59,6 +68,22 @@ pub enum EngineError {
     },
     /// 等待注入下既不恢复也不取消，无法推进。
     Stuck(String),
+    /// 进度事件只在 RUNNING 期受理；其它状态一律拒绝。
+    NotRunning {
+        /// 当前（非 RUNNING）状态。
+        status: ToolRunStatus,
+        /// run id。
+        run_id: String,
+    },
+    /// 进度上报过密，被 Engine 侧速率限制拒绝。
+    ProgressRateLimited {
+        /// run id。
+        run_id: String,
+        /// 上一条已接受事件的毫秒时间戳。
+        last_recorded_at_ms: u64,
+        /// 当前生效的最小上报间隔。
+        min_interval_ms: u64,
+    },
     /// 信封组装/校验失败。
     Envelope(String),
     /// 底层存储错误。
@@ -80,6 +105,17 @@ impl std::fmt::Display for EngineError {
                 write!(f, "run {run_id} not startable in state {status:?}")
             }
             EngineError::Stuck(r) => write!(f, "runner stuck: {r}"),
+            EngineError::NotRunning { status, run_id } => {
+                write!(f, "run {run_id} is {status:?}; progress is only accepted while RUNNING")
+            }
+            EngineError::ProgressRateLimited {
+                run_id,
+                last_recorded_at_ms,
+                min_interval_ms,
+            } => write!(
+                f,
+                "progress for run {run_id} rate limited (last at {last_recorded_at_ms}ms, min interval {min_interval_ms}ms)"
+            ),
             EngineError::Envelope(r) => write!(f, "envelope error: {r}"),
             EngineError::Storage(r) => write!(f, "storage error: {r}"),
         }
@@ -148,12 +184,105 @@ pub(crate) struct RunRow {
 pub struct Engine {
     pool: Pool,
     registry: Registry,
+    /// RUNNING 期 RunnerV2 进度事件的最小间隔（毫秒）。
+    progress_min_interval_ms: u64,
 }
+
+/// Acknowledgement for one accepted Runner progress event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressAck {
+    /// Run the event was recorded against.
+    pub run_id: String,
+    /// Monotonic per-run sequence that was allocated.
+    pub seq: i64,
+}
+
+/// Wall-clock milliseconds since the Unix epoch (saturating at 0).
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Engine-backed `RunControl` bridge.
+///
+/// Trusted lifecycle owner: the Runner only sees the trait, while cancellation
+/// and progress are read from / written to the Engine. `cancel_after` is the
+/// legacy compatibility hook used by the Python Worker adapter.
+pub(crate) struct EngineRunControl<'a> {
+    engine: &'a Engine,
+    run_id: &'a str,
+    cancel_after: Option<std::time::Duration>,
+    started_at: std::sync::Mutex<Option<Instant>>,
+}
+
+impl<'a> EngineRunControl<'a> {
+    pub(crate) fn new(
+        engine: &'a Engine,
+        run_id: &'a str,
+        cancel_after: Option<std::time::Duration>,
+    ) -> Self {
+        Self {
+            engine,
+            run_id,
+            cancel_after,
+            started_at: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+impl RunControl for EngineRunControl<'_> {
+    fn cancellation_requested(&self) -> Result<bool, RunControlError> {
+        if let Some(after) = self.cancel_after {
+            let elapsed = {
+                let mut started = self.started_at.lock().map_err(|_| RunControlError {
+                    message: "EngineRunControl timer mutex poisoned".to_string(),
+                })?;
+                started.get_or_insert_with(Instant::now).elapsed()
+            };
+            if elapsed >= after {
+                self.engine
+                    .request_cancel(self.run_id)
+                    .map_err(|error| RunControlError {
+                        message: error.to_string(),
+                    })?;
+            }
+        }
+        self.engine
+            .cancellation_requested(self.run_id)
+            .map_err(|error| RunControlError {
+                message: error.to_string(),
+            })
+    }
+
+    fn report_progress(&self, progress: RunnerProgress) -> Result<(), RunControlError> {
+        self.engine
+            .record_progress(self.run_id, &progress)
+            .map(|_ack| ())
+            .map_err(|error| RunControlError {
+                message: error.to_string(),
+            })
+    }
+}
+
+/// 默认的 Runner 进度最小上报间隔（毫秒）。
+pub const DEFAULT_PROGRESS_MIN_INTERVAL_MS: u64 = 200;
 
 impl Engine {
     /// 在连接池 + 注册表之上打开引擎（同一测试库共享一个 Registry）。
     pub fn open(pool: Pool, registry: Registry) -> Self {
-        Self { pool, registry }
+        Self {
+            pool,
+            registry,
+            progress_min_interval_ms: DEFAULT_PROGRESS_MIN_INTERVAL_MS,
+        }
+    }
+
+    /// 覆盖 Runner 进度最小上报间隔（毫秒）；0 表示不限制。
+    pub fn with_progress_min_interval_ms(mut self, min_interval_ms: u64) -> Self {
+        self.progress_min_interval_ms = min_interval_ms;
+        self
     }
 
     /// 注册表视图（adapter 路径取 output_schema 用）。
@@ -394,24 +523,232 @@ impl Engine {
         Ok(trace_id)
     }
 
+    /// Read the immutable caller/tenancy context required by a storage-neutral Runner.
+    pub(crate) fn runner_context(
+        &self,
+        run_id: &str,
+    ) -> Result<runner_contracts::RunnerContext, EngineError> {
+        self.pool
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT workspace_id, task_id, trace_id, caller_id
+                     FROM tool_run WHERE run_id = ?1",
+                    [run_id],
+                    |row| {
+                        Ok(runner_contracts::RunnerContext {
+                            workspace_id: row.get(0)?,
+                            task_id: row.get(1)?,
+                            trace_id: row.get(2)?,
+                            caller_id: row.get(3)?,
+                        })
+                    },
+                )
+            })
+            .map_err(EngineError::from)
+    }
+
+    /// Observe the persisted cooperative cancellation request without exposing
+    /// the database handle to the runtime adapter.
+    pub(crate) fn cancellation_requested(&self, run_id: &str) -> Result<bool, EngineError> {
+        let requested: Option<String> = self
+            .pool
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT cancel_requested_at FROM tool_run WHERE run_id = ?1",
+                    [run_id],
+                    |row| row.get(0),
+                )
+            })
+            .map_err(EngineError::from)?;
+        Ok(requested.is_some())
+    }
+
+    /// Drive one accepted run through the unified `RunnerV2` lifecycle (E1.2).
+    ///
+    /// This is the generic dispatch entry for trusted adapters and external
+    /// consumers: QUEUED → PREPARING → RUNNING → one terminal CAS, with result
+    /// validation and transactional artifact registration owned here.
+    /// Adapter-specific preparation must happen inside `RunnerV2::execute` and
+    /// be reported as [`RunnerFailure`].
+    pub fn run_runner(
+        &self,
+        run_id: &str,
+        runner: &dyn RunnerV2,
+        request: &RunnerRequest,
+        runtime_type: &str,
+    ) -> Result<DriveOutcome, EngineError> {
+        request
+            .validate()
+            .map_err(|error| EngineError::Envelope(format!("invalid RunnerRequest: {error}")))?;
+        if request.run_id != run_id {
+            return Err(EngineError::Envelope(format!(
+                "RunnerRequest run_id {} does not match run {run_id}",
+                request.run_id
+            )));
+        }
+        let orchestrator = crate::runner::RunnerOrchestrator::begin(self, run_id)?;
+        let control = EngineRunControl::new(self, run_id, None);
+        orchestrator.execute(request, &control, runner, runtime_type)
+    }
+
+    /// Persist one RUNNING-phase Runner progress event.
+    ///
+    /// Rules (E1.8):
+    /// - only a RUNNING row accepts progress; terminal or not-yet-started runs are
+    ///   rejected with [`EngineError::NotRunning`], a missing run with
+    ///   [`EngineError::NotFound`];
+    /// - `seq` is allocated inside the same transaction as the insert, so it is
+    ///   strictly monotonic per run and concurrent writers cannot collide;
+    /// - events closer than [`Engine::with_progress_min_interval_ms`] to the last
+    ///   accepted event are rejected with [`EngineError::ProgressRateLimited`];
+    /// - the ToolRun status is never modified: progress is advisory and cannot
+    ///   terminalize a run.
+    pub fn record_progress(
+        &self,
+        run_id: &str,
+        progress: &RunnerProgress,
+    ) -> Result<ProgressAck, EngineError> {
+        progress
+            .validate()
+            .map_err(|error| EngineError::Envelope(format!("invalid progress: {error}")))?;
+        let now_ms = unix_millis();
+        let now = domain::time::now_iso();
+        enum Write {
+            Written(i64),
+            RateLimited(u64),
+            NotRunning(String),
+            Missing,
+        }
+        let outcome = self.pool.with_tx(|c| {
+            let status: Option<String> = c
+                .query_row(
+                    "SELECT status FROM tool_run WHERE run_id = ?1",
+                    [run_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(status) = status else {
+                return Ok::<Write, database::rusqlite::Error>(Write::Missing);
+            };
+            if status != ToolRunStatus::Running.as_str() {
+                return Ok(Write::NotRunning(status));
+            }
+            let last: Option<(i64, i64)> = c
+                .query_row(
+                    "SELECT seq, recorded_at_ms FROM tool_run_progress
+                     WHERE run_id = ?1 ORDER BY seq DESC LIMIT 1",
+                    [run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((_, last_ms)) = last {
+                let last_ms = last_ms.max(0) as u64;
+                if self.progress_min_interval_ms > 0
+                    && now_ms.saturating_sub(last_ms) < self.progress_min_interval_ms
+                {
+                    return Ok(Write::RateLimited(last_ms));
+                }
+            }
+            let seq = last.map(|(seq, _)| seq + 1).unwrap_or(1);
+            c.execute(
+                "INSERT INTO tool_run_progress
+                 (run_id, seq, phase, message, fraction, recorded_at_ms, recorded_at, schema_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+                database::rusqlite::params![
+                    run_id,
+                    seq,
+                    progress.phase,
+                    progress.message,
+                    progress.fraction.map(f64::from),
+                    now_ms as i64,
+                    now
+                ],
+            )?;
+            Ok(Write::Written(seq))
+        })?;
+        match outcome {
+            Write::Written(seq) => Ok(ProgressAck {
+                run_id: run_id.to_string(),
+                seq,
+            }),
+            Write::RateLimited(last_ms) => Err(EngineError::ProgressRateLimited {
+                run_id: run_id.to_string(),
+                last_recorded_at_ms: last_ms,
+                min_interval_ms: self.progress_min_interval_ms,
+            }),
+            Write::NotRunning(status) => Err(EngineError::NotRunning {
+                status: ToolRunStatus::parse(&status).unwrap_or(ToolRunStatus::Queued),
+                run_id: run_id.to_string(),
+            }),
+            Write::Missing => Err(EngineError::NotFound(run_id.to_string())),
+        }
+    }
+
     /// 协作式取消请求（D-TC-04）：仅 RUNNING 与 WAITING_FOR_RUNNER 可发起；
     /// 记录 cancel_requested_at，返回是否受理。
     pub fn request_cancel(&self, run_id: &str) -> Result<bool, EngineError> {
-        let row = self.load_row(run_id)?;
-        if !state::cancel_requestable(row.status) {
-            return Ok(false);
+        // Keep the state predicate in the UPDATE itself. A read-then-write
+        // sequence could otherwise accept cancellation after terminalization.
+        let now = domain::time::now_iso();
+        let updated = self
+            .pool
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE tool_run SET cancel_requested_at = COALESCE(cancel_requested_at, ?2),
+                     updated_at = ?2 WHERE run_id = ?1 AND status IN (?3, ?4)",
+                    database::rusqlite::params![
+                        run_id,
+                        now,
+                        ToolRunStatus::Running.as_str(),
+                        ToolRunStatus::WaitingForRunner.as_str()
+                    ],
+                )
+            })
+            .map_err(EngineError::from)?;
+        Ok(updated == 1)
+    }
+
+    /// Atomically commit one terminal state, resolving completion/cancellation races.
+    pub(crate) fn commit_terminal(
+        &self,
+        run_id: &str,
+        from: ToolRunStatus,
+        requested: ToolRunStatus,
+    ) -> Result<ToolRunStatus, EngineError> {
+        if !requested.is_terminal() || !state::is_legal(from, requested) {
+            return Err(EngineError::InvalidTransition {
+                from,
+                to: requested,
+            });
         }
         let now = domain::time::now_iso();
         self.pool
-            .with_conn(|c| {
-                c.execute(
-                    "UPDATE tool_run SET cancel_requested_at = ?2, updated_at = ?2 WHERE run_id = ?1",
-                    database::rusqlite::params![run_id, now],
+            .with_tx(|c| {
+                let cancel_requested: Option<String> = c.query_row(
+                    "SELECT cancel_requested_at FROM tool_run WHERE run_id = ?1 AND status = ?2",
+                    database::rusqlite::params![run_id, from.as_str()],
+                    |row| row.get(0),
                 )?;
-                Ok::<(), database::rusqlite::Error>(())
+                let target = if requested == ToolRunStatus::Succeeded && cancel_requested.is_some()
+                {
+                    ToolRunStatus::Cancelled
+                } else {
+                    requested
+                };
+                if !state::is_legal(from, target) {
+                    return Err(database::rusqlite::Error::InvalidQuery);
+                }
+                let updated = c.execute(
+                    "UPDATE tool_run SET status = ?2, finished_at = ?3, updated_at = ?3
+                     WHERE run_id = ?1 AND status = ?4",
+                    database::rusqlite::params![run_id, target.as_str(), now, from.as_str()],
+                )?;
+                if updated == 0 {
+                    return Err(database::rusqlite::Error::QueryReturnedNoRows);
+                }
+                Ok::<ToolRunStatus, database::rusqlite::Error>(target)
             })
-            .map_err(EngineError::from)?;
-        Ok(true)
+            .map_err(EngineError::from)
     }
 
     /// 以 Mock Runner 驱动一个 QUEUED 的 run 走到终态，返回信封与状态轨迹。
@@ -701,6 +1038,7 @@ impl Engine {
             row,
             current,
             TerminalParts {
+                environment: None,
                 result: result.clone(),
                 error,
                 summary,
@@ -886,37 +1224,49 @@ impl Engine {
         run_id: &str,
         artifact: &envelope::EnvelopeArtifact,
     ) -> Result<(), EngineError> {
+        self.insert_artifacts(run_id, std::slice::from_ref(artifact))
+    }
+
+    /// Atomically register a complete Runner artifact batch.
+    ///
+    /// Validation happens before this method; this transaction ensures that a
+    /// storage error cannot leave a partially registered artifact set.
+    pub(crate) fn insert_artifacts(
+        &self,
+        run_id: &str,
+        artifacts: &[envelope::EnvelopeArtifact],
+    ) -> Result<(), EngineError> {
+        if artifacts.is_empty() {
+            return Ok(());
+        }
         let now = domain::time::now_iso();
-        // P7-5：产物行 trace_id 从 run 行同链取（单锚传播，不另设入参）。
-        let trace_id: Option<String> = self
-            .pool
-            .with_conn(|c| {
-                c.query_row(
+        self.pool
+            .with_tx(|c| {
+                // P7-5：产物行 trace_id 从 run 行同链取（单锚传播，不另设入参）。
+                let trace_id: Option<String> = c.query_row(
                     "SELECT trace_id FROM tool_run WHERE run_id = ?1",
                     [run_id],
-                    |r| r.get(0),
-                )
-            })
-            .map_err(EngineError::from)?;
-        self.pool
-            .with_conn(|c| {
-                c.execute(
-                    "INSERT INTO artifact (artifact_id, run_id, role, uri, sha256, size_bytes,
-                     mime_type, provenance, trace_id, created_at, schema_version)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
-                    database::rusqlite::params![
-                        artifact.artifact_id,
-                        run_id,
-                        artifact.role,
-                        artifact.uri,
-                        artifact.sha256,
-                        artifact.size_bytes as i64,
-                        artifact.mime_type,
-                        artifact.provenance,
-                        trace_id,
-                        now
-                    ],
+                    |row| row.get(0),
                 )?;
+                for artifact in artifacts {
+                    c.execute(
+                        "INSERT INTO artifact (artifact_id, run_id, role, uri, sha256, size_bytes,
+                         mime_type, provenance, trace_id, created_at, schema_version)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
+                        database::rusqlite::params![
+                            artifact.artifact_id,
+                            run_id,
+                            artifact.role,
+                            artifact.uri,
+                            artifact.sha256,
+                            artifact.size_bytes as i64,
+                            artifact.mime_type,
+                            artifact.provenance,
+                            trace_id,
+                            now
+                        ],
+                    )?;
+                }
                 Ok::<(), database::rusqlite::Error>(())
             })
             .map_err(EngineError::from)?;
@@ -956,13 +1306,21 @@ impl Engine {
             environment: envelope::Environment {
                 runtime_type: parts.runtime_type.clone(),
                 runtime_node_id: parts.runtime_node_id.clone(),
-                image_digest: None,
-                worker_protocol_version: if parts.runtime_type == "python_worker" {
-                    Some("1".to_string())
-                } else {
-                    None
-                },
-                host_fingerprint_hash: None,
+                image_digest: parts
+                    .environment
+                    .as_ref()
+                    .and_then(|env| env.image_digest.clone()),
+                worker_protocol_version: parts
+                    .environment
+                    .as_ref()
+                    .and_then(|env| env.worker_protocol_version.clone())
+                    .or_else(|| {
+                        (parts.runtime_type == "python_worker").then(|| "1".to_string())
+                    }),
+                host_fingerprint_hash: parts
+                    .environment
+                    .as_ref()
+                    .and_then(|env| env.host_fingerprint_hash.clone()),
             },
             replay: envelope::Replay {
                 input_sanitized: row.input_sanitized.clone(),
@@ -1056,4 +1414,6 @@ pub(crate) struct TerminalParts {
     pub(crate) runtime_type: String,
     /// 环境指纹 runtime_node_id。
     pub(crate) runtime_node_id: Option<String>,
+    /// Runner 报告的完整环境（image digest / host fingerprint / 协议版本）。
+    pub(crate) environment: Option<runner_contracts::RunnerEnvironment>,
 }

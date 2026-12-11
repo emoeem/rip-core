@@ -281,16 +281,17 @@ fn b5_rtis_task_cli_exception_is_pinned_and_other_assets_stay_untouched() {
     // 例外的内容也被钉死：路径放行不等于内容放行，改了正文必须重新审阅并改这里的摘要。
     let pinned_assets: [(&str, &str); 5] = [
         (
-            // 2026-12-10 重钉：46d81c33 给 poc.rs 加 fts_refresh_v2（`rt poc add`
-            // 写完同步 poc_fts_v2，新沉淀的条目不必等全量 rebuild 才可检索）；
-            // 只新增一个刷新函数与调用点，无检索语义回退。已复跑
-            // `cargo test -p rtis-kit -p rtis-search` 全绿。
+            // 2026-12-10 重钉：保留 46d81c33 引入的 fts_refresh_v2 语义；
+            // 本轮仅由 cargo fmt 规范化该函数的换行与参数布局，无逻辑变化。
+            // 与原摘要的 token 级差异已人工复核，功能回归由 rtis-kit / rtis-search 测试覆盖。
             "crates/rtis-kit/src/poc.rs",
-            "c3523b62511689275ef0da3f2038b6e7530cedf5402aecc8ec4e152d83531d31",
+            "86e3eb4b59f3b32d961a30f5ce8930be405bfe3fba3a0e82dcea5332f7dfc1ab",
         ),
         (
+            // 2026-12-10 重钉：cargo fmt 仅规范化静态词汇表、路径链与参数布局；
+            // 数据值、分支与返回结构均未变化，逐 diff 审阅为格式变更。
             "crates/rtis-kit/src/task.rs",
-            "2b6ec293c971e340977af61a569b619b0898a745044d87b4b7b9ddf288aa7949",
+            "4df212ad6c82242d0ede178fb74e8580e4e203da3cdb7e9c235cbd9c8f805d2e",
         ),
         (
             // 2026-12-05 重钉：仓库更名 research-platform → rip-core，eri.rs 的

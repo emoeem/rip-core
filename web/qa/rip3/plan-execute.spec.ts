@@ -52,16 +52,26 @@ function markReady(planId: string, items = 1) {
     execFileSync(
       verifyBin,
       [
-        "item-add", "--plan", planId, "--provider", "nuclei",
-        "--target", `http://127.0.0.1:1/p6-${index}`,
-        "--fingerprint", fingerprint,
-        "--requests", "1", "--timeout-s", "5",
+        "item-add",
+        "--plan",
+        planId,
+        "--provider",
+        "nuclei",
+        "--target",
+        `http://127.0.0.1:1/p6-${index}`,
+        "--fingerprint",
+        fingerprint,
+        "--requests",
+        "1",
+        "--timeout-s",
+        "5",
       ],
       { env, encoding: "utf8" },
     );
   }
   execFileSync(verifyBin, ["plan-status", "--plan", planId, "--status", "ready"], {
-    env, encoding: "utf8",
+    env,
+    encoding: "utf8",
   });
 }
 
@@ -136,10 +146,7 @@ test.describe("plan execution dispatch", () => {
     const planId = await readyPlan(request);
     markReady(planId);
 
-    await page.addInitScript(
-      (value) => localStorage.setItem("rip_auth_token", value),
-      token,
-    );
+    await page.addInitScript((value) => localStorage.setItem("rip_auth_token", value), token);
     await page.goto("/research/plans");
     await expect(page.getByRole("heading", { name: /验证计划/ })).toBeVisible();
 
@@ -174,10 +181,7 @@ test.describe("plan execution dispatch", () => {
       encoding: "utf8",
     });
 
-    await page.addInitScript(
-      (value) => localStorage.setItem("rip_auth_token", value),
-      token,
-    );
+    await page.addInitScript((value) => localStorage.setItem("rip_auth_token", value), token);
     await page.goto("/research/plans");
     await expect(page.getByRole("heading", { name: /验证计划/ })).toBeVisible();
 
@@ -204,10 +208,7 @@ test.describe("plan execution dispatch", () => {
   });
 
   test("is free of serious accessibility violations", async ({ page }) => {
-    await page.addInitScript(
-      (value) => localStorage.setItem("rip_auth_token", value),
-      token,
-    );
+    await page.addInitScript((value) => localStorage.setItem("rip_auth_token", value), token);
     await page.goto("/research/plans");
     await expect(page.getByRole("heading", { name: /验证计划/ })).toBeVisible();
     const results = await new AxeBuilder({ page })

@@ -18,12 +18,12 @@ pub mod migrate;
 pub mod pool;
 pub mod retention;
 
-pub use hash::sha256_hex;
 pub use backup::{
     backup_to_archive, restore_from_archive, verify_archive, BackupManifest, BackupReport,
     RestoreReport, ARCHIVE_FORMAT_VERSION, DB_MEMBER, MANIFEST_MEMBER,
 };
 pub use error::{DbError, DbResult};
+pub use hash::sha256_hex;
 pub use migrate::{discover_migrations, migrate, AppliedMigration, Migration};
 pub use pool::{DbPath, Pool, PoolConfig, PooledConn};
 pub use retention::{

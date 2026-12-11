@@ -12,70 +12,8 @@
 use crate::error::AgentError;
 use crate::new_id;
 use serde_json::{json, Value};
-use tool_engine::adapter::python_worker::{execute_via_engine, AdapterCall, PythonWorkerAdapter};
-use tool_engine::mock_runner::MockRunner;
-use tool_engine::{DriveOutcome, Engine};
-
-/// 驱动端口：把一个 QUEUED 的 tool_run 推到终态并交付信封（运行面注入点）。
-///
-/// MA-2（D3 并行支路）：Send + Sync 超界使驱动可跨线程共享（fan-out
-/// 子步经 scoped threads 并发执行，写面经 Pool 串行化，node_parallel.rs
-/// 语义先例同源）；既有三个实现（MockDriver/PythonWorkerDriver/测试
-/// CountingDriver）均为纯数据持有，天然满足。
-pub trait RunDriver: Send + Sync {
-    /// 驱动到终态。
-    fn drive(
-        &self,
-        engine: &Engine,
-        run_id: &str,
-    ) -> Result<DriveOutcome, tool_engine::EngineError>;
-}
-
-/// Mock Runner 驱动（注入配置透传；P7-2 闭环验收与契约测试）。
-pub struct MockDriver {
-    /// 注入的 runner 配置。
-    pub runner: MockRunner,
-}
-
-impl MockDriver {
-    /// 常规成功驱动（result + summary）。
-    pub fn succeed(result: Value, summary: impl Into<String>) -> Self {
-        Self {
-            runner: MockRunner::succeed(result, summary),
-        }
-    }
-}
-
-impl RunDriver for MockDriver {
-    fn drive(
-        &self,
-        engine: &Engine,
-        run_id: &str,
-    ) -> Result<DriveOutcome, tool_engine::EngineError> {
-        engine.drive(run_id, &self.runner)
-    }
-}
-
-/// python_worker 真实驱动（Adapter 配置由调用方按 Manifest runtime 块组装）。
-pub struct PythonWorkerDriver {
-    /// 派发器。
-    pub adapter: PythonWorkerAdapter,
-}
-
-impl RunDriver for PythonWorkerDriver {
-    fn drive(
-        &self,
-        engine: &Engine,
-        run_id: &str,
-    ) -> Result<DriveOutcome, tool_engine::EngineError> {
-        execute_via_engine(AdapterCall {
-            engine,
-            run_id,
-            adapter: &self.adapter,
-            cancel_after: None,
-        })
-    }
-}
+use tool_engine::Engine;
+pub use tool_engine::{MockDriver, PythonWorkerDriver, RunDriver};
 
 /// 工具调用规格（Agent 计划步骤到 ToolCallRequest 的投影）。
 #[derive(Debug, Clone)]

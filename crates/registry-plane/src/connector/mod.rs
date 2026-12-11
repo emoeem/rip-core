@@ -230,7 +230,11 @@ impl Envelope {
     /// transport ⇔ 入参形态的互斥。
     pub fn check_transport_target(&self) -> Result<(), RegistryError> {
         let http = self.transport_kind == "http_api";
-        match (http, self.request.url.is_some(), self.request.source_ref.is_some()) {
+        match (
+            http,
+            self.request.url.is_some(),
+            self.request.source_ref.is_some(),
+        ) {
             (true, false, _) => Err(RegistryError::Contract(
                 "transport_kind=http_api 需要 request.url".into(),
             )),
@@ -255,7 +259,9 @@ impl Envelope {
             return Ok(());
         }
         if self.target.as_deref().unwrap_or("").trim().is_empty() {
-            return Err(RegistryError::Contract("operation=fetch 需要 target".into()));
+            return Err(RegistryError::Contract(
+                "operation=fetch 需要 target".into(),
+            ));
         }
         if self.request.max_bytes.is_none() {
             return Err(RegistryError::Contract(
@@ -376,7 +382,10 @@ mod tests {
         // http_api: 必须有 url，且不得给 source_ref
         let mut e = base();
         e.request.source_ref = Some("repo://x".into());
-        assert!(e.check_transport_target().is_err(), "http_api + source_ref 应被拒");
+        assert!(
+            e.check_transport_target().is_err(),
+            "http_api + source_ref 应被拒"
+        );
         e.request.source_ref = None;
         assert!(e.check_transport_target().is_ok(), "http_api + url 应通过");
 
@@ -388,9 +397,15 @@ mod tests {
             "local_dir 带 url 应被拒（应用 source_ref）"
         );
         e.request.url = None;
-        assert!(e.check_transport_target().is_err(), "local_dir 无 source_ref 应被拒");
+        assert!(
+            e.check_transport_target().is_err(),
+            "local_dir 无 source_ref 应被拒"
+        );
         e.request.source_ref = Some("repo://x".into());
-        assert!(e.check_transport_target().is_ok(), "local_dir + source_ref 应通过");
+        assert!(
+            e.check_transport_target().is_ok(),
+            "local_dir + source_ref 应通过"
+        );
     }
 
     #[test]

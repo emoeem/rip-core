@@ -117,10 +117,7 @@ pub fn export_index(conn: &Connection) -> Result<Value, String> {
         .map(|mut row| {
             let mut out = Map::new();
             for field in EXPORT_FIELDS {
-                out.insert(
-                    field.to_string(),
-                    row.remove(field).unwrap_or(Value::Null),
-                );
+                out.insert(field.to_string(), row.remove(field).unwrap_or(Value::Null));
             }
             Value::Object(out)
         })
@@ -153,8 +150,7 @@ pub fn export_index_to_path(conn: &Connection, path: &Path) -> Result<Value, Str
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, format!("{text}\n"))
         .map_err(|e| format!("写导出临时文件失败 {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path)
-        .map_err(|e| format!("替换导出文件失败 {}: {e}", path.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("替换导出文件失败 {}: {e}", path.display()))?;
     Ok(doc)
 }
 
@@ -234,7 +230,10 @@ mod tests {
         assert_eq!(doc["row_count"], json!(1));
         let text = std::fs::read_to_string(&out).unwrap();
         assert!(text.ends_with('\n'), "导出文件应以换行结尾");
-        assert!(!dir.join("index.json.tmp").exists(), "临时文件应已 rename 掉");
+        assert!(
+            !dir.join("index.json.tmp").exists(),
+            "临时文件应已 rename 掉"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

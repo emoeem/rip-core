@@ -67,7 +67,7 @@ jobs:
             -e POSTGRES_PASSWORD=postgres \
             -p 127.0.0.1:5432:5432 \
             rip-pg17-test
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if docker exec rip-pg17-test pg_isready -U postgres -d rip_test >/dev/null 2>&1; then exit 0; fi
             sleep 2
           done
@@ -89,6 +89,12 @@ jobs:
 
       - name: Report repository PostgreSQL integration tests
         run: cargo test --offline -p intel-db --test reports_pg -- --test-threads=1
+
+      - name: Typed Knowledge Store v2 PostgreSQL conformance
+        run: cargo test --offline -p knowledge-orchestrator --test knowledge_store_v2_pg -- --test-threads=1
+
+      - name: Typed Ingestion Engine v2 PostgreSQL conformance
+        run: cargo test --offline -p knowledge-orchestrator --test ingestion_v2_pg -- --test-threads=1
 
       - name: PostgreSQL source monitor smoke
         run: python3 scripts/tests/phase7_source_monitor_pg_smoke.py
@@ -130,6 +136,28 @@ jobs:
         # 违规基线 docs/architecture-3.0/audit-f4/dependency-baseline.json
         # （新增违规即失败；条目修好后须同步收口，否则 R-BASELINE-STALE 失败）。
         run: python3 scripts/verify_gates.py
+
+      - name: Rust 格式检查
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path crates/retrieval-fusion/Cargo.toml -- --check
+          cargo fmt --manifest-path crates/tool-state-machine/Cargo.toml -- --check
+          cargo fmt --manifest-path crates/report-contract/Cargo.toml -- --check
+          cargo fmt --manifest-path crates/runner-contracts/Cargo.toml -- --check
+
+      - name: 独立通用算法、状态机与 Runner contract package 检查
+        run: |
+          cargo test --offline --manifest-path crates/retrieval-fusion/Cargo.toml
+          cargo clippy --offline --manifest-path crates/retrieval-fusion/Cargo.toml --all-targets -- -D warnings
+          cargo test --offline --manifest-path crates/tool-state-machine/Cargo.toml
+          cargo clippy --offline --manifest-path crates/tool-state-machine/Cargo.toml --all-targets -- -D warnings
+          cargo test --offline --manifest-path crates/report-contract/Cargo.toml --locked
+          cargo clippy --offline --manifest-path crates/report-contract/Cargo.toml --all-targets -- -D warnings
+          cargo test --offline --manifest-path crates/runner-contracts/Cargo.toml --locked
+          cargo clippy --offline --manifest-path crates/runner-contracts/Cargo.toml --locked --all-targets -- -D warnings
+
+      - name: Core 独立消费者接入烟测
+        run: bash scripts/core_external_consumer_smoke.sh
 
       - name: 测试（离线 vendored）
         run: cargo test --offline --workspace
@@ -178,6 +206,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: 三分架构词汇检查器单元测试
+        run: python3 scripts/tests/test_arch_three_way_check.py
+
+      - name: Core 编译期资产审计测试
+        run: python3 scripts/tests/test_core_compile_asset_audit.py
+
+      - name: F2 知识数据归属扫描回归
+        run: python3 scripts/tests/test_f2_contract_check.py
+
+      - name: Core 编译期资产闭包检查
+        run: python3 scripts/core_compile_asset_audit.py
+
+      - name: 公共 API 基线工具回归（E8.1/E8.2）
+        run: python3 scripts/tests/test_public_api_snapshot.py
+
+      - name: 公共 API 基线检查（独立发布包，破坏性变更即红）
+        run: python3 scripts/public_api_snapshot.py --check docs/api/public-api-baseline.txt
+
       - name: 安装 Python
         uses: actions/setup-python@v6
         with:
@@ -186,6 +232,9 @@ jobs:
       - name: 安装 Source Monitor Python 驱动
         run: python3 -m pip install "psycopg[binary]>=3,<4"
 
+      # STIX 互操作测试依赖 stix2；按 RT-2-ADR-VENV-GOVERNANCE.md D8.2，
+      # CI 保持裸 Python 3.12 与零第三方安装面，因此该两组测试会显式 skip，
+      # 完整 STIX 行为覆盖由项目 venv 的本地测试承担，不在此处隐式安装 lock。
       # RT-2 lock 完整性静态校验（纯 stdlib，零安装面保持——A11 分工纪律）：
       # 校验 requirements.lock.txt 每包 ≥1 sha256 哈希、直接依赖与 .in 钉定一致、无 .. 穿越。
       # CI 不装依赖、不跑 uv、不碰 venv（RT-2-ADR-VENV-GOVERNANCE.md D8.2）。
@@ -271,6 +320,10 @@ jobs:
       - name: 安装依赖
         working-directory: web
         run: npm ci
+
+      - name: Prettier 格式检查
+        working-directory: web
+        run: npm run format:check
 
       - name: 构建
         working-directory: web

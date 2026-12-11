@@ -14,10 +14,10 @@ pub mod ooxml;
 pub mod qc;
 pub mod render;
 
-pub use fonts::{FontSource, discover_system_fonts};
-pub use ir::{ReportIr, from_json, validate_ir};
-pub use ooxml::{OoxmlZip, crc32};
-pub use qc::{QcCheck, QcReport, qc_docx, qc_pdf, qc_sarif};
+pub use fonts::{discover_system_fonts, FontSource};
+pub use ir::{from_json, validate_ir, ReportIr};
+pub use ooxml::{crc32, OoxmlZip};
+pub use qc::{qc_docx, qc_pdf, qc_sarif, QcCheck, QcReport};
 pub use render::docx::render_docx;
 pub use render::html::render_html;
 pub use render::json::render_json;

@@ -1495,9 +1495,7 @@ function PocGovernanceView() {
 export function KnowledgePage() {
   const location = useLocation();
   const requestedView = new URLSearchParams(location.search).get("view");
-  const [view, setView] = useState<
-    "platform" | "sources" | "pocs" | "governance" | "review"
-  >(() =>
+  const [view, setView] = useState<"platform" | "sources" | "pocs" | "governance" | "review">(() =>
     requestedView === "sources" ||
     requestedView === "pocs" ||
     requestedView === "governance" ||
@@ -1507,12 +1505,7 @@ export function KnowledgePage() {
   );
   useEffect(() => {
     const next = new URLSearchParams(location.search).get("view");
-    if (
-      next === "sources" ||
-      next === "pocs" ||
-      next === "governance" ||
-      next === "review"
-    )
+    if (next === "sources" || next === "pocs" || next === "governance" || next === "review")
       setView(next);
   }, [location.search]);
   return (

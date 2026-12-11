@@ -9,9 +9,9 @@
 //! 统一 Search API 归并」）随 P4-2 批（独立薄 crate，不破 intel-db 边界）。
 
 use crate::embed_worker::{EmbedWorkerConfig, EmbedWorkerProvider};
-use intel_db::{IntelError, IntelResult, PgPool};
 use domain::kcard::KnowledgeType;
 use domain::{NodeHealth, RuntimeNode, ToolRunStatus};
+use intel_db::{IntelError, IntelResult, PgPool};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -22,9 +22,9 @@ use tool_engine::Engine;
 use tool_registry::{Options, Registry};
 
 /// RRF 常数（R2 6.2：RRF 融合；k=60 业界缺省，调参随 Benchmark）。
-pub const RRF_K: f32 = 60.0;
+pub const RRF_K: f32 = retrieval_fusion::DEFAULT_RRF_K;
 /// MMR 多样化 lambda（0=纯多样性，1=纯相关性；缺省 0.7）。
-pub const DEFAULT_MMR_LAMBDA: f32 = 0.7;
+pub const DEFAULT_MMR_LAMBDA: f32 = retrieval_fusion::DEFAULT_MMR_LAMBDA;
 
 #[derive(Debug, Clone)]
 pub struct SearchFilters {
@@ -251,81 +251,32 @@ fn ktype_of(filters: &SearchFilters) -> Option<String> {
     filters.knowledge_type.map(|k| k.as_str().to_string())
 }
 
-/// RRF 融合（R2 6.2：score = Σ 1/(k + rank)，k=60；跨通道 rank 并归）。
-pub fn rrf_fuse(channels: &[Vec<SearchHit>], limit: u32) -> Vec<SearchHit> {
-    let mut scores: std::collections::HashMap<String, (f32, SearchHit)> =
-        std::collections::HashMap::new();
-    for channel in channels {
-        for (rank, hit) in channel.iter().enumerate() {
-            let contribution = 1.0 / (RRF_K + rank as f32 + 1.0);
-            let entry = scores
-                .entry(hit.knowledge_id.clone())
-                .or_insert_with(|| (0.0, hit.clone()));
-            entry.0 += contribution;
-            entry.1.source = if entry.1.source == hit.source {
-                hit.source.clone()
-            } else {
-                "rrf".to_string()
-            };
-        }
+impl retrieval_fusion::FusionHit for SearchHit {
+    fn fusion_id(&self) -> &str {
+        &self.knowledge_id
     }
-    let mut merged: Vec<SearchHit> = scores
-        .into_values()
-        .map(|(score, mut hit)| {
-            hit.score = score;
-            hit.source = "rrf".to_string();
-            hit
-        })
-        .collect();
-    merged.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    merged.truncate(limit as usize);
-    merged
+    fn fusion_score(&self) -> f32 {
+        self.score
+    }
+    fn set_fusion_score(&mut self, score: f32) {
+        self.score = score;
+    }
+    fn set_fusion_source(&mut self) {
+        self.source = "rrf".to_string();
+    }
+    fn fusion_text(&self) -> &str {
+        &self.title
+    }
 }
 
-/// MMR 多样化（向量面语义去重：λ*相关性 - (1-λ)*与已选集的最大相似度）。
-/// 相似度按 hit 间的语义重叠近似——本面以 BM25 词面重叠作代理（向量化两两
-/// 相似属 Phase 8 批规模面；代理在 limit<=50 下成本可忽略）。
+/// RRF 融合（R2 6.2：score = Σ 1/(k + rank)，k=60；跨通道 rank 并归）。
+pub fn rrf_fuse(channels: &[Vec<SearchHit>], limit: u32) -> Vec<SearchHit> {
+    retrieval_fusion::reciprocal_rank_fusion(channels, limit as usize, RRF_K)
+}
+
+/// MMR 多样化（输入应为归一化相关分；默认使用词面 Jaccard 相似度）。
 pub fn mmr_diversify(hits: &[SearchHit], lambda: f32, limit: u32) -> Vec<SearchHit> {
-    if hits.len() <= 1 {
-        return hits.to_vec();
-    }
-    let tokens = |s: &str| -> std::collections::HashSet<String> {
-        s.split_whitespace().map(|w| w.to_lowercase()).collect()
-    };
-    let token_sets: Vec<std::collections::HashSet<String>> =
-        hits.iter().map(|h| tokens(&h.title)).collect();
-    let mut selected: Vec<usize> = Vec::new();
-    let mut candidates: Vec<usize> = (0..hits.len()).collect();
-    while selected.len() < limit as usize && !candidates.is_empty() {
-        let mut best: Option<(usize, f32)> = None;
-        for &cand in &candidates {
-            let rel = hits[cand].score;
-            let max_sim = selected
-                .iter()
-                .map(|&s| {
-                    let inter = token_sets[cand].intersection(&token_sets[s]).count();
-                    let union = token_sets[cand].union(&token_sets[s]).count().max(1);
-                    inter as f32 / union as f32
-                })
-                .fold(0.0_f32, f32::max);
-            let mmr = lambda * rel - (1.0 - lambda) * max_sim;
-            if best.map(|(_, b)| mmr > b).unwrap_or(true) {
-                best = Some((cand, mmr));
-            }
-        }
-        match best {
-            Some((idx, _)) => {
-                selected.push(idx);
-                candidates.retain(|&c| c != idx);
-            }
-            None => break,
-        }
-    }
-    selected.into_iter().map(|i| hits[i].clone()).collect()
+    retrieval_fusion::maximal_marginal_relevance(hits, lambda, limit as usize)
 }
 
 /// 混合检索入口（BM25 + 向量 → RRF；R2 6.2 流程面）。

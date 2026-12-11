@@ -580,10 +580,7 @@ impl RegistryEntry {
     pub fn is_exposed(&self) -> bool {
         self.lifecycle == Lifecycle::Enabled
             && self.governance == Governance::Active
-            && matches!(
-                self.rollout_stage,
-                RolloutStage::On | RolloutStage::Canary
-            )
+            && matches!(self.rollout_stage, RolloutStage::On | RolloutStage::Canary)
     }
 
     /// 扩展字段的键值对（写 `registry_entry_ext` 用）。
