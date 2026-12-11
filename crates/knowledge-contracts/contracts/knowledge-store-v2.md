@@ -46,3 +46,17 @@ legacy `knowledge_contracts::knowledge_store::KnowledgeStore` v1 保留原样，
   4. 去掉 `lock_card_v2_tx` 的 `FOR UPDATE` → 并发写覆盖用例红（断言「并发写被覆盖」）。
 
   第 4 条特别说明：单纯观察「UPDATE 是否等锁」没有判别力（不带 `FOR UPDATE` 的 UPDATE 自己也会等写锁）；真正的判别点是**读发生在锁内还是锁外**——锁外读会基于旧值整行回写，覆盖掉并发写者已提交的字段。
+
+## 存储中立 conformance suite（2026-12-11）
+
+判据此前只写在 PG 测试里，于是「再加一个实现」没有机器可读的验收面。现已抽出：
+
+- 判据本体：`knowledge_contracts::store_conformance`（`crates/knowledge-contracts/src/store_conformance.rs`），只依赖本 crate 的 trait，任何实现三行接入：`let results = store_conformance::run_all(&store, &ws_a, &ws_b);`
+- 十条判据：`case_create_then_get`、`case_cross_workspace_get_is_not_found`、`case_cross_workspace_update_is_rejected`、`case_cross_workspace_delete_is_rejected`、`case_delete_is_scoped_and_observable`、`case_list_is_workspace_scoped`、`case_list_pagination_is_stable`、`case_update_validates_merged_record`、`case_deprecate_is_idempotent`、`case_create_rejects_invalid_draft`。
+- 每条都带正向控制（同 workspace 写后自读 / 合法草稿必须被接受），防「全拒也是绿」。`case_*_delete_*` 验的是 `deprecate` 生命周期（本契约无物理删除），不是 SQL `DELETE`。
+
+第二个存储实现：`knowledge_orchestrator::SqliteKnowledgeStoreV2`（`crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs`），表在 `migrations/045_knowledge_store_v2.sql`（`knowledge_card_v2` + `knowledge_card_v2_review_log`，列名与 CHECK 词表逐字对齐 PG `knowledge_cards`）。差异只在方言与事务原语：`database::Pool` 的 `BEGIN IMMEDIATE`，契约错误一律回滚（被拒的跨 workspace `update` 必须零副作用）。**没有 `deleted_at`**：软删除的单一真相是 `review_status`，不再造第二套标记。
+
+跑法：`cargo test -p knowledge-orchestrator --test knowledge_store_v2_conformance_sqlite`（两个用例：真实现全绿 + `BadStore` 变异负控）。
+
+判别力负控（存储中立，随 suite 自带）：`BadStore` 把 `get/list/update/deprecate` 的入参 workspace 一律改写成固定 workspace，`run_all` 必须红且点名 `case_cross_workspace_get_is_not_found`。没有这条，suite 全绿只证明「判据什么都没查」。

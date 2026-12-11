@@ -162,8 +162,9 @@ fn p4_1_migrate_twice_no_diff_on_dev_copy() {
             (42, "_api_key_expires".to_string()),
             (43, "_workflow_run_lease".to_string()),
             (44, "_knowledge_source_fts".to_string()),
+            (45, "_knowledge_store_v2".to_string()),
         ],
-        "first run must apply exactly 001..043"
+        "first run must apply exactly 001..LATEST"
     );
 
     let dump1 = schema_dump(&pool);

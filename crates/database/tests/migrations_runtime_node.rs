@@ -74,13 +74,13 @@ fn p2_4a_migrate_twice_no_diff_on_memory() {
 
     let pool = open_memory_pool();
 
-    // 第一次：全链 001..041 落地，链尾 041_resource_scope（007/008 落于链中段）。
+    // 第一次：全链 001..045 落地，链尾 045_knowledge_store_v2（007/008 落于链中段）。
     let first = migrate(&pool, &dir).unwrap();
     let last = first.last().expect("at least one migration applied");
     assert_eq!(
         (last.version, last.name.as_str()),
-        (44, "_knowledge_source_fts"),
-        "first run must land the current chain tail (044 knowledge source fts)"
+        (45, "_knowledge_store_v2"),
+        "first run must land the current chain tail (045 knowledge store v2 sqlite)"
     );
     assert_eq!(
         last.version as i64,

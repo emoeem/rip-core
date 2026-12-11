@@ -17,6 +17,7 @@ pub mod embed_worker;
 pub mod gov_worker;
 pub mod ingestion_adapter;
 pub mod knowledge_store_v2_adapter;
+pub mod knowledge_store_v2_sqlite;
 pub mod parser;
 pub mod retrieval_adapter;
 pub mod run_manifest;
@@ -24,3 +25,4 @@ pub mod search;
 
 pub use ingestion_adapter::PostgresIngestionEngine;
 pub use knowledge_store_v2_adapter::PostgresKnowledgeStoreV2;
+pub use knowledge_store_v2_sqlite::SqliteKnowledgeStoreV2;

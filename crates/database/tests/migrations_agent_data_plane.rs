@@ -95,11 +95,12 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
     let last = first.last().expect("at least one migration applied");
     // 链尾断言：**同时**钉版本号与名字。只钉号会让「同号换脚本」溜过去；
     // 只钉名会让「追加新迁移但忘了改这里」变成静默绿。两条都要。
-    // 044 = knowledge_source_entry FTS 预筛索引（R8 3.24s 缺口）。
+    // 044 = knowledge_source_entry FTS 预筛索引（R8 3.24s 缺口）；
+    // 045 = KnowledgeStoreV2 的 SQLite 落地表（B3：conformance 的第二存储）。
     assert_eq!(
         (last.version, last.name.as_str()),
-        (44, "_knowledge_source_fts"),
-        "chain tail 变了就更新这里（039 memory plane / 040 context fold / 041 resource scope / 042 api key expires / 043 workflow run lease / 044 knowledge source fts）"
+        (45, "_knowledge_store_v2"),
+        "chain tail 变了就更新这里（039 memory plane / 040 context fold / 041 resource scope / 042 api key expires / 043 workflow run lease / 044 knowledge source fts / 045 knowledge store v2 sqlite）"
     );
     assert_eq!(
         last.version as i64,
