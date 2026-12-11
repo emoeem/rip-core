@@ -7,6 +7,10 @@ rust-version.workspace = true
 authors.workspace = true
 description = "Phase 4 Context Broker（计划 §14:786-794 / CONTEXT-BROKER-DESIGN）：P4-1 落预算策略七分项（policy）、token 估算器（estimate）与错误类型（error）骨架，并 re-export domain::context 词表；intent/source/assemble/manifest/cache 面按 PHASE4-DESIGN §6 批次表在 P4-2 到 P4-5 逐批落位"
 
+[[bin]]
+name = "rp-context-econ"
+path = "src/bin/rp-context-econ.rs"
+
 [dependencies]
 # 依赖面（PHASE4-DESIGN §5.1 总则 4：预计零新增第三方 → P4-2 增量评估后加
 # toml 一项：规则包 rules.toml 结构化解析用，维护活跃的成熟实现，按复用优先

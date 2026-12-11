@@ -236,8 +236,8 @@ jobs:
           python3 scripts/f2_contract_check.py fields
           python3 scripts/f2_contract_check.py ownership
 
-      - name: 上下文折叠经济学工具自证（P11）
-        run: python3 -I scripts/context_econ.py --self-test
+      - name: 上下文折叠经济学工具自证（P11，Rust 实现）
+        run: cargo run --quiet -p context-broker --bin rp-context-econ -- --self-test
 
       - name: 大文件治理基线工具回归（E9.1）
         run: python3 scripts/tests/test_file_size_audit.py

@@ -201,7 +201,7 @@ pub fn fold_status(&self, ws: &WorkspaceId, manifest_id: &str) -> Result<FoldSta
 | **P1** | `memory-plane` 骨架：三源 + SQLite provider + 幂等写入 + revision | `cargo test -p memory-plane` | 8 例：runtime 常驻注入受硬上限、documents 检索命中、space 按需、重复写幂等（同 sha 不新增行）、同 subject 双版本共存、revision 全量可回读、跨 ws 不可见、写回执带 space+revision |
 | **P2** | `Strategy`：layered / general / light-ceiling + 预算拆分 | `cargo test -p context-broker --test strategy_compose` | 策略切换不搬数据（同一 space 在三策略下均可达）；light-ceiling 超限时按 tier 降级且 `budget_report` 可解释；layered 与 general 的选择差异有结构化 reason |
 | **P3** | `fold` 四方法 + 账本 + 经济学 | `cargo test -p context-broker --test fold_ledger` | `compress` 后 `search_context` 能命中摘要里的 fact；`decompress` 逐字节还原；`saved/repay/breakeven` 数字与构造输入一致；`facts` 为空被拒；小于 `min_fold_tokens` 被拒 |
-| **P4** | 接入：工具输出（`tool-engine` Artifact 投影）与知识证据（`resource-engine`）走 fold 首选路径；指标导出 | `cargo test -p tool-engine --test artifact_fold`；`scripts/context_econ.py --manifest <id>` | 长输出折叠后 `TurnView` token 下降且 facts 保留；econ 脚本打印 saved/repay/hit_rate |
+| **P4** | 接入：工具输出（`tool-engine` Artifact 投影）与知识证据（`resource-engine`）走 fold 首选路径；指标导出 | `cargo test -p tool-engine --test artifact_fold`；`rp-context-econ --db <sqlite> --json` | 长输出折叠后 `TurnView` token 下降且 facts 保留；econ 脚本打印 saved/repay/hit_rate |
 | **P5** | E10 收口：把 R3/B2 的状态从「部分」改「通过」并留证 | `docs/phase10/PRODUCTION-READINESS-MATRIX.md` 更新 + `cargo test -p context-broker --test workspace_isolation` | 矩阵里 R3 有实跑证据与命令；跨 ws 负向用例在同一次运行里红转绿 |
 
 ---
@@ -293,12 +293,18 @@ pub fn fold_status(&self, ws: &WorkspaceId, manifest_id: &str) -> Result<FoldSta
 
 ### 9.5 P4 经济学可复算 — 已完成
 
-- `scripts/context_econ.py`（stdlib only，`python3 -I` 可跑）：读 `context_fold` +
+- `crates/context-broker/src/bin/rp-context-econ.rs`（**Rust 实现**，2026-12-11 由
+  Python 版改写：仓库里唯一要长期跟随 schema 变化的运维小工具，写成 Python 就得
+  在两处维护「`context_fold` 有哪些列」；Rust 版直接走 `database::Pool` 只读打开，
+  列名跟迁移走。原 `scripts/context_econ.py` 已删除，不留两套实现）：读 `context_fold` +
   `context_fold_restore`，输出 saved / repay / restored_cost / net_saved /
   breakeven / per-manifest 明细；`--json` 给机器读；`--self-test` 用
   `migrations/040_context_fold.sql` 建临时库自证算术（7 项断言）。
-- 只读纪律：`sqlite3` 用 `mode=ro` 打开；脚本不改库、不建表（self-test 除外，建的是
-  临时目录里的库）。
+- 只读纪律：`PoolConfig{readonly:true}` 打开；不建表、不改库（`--self-test` 用内存库 +
+  真实 `migrations/` 全链迁移，跑完即弃）。
+- 判据：`cargo run -p context-broker --bin rp-context-econ -- --self-test` →
+  `self-test ok: folds, saved, repay, restored_cost, net_saved, breakeven, manifest_folds`；
+  对 `migrations/platform-dryrun.db` 实跑输出 `no folds recorded`。
 
 ### 9.6 未做的部分（明确列出，不假装）
 

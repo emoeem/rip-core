@@ -19,7 +19,8 @@
     `Broker::assemble_with_strategy`（默认入口等价 `Relevance`，历史行为不变）。
   - `context-broker::fold`：折叠账本 `compress / decompress / search_context / status`，
     `FoldSummary.facts[]` 保真清单是硬门；迁移 `040_context_fold.sql`。
-  - `scripts/context_econ.py`：折叠经济学只读报表（`--self-test` 自证算术）。
+  - `rp-context-econ`（`crates/context-broker/src/bin/rp-context-econ.rs`）：折叠经济学
+    只读报表，Rust 实现（取代先前的 Python 版），`--self-test` 用内存库 + 真实迁移自证算术。
 - `docs/phase10/SUPPORT-AND-UNSUPPORTED.md`：已验证平台、明确不支持的项、版本承诺。
 - CI `python-workers` job 新增「架构检查器实跑」与「折叠经济学自证」两步。
 

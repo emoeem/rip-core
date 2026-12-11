@@ -150,7 +150,7 @@ $ git status --short
 | P11-2 | 记忆三层（Runtime / Documents / Space） | 通过 | 新 crate `crates/memory-plane`；`cargo test -p memory-plane --offline` 8 passed；`cargo clippy -p memory-plane --all-targets -- -D warnings` 干净；`migrations/039_memory_plane.sql` 四表全带 `workspace_id` | 没有接到装配面（尚未在 `assemble_with_strategy` 里消费 memory 预算段）；`memory_history` 预算项仍是 0 |
 | P11-3 | 折叠账本（compress / decompress / search_context / status） | 通过 | `migrations/040_context_fold.sql`；`crates/context-broker/tests/fold_ledger.rs` 8 passed；保真清单为空/无行号 path/区间过小/无收益四类请求均被拒 | 自动触发阈值未定（缺真实长会话数据）；`facts` 的机器校验只有「非空 + path 带行号」两条，语义完整性靠人工 |
 | P11-4 | 选择策略可换 | 通过 | `crates/context-broker/src/strategy.rs` + `tests/strategy_order.rs` 6 passed + `tests/strategy_assemble.rs` 2 passed（同一候选集装填序真的翻转；默认入口与显式 Relevance 的 `selection_hash` 相等） | 策略只影响排序，不影响参与形态（降级链仍是设计稿 §5.3 固定条款）；online 学习排序因 `tool_execution` 数据恒空不做 |
-| P11-5 | 折叠经济学可复算 | 通过 | `python3 -I scripts/context_econ.py --self-test` → `self-test ok: breakeven, folds, manifest_folds, net_saved, repay, restored_cost, saved`；对 `migrations/platform-dryrun.db` 实跑输出 `no folds recorded`（该库无 `context_fold`） | 只读报表；没有接进 CI 趋势图（需要长期数据） |
+| P11-5 | 折叠经济学可复算 | 通过 | `cargo run -q -p context-broker --bin rp-context-econ -- --self-test` → `self-test ok: folds, saved, repay, restored_cost, net_saved, breakeven, manifest_folds`（Rust 实现，取代 Python 版）；对 `migrations/platform-dryrun.db` 实跑输出 `no folds recorded`（该库无 `context_fold`） | 只读报表；没有接进 CI 趋势图（需要长期数据） |
 
 **本节对外的一条硬话**：P11-1 的隔离**不是类型层强制**——`assemble()` 仍留在
 `'default'` workspace，生产调用面必须走 `assemble_in(workspace, req)`。这条已经写进

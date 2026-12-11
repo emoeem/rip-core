@@ -1395,7 +1395,7 @@ cd /media/emo/code/pensting/rip-core && git push origin main
 - **P0 workspace 隔离**（`migrations/038_context_workspace_scope.sql` + `crates/context-broker/src/workspace.rs`）：三表加 `workspace_id`，读面 `manifest_in/items_in/expanded_tokens_in/ref_events_in` 全部 SQL 下推；`tests/workspace_isolation.rs` 5 passed。**偏差**：没给 `AssembleRequest` 加字段（21 处构造点），而是新增 `assemble_in(workspace, req)` 兼容入口 —— 隔离不是类型层强制，靠「生产面走 `_in` + SQL 过滤 + fail-closed」。
 - **P1 记忆三层**（新 crate `crates/memory-plane` + `migrations/039_memory_plane.sql`）：Runtime / Documents / Space 三源同一 `MemorySource` trait，写入按 `content_sha256` 幂等、revision 只追加；`cargo test -p memory-plane` 8 passed，clippy `-D warnings` 干净。
 - **P2 选择策略**（`crates/context-broker/src/strategy.rs`）：`Relevance` / `CheapestFirst`，`assemble_with_strategy` 接线，`assemble_in` 委托 `Relevance` 保证默认行为不变；`tests/strategy_order.rs` 6 + `tests/strategy_assemble.rs` 2 passed。
-- **P3 折叠账本 + P4 经济学**（`migrations/040_context_fold.sql` + `crates/context-broker/src/fold.rs` + `scripts/context_econ.py`）：`FoldSummary.facts[]` 保真清单是硬门（空 facts、无行号 path 直接拒），`compress/decompress/search_context/status` 四方法；`tests/fold_ledger.rs` 8 passed；`python3 -I scripts/context_econ.py --self-test` → `self-test ok: breakeven, folds, manifest_folds, net_saved, repay, restored_cost, saved`。
+- **P3 折叠账本 + P4 经济学**（`migrations/040_context_fold.sql` + `crates/context-broker/src/fold.rs` + `rp-context-econ` bin）：`FoldSummary.facts[]` 保真清单是硬门（空 facts、无行号 path 直接拒），`compress/decompress/search_context/status` 四方法；`tests/fold_ledger.rs` 8 passed；`cargo run -q -p context-broker --bin rp-context-econ -- --self-test` → `self-test ok: folds, saved, repay, restored_cost, net_saved, breakeven, manifest_folds`（**Rust 实现**，原 Python 版已删）。
 
 迁移链尾：`LATEST_MIGRATION_VERSION = 40`（039/040 同批落地）。矩阵增量见 `docs/phase10/PRODUCTION-READINESS-MATRIX.md` §8（P11-1..P11-5，与 §2 的 33 行不混算）。
 
@@ -1406,7 +1406,7 @@ cd /media/emo/code/pensting/rip-core && git push origin main
 - **C4（部分）**：`.github/workflows/ci.yml` 的 `python-workers` job 新增两步——
   「架构检查器实跑」（`arch_three_way_check` / `arch_dep_check` /
   `arch_domain_coupling_check` / `f2_contract_check fields|ownership`）与
-  「上下文折叠经济学工具自证」（`context_econ.py --self-test`）。本机等价实跑输出：
+  「上下文折叠经济学工具自证」（`cargo run -p context-broker --bin rp-context-econ -- --self-test`）。本机等价实跑输出：
   `RESULT: PASS, violations=0`（三分）、`packages=33 crate-edges=123 ... OK 依赖方向检查通过`、
   `violations=0 data_errors=0`（领域耦合）、`26/26` 归属覆盖、`self-test ok: breakeven, folds, ...`。
   YAML 用 `yaml.safe_load` 校验通过（21 steps）。
