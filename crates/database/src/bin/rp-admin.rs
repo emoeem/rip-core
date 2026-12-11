@@ -435,6 +435,60 @@ fn run(mode: Mode) -> Result<(), String> {
                 .map_err(|e| e.to_string())?
             );
         }
+        Mode::KeyUsage {
+            db,
+            caller_id,
+            grace_hours,
+        } => {
+            let pool = open_writable_migrated(&db)?;
+            // now / grace_until 由 SQLite 生成，避免为一个字符串格式引入日期库；
+            // 与 api_key 的时刻列同为 `YYYY-MM-DDTHH:MM:SSZ`（定长 UTC，字典序=时间序）。
+            let (now, grace_until): (String, String) = pool
+                .with_conn(|c| {
+                    c.query_row(
+                        // %f 是毫秒：`api_key` 的时刻列被 CHECK 约束钉成
+                        // `YYYY-MM-DDTHH:MM:SS.sssZ`，用不带毫秒的形态比较会与列值
+                        // 混排（`…55.123Z` 字典序小于 `…55Z`），边界一秒内判错。
+                        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now'), \
+                                strftime('%Y-%m-%dT%H:%M:%fZ','now', ?1)",
+                        [format!("+{grace_hours} hours")],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                })
+                .map_err(|e| format!("read clock: {e}"))?;
+            let report = database::usage_report(&pool, caller_id.as_deref(), &now, &grace_until)
+                .map_err(|e| format!("key-usage: {e}"))?;
+            if report.is_empty() {
+                println!("(no api_key rows)");
+                return Ok(());
+            }
+            println!(
+                "{:<28} {:>7} {:>6} {:>8} {:>8}  {:<20} {:<20}",
+                "caller",
+                "active",
+                "grace",
+                "expired",
+                "revoked",
+                "last active use",
+                "last revoked use"
+            );
+            for row in &report {
+                println!(
+                    "{:<28} {:>7} {:>6} {:>8} {:>8}  {:<20} {:<20}",
+                    row.caller_id,
+                    row.active,
+                    row.grace,
+                    row.expired,
+                    row.revoked,
+                    row.last_active_use.as_deref().unwrap_or("-"),
+                    row.last_revoked_use.as_deref().unwrap_or("-"),
+                );
+            }
+            println!(
+                "-- now={now} grace_until={grace_until}（宽限窗口 {grace_hours}h）\
+                 \n-- last revoked use 在轮换之后仍在更新 = 还有客户端在用旧凭据"
+            );
+        }
         Mode::KeyList {
             db,
             caller_id,

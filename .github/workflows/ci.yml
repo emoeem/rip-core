@@ -174,6 +174,11 @@ jobs:
           cargo fmt --manifest-path crates/report-contract/Cargo.toml -- --check
           cargo fmt --manifest-path crates/runner-contracts/Cargo.toml -- --check
 
+      - name: key 使用报表判据（E10 R5：轮换后旧 key 的可见性）
+        run: |
+          cargo build --offline -q -p database --bin rp-admin
+          python3 scripts/tests/test_key_usage_report.py
+
       - name: 升级/回滚演练（E10 D1：v41 → v42 → 恢复 → 签名回溯）
         run: |
           set -e

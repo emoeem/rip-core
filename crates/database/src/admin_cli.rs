@@ -80,6 +80,11 @@ pub enum Mode {
         /// 旧 key 宽限小时数（0 = 立即吊销；缺省 24）。
         grace_hours: u64,
     },
+    KeyUsage {
+        db: PathBuf,
+        caller_id: Option<String>,
+        grace_hours: u64,
+    },
     // MA-2（D6）caller 预算面四子命令（027 caller_budget 表唯一写入口）。
     BudgetSet {
         db: PathBuf,
@@ -113,6 +118,7 @@ pub fn usage() -> &'static str {
         rp-admin caller-list    --db PATH [--include-revoked]
         rp-admin key-gen        --db PATH --caller-id ID [--label LABEL]
         rp-admin key-list       --db PATH [--caller-id ID] [--include-revoked]
+rp-admin key-usage      --db PATH [--caller-id ID] [--grace-hours N]
         rp-admin key-revoke     --db PATH --key-hash HASH
         rp-admin key-rotate     --db PATH --caller-id ID [--label LABEL] [--grace-hours N]
 
@@ -125,6 +131,7 @@ caller-list    列 caller（默认只列在用；--include-revoked 含已停用�
 key-gen        生成 key：明文 rp1_<43 位 base64url> 仅在 JSON key 字段输出一次
                （库中仅存 sha256 hex，D2；先校验 caller 存在且未停用）
 key-list       列 key（只列 key_hash/label/时刻，永不回明文；默认只列在用）
+key-usage      按 caller 汇总 key 状态（active/grace/expired/revoked）与旧 key 最后使用时刻
 key-revoke     吊销 key（幂等：重复 revoke 非致命；key-revoke 后下一请求 401）
 budget-set     per-caller 预算面 upsert（MA-2 D2/D6；帽缺省 0 = 并行关/帽不限/
                沿用 LoopConfig；rate_window_ms 缺省 60000；先校验 caller 在用）
@@ -166,6 +173,7 @@ pub fn parse_from(argv: Vec<String>) -> Result<Mode, String> {
             | "caller-list"
             | "key-gen"
             | "key-list"
+            | "key-usage"
             | "key-revoke"
             | "key-rotate"
             | "budget-set"
@@ -174,7 +182,7 @@ pub fn parse_from(argv: Vec<String>) -> Result<Mode, String> {
             | "caller-revoke"
     ) {
         return Err(format!(
-            "unknown mode {mode}: expected backup|restore|verify-archive|drill-backup|migrate|reten-archive|caller-add|caller-list|key-gen|key-list|key-revoke|key-rotate|budget-set|budget-show|budget-clear|caller-revoke"
+            "unknown mode {mode}: expected backup|restore|verify-archive|drill-backup|migrate|reten-archive|caller-add|caller-list|key-gen|key-list|key-usage|key-revoke|key-rotate|budget-set|budget-show|budget-clear|caller-revoke"
         ));
     }
     let mut db: Option<PathBuf> = None;
@@ -357,6 +365,14 @@ pub fn parse_from(argv: Vec<String>) -> Result<Mode, String> {
                 db,
                 caller_id,
                 label,
+            })
+        }
+        "key-usage" => {
+            let db = db.ok_or("key-usage requires --db")?;
+            Ok(Mode::KeyUsage {
+                db,
+                caller_id,
+                grace_hours: grace_hours.unwrap_or(24),
             })
         }
         "key-list" => {

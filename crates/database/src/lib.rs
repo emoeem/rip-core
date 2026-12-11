@@ -16,6 +16,7 @@ pub mod backup;
 pub mod error;
 pub mod hash;
 pub mod jsonschema_lite;
+pub mod key_usage;
 pub mod migrate;
 pub mod pool;
 pub mod resource_scope;
@@ -27,6 +28,7 @@ pub use backup::{
 };
 pub use error::{DbError, DbResult};
 pub use hash::sha256_hex;
+pub use key_usage::{classify, usage_report, CallerUsage, KeyState, KeyUsageRow};
 pub use migrate::{discover_migrations, migrate, AppliedMigration, Migration};
 pub use pool::{DbPath, Pool, PoolConfig, PooledConn};
 pub use retention::{
