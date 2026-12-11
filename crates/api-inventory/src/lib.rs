@@ -13,12 +13,16 @@
 //! 兼容口径：输出必须与 `scripts/api_inventory.py` / `scripts/public_api_snapshot.py`
 //! 逐字节一致（`tests/parity.rs` 真跑两侧比对）。改动渲染逻辑一定先跑它。
 
+pub mod api_break;
 pub mod inventory;
 pub mod platform;
 pub mod snapshot;
 pub mod stability;
 pub mod toml_min;
 
+pub use api_break::{
+    detect_breaks, detect_breaks_scoped, detect_breaks_with, BreakFinding, BreakKind, BreakScope,
+};
 pub use inventory::{collect, render_json, render_markdown, render_table, CrateInfo, Inventory};
 pub use platform::{Baseline, Drift, Hit, PlatformReport};
 pub use snapshot::{build, check, CheckOutcome, DEFAULT_CRATES};

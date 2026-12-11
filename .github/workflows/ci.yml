@@ -352,6 +352,16 @@ jobs:
           # 免得「内部专有」这句话永远无法被机器核对。
           cargo run --offline -q -p api-inventory --bin rp-api -- inventory --require-license | tail -1
 
+      - name: 语义级 API 破坏检测（A3：升 stable 的前置）
+        run: |
+          set -e
+          # `snapshot --check` 只能看见「文本变了」，看不见「变坏在哪」。这一步
+          # 把破坏分六类判红：删除 / 改签名 / 非穷尽枚举加变体 / 加 pub 字段 /
+          # 加 trait 方法 / 可见性收窄。只对声明 beta|stable 的 crate 报。
+          # exit 1 = 有破坏（BREAK_EXIT=1），CI 直接红。
+          cargo run --offline -q -p api-inventory --bin rp-api -- api-breaks \
+            --baseline docs/api/public-api-baseline.txt
+
       - name: 稳定性分级门禁（A3：声明 beta/stable 必须有签名基线绊线）
         run: |
           set -e

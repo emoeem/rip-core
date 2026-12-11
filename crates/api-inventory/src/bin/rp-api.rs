@@ -11,15 +11,19 @@
 //! rp-api platform --markdown docs/api/PLATFORM-MATRIX.md
 //! rp-api platform --write docs/api/platform-matrix.json      # 重写基线（需评审）
 //! rp-api platform --check docs/api/platform-matrix.json      # 漂移 exit 1
+//! rp-api api-breaks --baseline docs/api/public-api-baseline.txt          # 语义级破坏 exit 1
+//! rp-api api-breaks --baseline B.txt --current C.txt --json              # 机器可读
 //! ```
 //!
-//! 退出码：0 = 一致/写入成功；1 = 公共面漂移；2 = 基线缺失或参数错误。
+//! 退出码：0 = 一致/写入成功；1 = 公共面漂移或语义级破坏；2 = 基线缺失或参数错误。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use api_inventory::platform;
 use api_inventory::snapshot::{declaration_lines, DEFAULT_CRATES};
+use api_inventory::{api_break, BreakScope};
 use api_inventory::{build, check, collect, render_json, render_markdown, render_table};
 
 const USAGE: &str = "\
@@ -27,6 +31,7 @@ usage: rp-api inventory [--json PATH] [--markdown PATH] [--root DIR]
        rp-api inventory [--json PATH] [--markdown PATH] [--require-license]
        rp-api snapshot  [--write PATH | --check PATH] [--all] [--root DIR]
        rp-api platform  [--write PATH | --check PATH] [--markdown PATH] [--root DIR]
+       rp-api api-breaks --baseline PATH [--current PATH] [--json] [--all-crates] [--root DIR]
 
 inventory  逐 crate 公共面清单（public items / features / 依赖 / MSRV / stability）
 stability   A3 稳定性分级：声明 beta/stable 必须有签名基线覆盖（--check 判红）
@@ -35,6 +40,9 @@ snapshot   公共 API 签名基线：把每个 pub 声明折成一行后比对
 stability   A3 稳定性分级：--markdown 出人读表、--check 判红（exit 1）
 platform   A3 平台矩阵：扫 crates/*/{src,tests} 的 cfg 平台条件，--write 写基线、--check 比对
            --markdown 出人读表、--json 出机器可读（含行号）
+api-breaks A3 语义级 API 破坏：比对两份基线，分六类判红（删除/改签名/加变体/
+           加字段/加 trait 方法/可见性收窄）。--current 缺省 = 现场重新 snapshot。
+           只对声明 beta/stable 的 crate 报；--all-crates 看全集。exit 1 = 有破坏
 --require-license inventory 时缺 license 的 crate 即红（A3 门禁）
 --root DIR 仓库根（缺省为当前目录向上找带 [workspace] 的 Cargo.toml）
 
@@ -74,6 +82,11 @@ fn main() -> ExitCode {
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
+    }
+    // `api-breaks` 有自己的旗标语义（这里的 `--json` 是布尔开关，不是输出路径），
+    // 所以单独解析，不进下面那张共享的「PATH 型旗标」表。
+    if args[0] == "api-breaks" {
+        return run_api_breaks(&args[1..]);
     }
     let mut root_arg: Option<String> = None;
     let mut json_out: Option<String> = None;
@@ -307,6 +320,137 @@ fn main() -> ExitCode {
 
 /// `platform` 子命令：A3 平台矩阵。单独成函数是因为它**不需要 inventory**
 /// （全量 inventory 要遍历 40 个 crate、约 20 秒；平台矩阵只扫 `cfg` 行）。
+fn run_api_breaks(args: &[String]) -> ExitCode {
+    let mut baseline: Option<String> = None;
+    let mut current: Option<String> = None;
+    let mut root_arg: Option<String> = None;
+    let mut json = false;
+    let mut all_crates = false;
+    let mut idx = 0;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--baseline" => {
+                idx += 1;
+                match args.get(idx) {
+                    Some(v) => baseline = Some(v.clone()),
+                    None => {
+                        eprintln!("error: --baseline requires a path");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            "--current" => {
+                idx += 1;
+                match args.get(idx) {
+                    Some(v) => current = Some(v.clone()),
+                    None => {
+                        eprintln!("error: --current requires a path");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            "--root" => {
+                idx += 1;
+                root_arg = args.get(idx).cloned();
+            }
+            "--json" => json = true,
+            "--all-crates" => all_crates = true,
+            other => {
+                eprintln!("error: unknown argument {other:?}");
+                eprint!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+        idx += 1;
+    }
+    let Some(baseline_path) = baseline else {
+        eprintln!("error: api-breaks requires --baseline PATH");
+        eprint!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let root = repo_root(root_arg.as_deref());
+    let baseline_text = match std::fs::read_to_string(resolve(&root, &baseline_path)) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error: baseline {baseline_path} missing or unreadable: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    // 现场分级的权威来源是 Cargo.toml，不是基线头：基线可能是分级功能上线
+    // 前生成的（没有 stability= 键），只看头会把 beta 包当实验性放过。
+    let inv = collect(&root);
+    let stability: BTreeMap<String, String> = inv
+        .crates
+        .iter()
+        .map(|c| (c.name.clone(), c.stability.clone()))
+        .collect();
+    // `--current` 缺省时复用 `snapshot` 的同一个 build()，不重造一遍扫描。
+    let (current_text, source) = match current {
+        Some(ref path) => match std::fs::read_to_string(resolve(&root, path)) {
+            Ok(t) => (t, path.clone()),
+            Err(e) => {
+                eprintln!("error: current {path} missing or unreadable: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        None => {
+            let wanted: Vec<&str> = inv.crates.iter().map(|c| c.name.as_str()).collect();
+            let covered: Vec<&str> = api_inventory::DEFAULT_CRATES
+                .iter()
+                .copied()
+                .filter(|n| wanted.contains(n))
+                .collect();
+            (build(&root, &inv, &covered), "live snapshot".to_string())
+        }
+    };
+    let scope = if all_crates {
+        BreakScope::AllCrates
+    } else {
+        BreakScope::FrozenOnly
+    };
+    let findings =
+        api_break::detect_breaks_scoped(&baseline_text, &current_text, scope, Some(&stability));
+    if json {
+        let breaks: Vec<serde_json::Value> = findings
+            .iter()
+            .map(|f| {
+                serde_json::json!({
+                    "code": f.kind.code(),
+                    "kind": format!("{:?}", f.kind),
+                    "crate": f.crate_name,
+                    "item": f.item,
+                    "detail": f.detail,
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({ "breaks": breaks, "count": findings.len() });
+        match serde_json::to_string_pretty(&payload) {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("error: cannot serialize breaks: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    } else if findings.is_empty() {
+        println!(
+            "api-breaks OK（{} 个冻结 crate 无破坏，current = {source}）",
+            inv.crates
+                .iter()
+                .filter(|c| matches!(c.stability.as_str(), "beta" | "stable"))
+                .count()
+        );
+    } else {
+        for f in &findings {
+            println!("{} {} — {}", f.kind.code(), f.item, f.detail);
+        }
+    }
+    if findings.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn run_platform(
     root: &Path,
     md_out: Option<&str>,
