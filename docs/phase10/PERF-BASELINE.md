@@ -7,6 +7,22 @@
 
 ROADMAP §11.5 风险 4 原文：性能测试的基线缺失，当前无性能数据积累，P10-4 以「不回归」为门（对照 Phase 4 装配耗时、Phase 2 派发延迟的既有记录），不设绝对指标。本批实测核对：docs/phase4 与 docs/phase2 全部验收文档中均无耗时/延迟的绝对数字记录（grep「耗时|elapsed|latency|延迟」零命中既有数值），所谓「既有记录」只有口径没有数字。因此本批以 autoresearch 计量闭环落首版基线：本文档的数值即后续批次的不回归对照基准。
 
+## 一点五、尾部延迟（p95/p99）在哪
+
+中位数只说明常态，说明不了「超时预算该给多少」。两个基准现在都支持 `BENCH_ITERS`
+与 `PERCENTILE` 行，`scripts/perf_percentiles.sh [ITERS]` 会把 p50/p95/p99 采下来
+写进 `docs/phase10/PERF-PERCENTILES.md`（含机器上下文与读法说明）。
+
+2026-12-11 实测（n=200，debug profile）：
+
+```text
+PERCENTILE assemble_ms n=200 p50=1.059 p95=1.826 p99=2.044
+PERCENTILE dispatch_ms n=200 p50=0.123 p95=0.254 p99=0.406
+```
+
+注意这三条边界：debug profile 下的尾部**不能**直接当 SLA；n=200 时 p99 只有约
+1/200 的分辨率；告警阈值必须用 release profile 重跑后再定，本文档不给推测阈值。
+
 ## 二、计量口径（数字必须可复现）
 
 | 项 | 值 |

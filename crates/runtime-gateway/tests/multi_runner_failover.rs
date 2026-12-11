@@ -382,7 +382,7 @@ fn set_primary_reorders_failover_priority() {
 #[ignore]
 fn bench_dispatch_latency() {
     let (gateway, _engine, _pool, _vm_probe, _host_probe) = two_runner_env();
-    let iterations = 30;
+    let iterations = bench_iterations(30);
     let mut samples_ms: Vec<f64> = Vec::with_capacity(iterations);
     for i in 0..iterations {
         let run_id = format!("rn-p103-bench-{i}");
@@ -398,10 +398,31 @@ fn bench_dispatch_latency() {
     samples_ms.sort_by(|a, b| a.partial_cmp(b).expect("finite floats"));
     let median = samples_ms[samples_ms.len() / 2];
     println!("METRIC dispatch_ms={median:.3}");
+    let p95 = percentile_ms(&samples_ms, 0.95);
+    let p99 = percentile_ms(&samples_ms, 0.99);
+    println!("PERCENTILE dispatch_ms n={iterations} p50={median:.3} p95={p95:.3} p99={p99:.3}");
     println!(
         "bench_dispatch_latency: n={} median_ms={median:.3} min_ms={:.3} max_ms={:.3}",
         iterations,
         samples_ms[0],
         samples_ms[iterations - 1]
     );
+}
+
+/// 采样迭代数：`BENCH_ITERS` 覆盖（缺省 30），上限 5000 防跑飞。
+fn bench_iterations(default: usize) -> usize {
+    std::env::var("BENCH_ITERS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<usize>().ok())
+        .filter(|n| (1..=5000).contains(n))
+        .unwrap_or(default)
+}
+
+/// 最近秩百分位（输入必须已升序）。`p` 取 0.0..=1.0。
+fn percentile_ms(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let rank = (p * sorted.len() as f64).ceil() as usize;
+    sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
 }

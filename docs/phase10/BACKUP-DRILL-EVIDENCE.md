@@ -87,3 +87,28 @@ integrity ok · tables_after_restore 87 · fault_bytes 2752 · ok true
 | PG 侧备份恢复 | 未验证 | 本机 PG 不可用，见支持矩阵 |
 
 这几行同时写进了 `docs/phase10/SUPPORT-AND-UNSUPPORTED.md` 的「未验证」清单。
+
+## 5. 2026-12-11 复跑：`apps/server/selftest_offsite_backup.sh`（本地 vault 模式）
+
+这条脚本是备份链的**端到端**自验，不是单元测试：一次性源库播种 → `rp-admin backup`
+（在线快照 + manifest 逐成员 sha256）→ `verify-archive` → rsync 到 vault 并
+`sha256sum -c` 对账 → `restore` 到副本后行数对账 → `reten-archive` 保留策略实跑 →
+生产 `migrations/platform*.db` 指纹零写一致。
+
+```text
+[PASS] 源库 caller 行数
+[PASS] backup exit 0
+[PASS] verify-archive exit 0
+[PASS] vault rsync exit 0
+[PASS] 异地副本 sha256 对账
+[PASS] restore exit 0
+[PASS] 恢复副本 caller 行数对账
+[PASS] reten-archive exit 0
+[PASS] migrations/platform*.db 指纹零写一致
+== 自验汇总: PASS=9 FAIL=0
+```
+
+上表 §4 里「异地副本 / RPO 实测」这一行**仍然成立**：缺省模式用的是本机 vault 目录
+（`mktemp -d` 下的 `vault/`），证明的是「复制 + 校验 + 恢复」这条流水线的判据，
+不是「跨主机」这件事。真异地要 `--offsite [OFFSITE_HOST:PATH]`，那一步需要一个
+能 `ssh -o BatchMode=yes` 的远端主机。
