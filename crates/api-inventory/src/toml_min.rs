@@ -24,6 +24,12 @@ pub struct ManifestMeta {
     pub features: BTreeMap<String, String>,
     /// `[dependencies]` 段声明的运行时依赖键（保序、允许重复）。
     pub dependencies: Vec<String>,
+    /// `[package.metadata.rip]` 段（A3 稳定性分级等仓库自有声明）。
+    ///
+    /// 为什么不用顶层 `[package] stability`：那是未知键，`cargo publish`
+    /// 的清单校验与下游再解析都不认它；`package.metadata.<x>` 是官方留给
+    /// 下游的扩展位，语义明确且不会被工具链误读。
+    pub metadata_rip: std::collections::BTreeMap<String, String>,
 }
 
 impl ManifestMeta {
@@ -88,6 +94,9 @@ pub fn parse_toml_min_str(text: &str) -> ManifestMeta {
             }
         } else if section == "features" {
             meta.features.insert(key, value.to_string());
+        } else if section == "package.metadata.rip" {
+            meta.metadata_rip
+                .insert(key, strip_quotes(value).to_string());
         } else if in_deps && section == "dependencies" {
             meta.dependencies.push(key);
         }

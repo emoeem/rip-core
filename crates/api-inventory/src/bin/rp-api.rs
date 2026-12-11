@@ -29,8 +29,10 @@ usage: rp-api inventory [--json PATH] [--markdown PATH] [--root DIR]
        rp-api platform  [--write PATH | --check PATH] [--markdown PATH] [--root DIR]
 
 inventory  逐 crate 公共面清单（public items / features / 依赖 / MSRV / stability）
+stability   A3 稳定性分级：声明 beta/stable 必须有签名基线覆盖（--check 判红）
 snapshot   公共 API 签名基线：把每个 pub 声明折成一行后比对
            --write 写基线；--check 比对（漂移 exit 1）；--all 覆盖全仓 crate
+stability   A3 稳定性分级：--markdown 出人读表、--check 判红（exit 1）
 platform   A3 平台矩阵：扫 crates/*/{src,tests} 的 cfg 平台条件，--write 写基线、--check 比对
            --markdown 出人读表、--json 出机器可读（含行号）
 --require-license inventory 时缺 license 的 crate 即红（A3 门禁）
@@ -129,6 +131,66 @@ fn main() -> ExitCode {
     let inv = collect(&root);
 
     match args[0].as_str() {
+        "stability" => {
+            // A3：分级是承诺，不是备注。`beta`/`stable` 必须背面有签名基线绊线。
+            let text = api_inventory::stability::render_markdown(&inv);
+            if let Some(ref path) = md_out {
+                let target = resolve(&root, path);
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::write(&target, &text).is_err() {
+                    eprintln!("error: cannot write {path}");
+                    return ExitCode::from(2);
+                }
+                println!("wrote {path}");
+            } else if check_path.is_none() {
+                print!("{text}");
+            }
+            if let Some(ref path) = check_path {
+                // `--check PATH` 同时管两件事：①分级声明自洽；②已提交的
+                // 文档与本次生成逐字节一致（同源守卫）。后者让「手改
+                // Markdown 不重跑生成器」在本地就能红，不必等 CI 的 diff。
+                let target = resolve(&root, path);
+                if target.is_file() {
+                    match std::fs::read(&target) {
+                        Ok(bytes) => {
+                            let on_disk = String::from_utf8_lossy(&bytes).into_owned();
+                            if on_disk != text {
+                                eprintln!(
+                                    "error: {path} 与生成器输出不一致（文档在撒谎，重跑 --markdown 覆盖）"
+                                );
+                                return ExitCode::from(1);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("error: cannot read {path}: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                }
+                let findings = api_inventory::stability::audit(&inv);
+                if findings.is_empty() {
+                    println!(
+                        "stability OK（{} 个 crate 声明自洽）",
+                        inv.crates
+                            .iter()
+                            .filter(|c| c.stability != "experimental")
+                            .count()
+                    );
+                    return ExitCode::SUCCESS;
+                }
+                for f in &findings {
+                    eprintln!("{} {}: {}", f.code, f.crate_name, f.message);
+                }
+                eprintln!(
+                    "error: {} 条分级问题（beta/stable 必须有签名基线覆盖；stable 须 major>=1）",
+                    findings.len()
+                );
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
         "inventory" => {
             if let Some(ref path) = json_out {
                 let target = resolve(&root, path);

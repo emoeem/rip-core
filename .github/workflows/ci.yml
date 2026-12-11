@@ -352,6 +352,17 @@ jobs:
           # 免得「内部专有」这句话永远无法被机器核对。
           cargo run --offline -q -p api-inventory --bin rp-api -- inventory --require-license | tail -1
 
+      - name: 稳定性分级门禁（A3：声明 beta/stable 必须有签名基线绊线）
+        run: |
+          set -e
+          # 分级不是备注是承诺：写 `beta`/`stable` 却不在签名基线覆盖集里 =
+          # 承诺了却没有绊线（STABILITY_UNGUARDED）；0.x 写 `stable` 与 SemVer
+          # 自相矛盾（STABILITY_SEMVER_CONFLICT）；拼错级别直接红（UNKNOWN）。
+          cargo run --offline -q -p api-inventory --bin rp-api -- stability --check docs/api/STABILITY.md
+          # 文档与审计必须同源：手改 Markdown 而不重跑生成器 = 文档在撒谎。
+          cargo run --offline -q -p api-inventory --bin rp-api -- stability --markdown /tmp/STABILITY.md
+          diff -u docs/api/STABILITY.md /tmp/STABILITY.md
+
       - name: 平台矩阵基线检查（A3：新增 cfg 平台面即红）
         run: |
           set -e

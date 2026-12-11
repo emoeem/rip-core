@@ -8,3 +8,9 @@ description = "Database-agnostic reciprocal-rank fusion and maximal-marginal-rel
 publish = false
 
 [dependencies]
+
+# A3：面已冻结。`beta` 的意思是「破坏必须被绊线抓到」——绊线就是
+# `rp-api snapshot --check docs/api/public-api-baseline.txt`（本 crate 在
+# DEFAULT_CRATES 覆盖集里），CI 每次比对签名。要升 `stable` 需先到 1.0.0。
+[package.metadata.rip]
+stability = "beta"

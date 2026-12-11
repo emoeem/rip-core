@@ -224,10 +224,15 @@ pub fn scan_crate(manifest: &Path, root: &Path, inherited: &BTreeMap<String, Str
         msrv: rust_version,
         license: pkg.get("license").cloned().filter(|v| !v.is_empty()),
         publish: publish.clone().unwrap_or_else(|| "unset".to_string()),
-        stability: pkg
+        // A3：分级只从 `[package.metadata.rip] stability` 读。顶层
+        // `[package] stability` 是未知键（Cargo 会静默吞掉），从那里读等于
+        // 让一个拼错的键悄悄变成"我承诺稳定"——所以两个位置都不看，
+        // 只看官方扩展位。没写 = experimental（而不是"忘了写"被当成稳定）。
+        stability: meta
+            .metadata_rip
             .get("stability")
             .cloned()
-            .filter(|v| !v.is_empty())
+            .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| "experimental".to_string()),
         features,
         default_features,

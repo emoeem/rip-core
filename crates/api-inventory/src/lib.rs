@@ -16,6 +16,7 @@
 pub mod inventory;
 pub mod platform;
 pub mod snapshot;
+pub mod stability;
 pub mod toml_min;
 
 pub use inventory::{collect, render_json, render_markdown, render_table, CrateInfo, Inventory};

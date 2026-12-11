@@ -1,7 +1,7 @@
 {
   "schema": "rip-public-api-inventory/1",
-  "crate_count": 41,
-  "total_public_items": 3878,
+  "crate_count": 42,
+  "total_public_items": 3990,
   "crates": [
     {
       "name": "agent-engine",
@@ -256,11 +256,12 @@
         "serde_json"
       ],
       "dependency_count": 3,
-      "source_files": 5,
+      "source_files": 7,
       "public_items": {
         "const": [
           "src/inventory::KINDS",
-          "src/snapshot::DEFAULT_CRATES"
+          "src/snapshot::DEFAULT_CRATES",
+          "src/stability::LEVELS"
         ],
         "enum": [
           "src/snapshot::CheckOutcome"
@@ -275,12 +276,20 @@
           "src/inventory::scan_crate",
           "src/inventory::strip_comments",
           "src/inventory::to_value",
+          "src/platform::diff",
+          "src/platform::from_report",
+          "src/platform::is_clean",
+          "src/platform::load",
+          "src/platform::render_markdown",
+          "src/platform::scan",
           "src/snapshot::build",
           "src/snapshot::check",
           "src/snapshot::declaration_lines",
           "src/snapshot::normalize_declaration",
           "src/snapshot::parse_sections",
           "src/snapshot::snapshot_crate",
+          "src/stability::audit",
+          "src/stability::render_markdown",
           "src/toml_min::package",
           "src/toml_min::parse_toml_min",
           "src/toml_min::parse_toml_min_str",
@@ -288,16 +297,24 @@
         ],
         "mod": [
           "src/lib::inventory",
+          "src/lib::platform",
           "src/lib::snapshot",
+          "src/lib::stability",
           "src/lib::toml_min"
         ],
         "struct": [
           "src/inventory::CrateInfo",
           "src/inventory::Inventory",
+          "src/platform::Baseline",
+          "src/platform::BaselineEntry",
+          "src/platform::Drift",
+          "src/platform::Hit",
+          "src/platform::PlatformReport",
+          "src/stability::Finding",
           "src/toml_min::ManifestMeta"
         ]
       },
-      "public_item_count": 28,
+      "public_item_count": 45,
       "error_types": []
     },
     {
@@ -376,7 +393,7 @@
         "tool-registry"
       ],
       "dependency_count": 11,
-      "source_files": 25,
+      "source_files": 26,
       "public_items": {
         "const": [
           "src/assemble::BROKER_VERSION",
@@ -392,6 +409,7 @@
           "src/policy::DEFAULT_L0_RULES_CAP_TOKENS",
           "src/policy::DEFAULT_L0_RULES_SHARE",
           "src/policy::DEFAULT_RESERVE_OUTPUT_FLOOR_SHARE",
+          "src/profile::ALL",
           "src/score::W_FAMILY_MATCH",
           "src/score::W_HEALTH",
           "src/score::W_PAST_SUCCESS",
@@ -416,6 +434,7 @@
           "src/error::ContextBrokerError",
           "src/fold::FactKind",
           "src/policy::BudgetComponent",
+          "src/profile::Phase",
           "src/sources/rtis::RtisStatus",
           "src/strategy::StrategyKind"
         ],
@@ -481,6 +500,15 @@
           "src/policy::new",
           "src/policy::policy_version",
           "src/policy::total_tokens",
+          "src/profile::enabled",
+          "src/profile::name",
+          "src/profile::record",
+          "src/profile::record_source",
+          "src/profile::reset",
+          "src/profile::set_enabled",
+          "src/profile::snapshot",
+          "src/profile::snapshot_sources",
+          "src/profile::total_ms",
           "src/score::candidate_est_tokens",
           "src/score::family_of",
           "src/score::relevance_score",
@@ -548,6 +576,7 @@
           "src/lib::intent",
           "src/lib::manifest",
           "src/lib::policy",
+          "src/lib::profile",
           "src/lib::score",
           "src/lib::source",
           "src/lib::sources",
@@ -609,6 +638,7 @@
           "src/policy::BudgetAllocation",
           "src/policy::BudgetPolicy",
           "src/policy::ComponentShares",
+          "src/profile::PhaseSample",
           "src/score::CandidateMetrics",
           "src/score::ScoreComponents",
           "src/score::ScoreWeights",
@@ -639,7 +669,7 @@
           "src/source::ContextSource"
         ]
       },
-      "public_item_count": 248,
+      "public_item_count": 261,
       "error_types": [
         "src/error::ContextBrokerError",
         "src/sources/rtis::ProtocolError"
@@ -665,7 +695,7 @@
         "tar"
       ],
       "dependency_count": 7,
-      "source_files": 11,
+      "source_files": 12,
       "public_items": {
         "const": [
           "src/backup::ARCHIVE_FORMAT_VERSION",
@@ -677,6 +707,7 @@
         "enum": [
           "src/admin_cli::Mode",
           "src/error::DbError",
+          "src/key_usage::KeyState",
           "src/pool::DbPath",
           "src/retention::RetentionOutcome"
         ],
@@ -692,6 +723,10 @@
           "src/jsonschema_lite::apply_defaults",
           "src/jsonschema_lite::check_schema_document",
           "src/jsonschema_lite::validate_instance",
+          "src/key_usage::as_str",
+          "src/key_usage::classify",
+          "src/key_usage::total",
+          "src/key_usage::usage_report",
           "src/migrate::discover_migrations",
           "src/migrate::migrate",
           "src/pool::enable_wal",
@@ -720,6 +755,7 @@
           "src/lib::error",
           "src/lib::hash",
           "src/lib::jsonschema_lite",
+          "src/lib::key_usage",
           "src/lib::migrate",
           "src/lib::pool",
           "src/lib::resource_scope",
@@ -730,6 +766,8 @@
           "src/backup::BackupReport",
           "src/backup::ExtraEntry",
           "src/backup::RestoreReport",
+          "src/key_usage::CallerUsage",
+          "src/key_usage::KeyUsageRow",
           "src/migrate::AppliedMigration",
           "src/migrate::Migration",
           "src/pool::Pool",
@@ -743,7 +781,7 @@
           "src/error::DbResult"
         ]
       },
-      "public_item_count": 63,
+      "public_item_count": 71,
       "error_types": [
         "src/error::DbError"
       ]
@@ -1307,6 +1345,49 @@
       ]
     },
     {
+      "name": "error-codes",
+      "version": "0.2.0",
+      "edition": "2021",
+      "msrv": "1.99",
+      "license": "UNLICENSED",
+      "publish": "false",
+      "stability": "experimental",
+      "features": [],
+      "default_features": "",
+      "runtime_dependencies": [
+        "serde_json"
+      ],
+      "dependency_count": 1,
+      "source_files": 3,
+      "public_items": {
+        "const": [
+          "src/lib::ALL"
+        ],
+        "enum": [
+          "src/lib::Class"
+        ],
+        "fn": [
+          "src/lib::all",
+          "src/lib::as_str",
+          "src/lib::by_area",
+          "src/lib::by_class",
+          "src/lib::by_code",
+          "src/lib::http_status",
+          "src/lib::len",
+          "src/lib::lookup",
+          "src/lib::retryable"
+        ],
+        "static": [
+          "src/generated_catalog::CATALOG"
+        ],
+        "struct": [
+          "src/lib::CatalogEntry"
+        ]
+      },
+      "public_item_count": 13,
+      "error_types": []
+    },
+    {
       "name": "intel-db",
       "version": "0.2.0",
       "edition": "2021",
@@ -1738,6 +1819,7 @@
           "src/run_manifest::record_replay",
           "src/run_manifest::seal_manifest",
           "src/search::bm25_search",
+          "src/search::bm25_search_paged",
           "src/search::hybrid_search",
           "src/search::mmr_diversify",
           "src/search::new",
@@ -1800,7 +1882,7 @@
           "src/parser::OCRProvider"
         ]
       },
-      "public_item_count": 92,
+      "public_item_count": 93,
       "error_types": [
         "src/parser::ParserError"
       ]
@@ -2032,10 +2114,12 @@
       "features": [],
       "default_features": "",
       "runtime_dependencies": [
+        "chrono",
+        "rusqlite",
         "serde_json"
       ],
-      "dependency_count": 1,
-      "source_files": 5,
+      "dependency_count": 3,
+      "source_files": 7,
       "public_items": {
         "const": [
           "src/lib::ASSEMBLE_REGRESSION_LIMIT_MS",
@@ -2052,12 +2136,17 @@
           "src/markdown::parse",
           "src/markdown::parse",
           "src/render::gauge",
-          "src/render::render_textfile"
+          "src/render::render_textfile",
+          "src/slo::compute",
+          "src/slo::is_failure",
+          "src/slo::is_terminal",
+          "src/slo::percentile_nearest_rank"
         ],
         "mod": [
           "src/lib::ledger",
           "src/lib::markdown",
-          "src/lib::render"
+          "src/lib::render",
+          "src/lib::slo"
         ],
         "struct": [
           "src/ledger::LedgerSnapshot",
@@ -2066,10 +2155,12 @@
           "src/markdown::MetricPercentiles",
           "src/markdown::Percentiles",
           "src/markdown::SoakSnapshot",
-          "src/render::Sample"
+          "src/render::Sample",
+          "src/slo::RunFact",
+          "src/slo::SloReport"
         ]
       },
-      "public_item_count": 23,
+      "public_item_count": 30,
       "error_types": []
     },
     {
@@ -2344,6 +2435,11 @@
           "src/ingest/nuclei::parse_nuclei_template_items_from_root",
           "src/ingest/nuclei::read_nuclei_template_body",
           "src/ingest/nuclei::read_nuclei_template_body_from_root",
+          "src/ingest/parser_port::is_empty",
+          "src/ingest/parser_port::is_overridden",
+          "src/ingest/parser_port::len",
+          "src/ingest/parser_port::new",
+          "src/ingest/parser_port::register",
           "src/ingest/parsers/attack_stix::parse_attack_stix_json",
           "src/ingest/parsers/attack_stix::parse_attack_stix_objects",
           "src/ingest/parsers/catalog_markdown::parse_catalog_markdown_entries",
@@ -2495,6 +2591,7 @@
           "src/health::HealthCycleReport",
           "src/health::HealthMonitor",
           "src/ingest/parser_port::BuiltinKnowledgeSourceParser",
+          "src/ingest/parser_port::ParserRegistry",
           "src/ingest/sqlite_store::SqliteKnowledgeSourceStore",
           "src/ingest::ExtendedItem",
           "src/ingest::IngestBatch",
@@ -2540,11 +2637,12 @@
         ],
         "type": [
           "src/health::Probe",
+          "src/ingest/parser_port::KindParserFn",
           "src/ingest::CorpusItem",
           "src/paths::EnvLookup"
         ]
       },
-      "public_item_count": 240,
+      "public_item_count": 247,
       "error_types": [
         "src/lib::RuntimeError",
         "src/paths::PathsError"
@@ -2804,7 +2902,7 @@
       "msrv": "1.99",
       "license": "UNLICENSED",
       "publish": "false",
-      "stability": "experimental",
+      "stability": "beta",
       "features": [],
       "default_features": "",
       "runtime_dependencies": [
@@ -3155,26 +3253,42 @@
       "msrv": "1.99",
       "license": "UNLICENSED",
       "publish": "false",
-      "stability": "experimental",
+      "stability": "beta",
       "features": [],
       "default_features": "",
       "runtime_dependencies": [],
       "dependency_count": 0,
-      "source_files": 1,
+      "source_files": 2,
       "public_items": {
         "const": [
           "src/lib::DEFAULT_MMR_LAMBDA",
-          "src/lib::DEFAULT_RRF_K"
+          "src/lib::DEFAULT_RRF_K",
+          "src/metrics::BASELINE"
         ],
         "fn": [
           "src/lib::maximal_marginal_relevance",
-          "src/lib::reciprocal_rank_fusion"
+          "src/lib::reciprocal_rank_fusion",
+          "src/metrics::evaluate",
+          "src/metrics::is_judgeable",
+          "src/metrics::judge",
+          "src/metrics::ndcg_at_k",
+          "src/metrics::of"
+        ],
+        "mod": [
+          "src/lib::metrics"
+        ],
+        "struct": [
+          "src/metrics::AggregateMetrics",
+          "src/metrics::GateCheck",
+          "src/metrics::GateVerdict",
+          "src/metrics::QualityThresholds",
+          "src/metrics::QueryMetrics"
         ],
         "trait": [
           "src/lib::FusionHit"
         ]
       },
-      "public_item_count": 5,
+      "public_item_count": 17,
       "error_types": []
     },
     {
@@ -3256,13 +3370,21 @@
         "serde_json"
       ],
       "dependency_count": 1,
-      "source_files": 4,
+      "source_files": 6,
       "public_items": {
         "enum": [
+          "src/canary::Side",
           "src/decision::Action",
           "src/probe::ProbeOutcome"
         ],
         "fn": [
+          "src/canary::as_str",
+          "src/canary::batches",
+          "src/canary::bucket",
+          "src/canary::count_new",
+          "src/canary::explicit",
+          "src/canary::side_for",
+          "src/canary::staircase",
           "src/decision::as_str",
           "src/decision::decide",
           "src/decision::needs_human",
@@ -3274,15 +3396,20 @@
           "src/probe::status"
         ],
         "mod": [
+          "src/lib::canary",
           "src/lib::decision",
           "src/lib::probe"
         ],
         "struct": [
+          "src/canary::Plan",
+          "src/canary::PlanError",
           "src/decision::Verdict"
         ]
       },
-      "public_item_count": 14,
-      "error_types": []
+      "public_item_count": 25,
+      "error_types": [
+        "src/canary::PlanError"
+      ]
     },
     {
       "name": "rp-eri-parity",
@@ -3688,7 +3815,7 @@
       "msrv": "1.99",
       "license": "UNLICENSED",
       "publish": "false",
-      "stability": "experimental",
+      "stability": "beta",
       "features": [],
       "default_features": "",
       "runtime_dependencies": [
@@ -4334,7 +4461,7 @@
       "msrv": "1.99",
       "license": "UNLICENSED",
       "publish": "false",
-      "stability": "experimental",
+      "stability": "beta",
       "features": [],
       "default_features": "",
       "runtime_dependencies": [],
@@ -4605,14 +4732,15 @@
         "tool-registry"
       ],
       "dependency_count": 11,
-      "source_files": 17,
+      "source_files": 18,
       "public_items": {
         "const": [
           "src/dsl::DEFINITION_SCHEMA_ID",
           "src/dsl::SCHEMA_DIR",
           "src/exec/mod::DEFAULT_NODE_TIMEOUT_MS",
           "src/exec/mod::STATE_REF_PREFIX",
-          "src/exec/node_human::DEFAULT_APPROVAL_KEY"
+          "src/exec/node_human::DEFAULT_APPROVAL_KEY",
+          "src/lease::DEFAULT_LEASE_TTL_SECS"
         ],
         "enum": [
           "src/collab::ClaimKind",
@@ -4686,6 +4814,7 @@
           "src/exec/mod::to_json",
           "src/exec/mod::with_agent_driver",
           "src/exec/mod::with_broker",
+          "src/exec/mod::with_lease_ttl_secs",
           "src/exec/mod::with_node_timeout_ms",
           "src/exec/mod::with_tool_driver",
           "src/exec/node_agent::execute",
@@ -4696,6 +4825,13 @@
           "src/exec/node_knowledge::execute",
           "src/exec/node_parallel::execute_fan_out",
           "src/exec/node_tool::execute",
+          "src/lease::acquire",
+          "src/lease::holder",
+          "src/lease::new",
+          "src/lease::release",
+          "src/lease::release",
+          "src/lease::renew",
+          "src/lease::try_acquire",
           "src/state::create_run",
           "src/state::create_run_with_caller",
           "src/state::latest_checkpoint",
@@ -4742,6 +4878,7 @@
           "src/lib::dsl",
           "src/lib::error",
           "src/lib::exec",
+          "src/lib::lease",
           "src/lib::state",
           "src/lib::store",
           "src/lib::validate"
@@ -4763,6 +4900,9 @@
           "src/exec/mod::RunOutcome",
           "src/exec/mod::WorkflowExecutor",
           "src/exec/node_agent::AgentNodeRequest",
+          "src/lease::HeldLease",
+          "src/lease::LeaseRow",
+          "src/lease::LeaseStore",
           "src/state::CheckpointRow",
           "src/state::NodeRow",
           "src/state::NodeSnapshot",
@@ -4783,7 +4923,7 @@
           "src/collab::CollabResult"
         ]
       },
-      "public_item_count": 161,
+      "public_item_count": 174,
       "error_types": [
         "src/collab::CollabError",
         "src/error::WorkflowError"
@@ -4995,6 +5135,7 @@
         "tokio-rustls",
         "tool-engine",
         "tool-registry",
+        "tower",
         "tower-service",
         "tracing",
         "tracing-subscriber",
@@ -5003,8 +5144,8 @@
         "webpki-roots",
         "wsw-message"
       ],
-      "dependency_count": 24,
-      "source_files": 20,
+      "dependency_count": 25,
+      "source_files": 21,
       "public_items": {
         "const": [
           "src/authority::CACHE_CAP",
@@ -5108,6 +5249,14 @@
           "src/fuzz/analyzer::match_hits",
           "src/fuzz/analyzer::payload_sha256",
           "src/fuzz/analyzer::similarity",
+          "src/fuzz/backoff::delay_for",
+          "src/fuzz/backoff::is_disabled",
+          "src/fuzz/backoff::new",
+          "src/fuzz/backoff::on_limited",
+          "src/fuzz/backoff::on_success",
+          "src/fuzz/backoff::remaining",
+          "src/fuzz/backoff::streak",
+          "src/fuzz/backoff::wait_ready",
           "src/fuzz/mod::is_terminal_job_state",
           "src/fuzz/mod::run_job",
           "src/fuzz/mutator::apply_mutators",
@@ -5297,6 +5446,7 @@
         ],
         "mod": [
           "src/fuzz/mod::analyzer",
+          "src/fuzz/mod::backoff",
           "src/fuzz/mod::mutator",
           "src/fuzz/mod::persist",
           "src/fuzz/mod::spec",
@@ -5328,6 +5478,7 @@
           "src/comparer::IgnoreRules",
           "src/comparer::JsonDiffEntry",
           "src/fuzz/analyzer::MatchHit",
+          "src/fuzz/backoff::BackoffGate",
           "src/fuzz/mod::FuzzJobOptions",
           "src/fuzz/mod::FuzzJobSummary",
           "src/fuzz/persist::FuzzCaseExchangeRefs",
@@ -5392,7 +5543,7 @@
           "src/listener::DnsResolver"
         ]
       },
-      "public_item_count": 373,
+      "public_item_count": 383,
       "error_types": [
         "src/authority::AuthorityError",
         "src/browser::BrowserError",
