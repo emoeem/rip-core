@@ -266,7 +266,13 @@ test.describe("P6-8 真实后端操作回路（RP_P6_E2E=1）", () => {
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
       const apiPath = url.pathname + url.search;
-      const headers = { ...route.request().headers(), Authorization: `Bearer ${token}` };
+      // 显式标成 Record<string,string>：下面的 delete 要用字面量键索引，
+      // 交给 TS 推断会得到 `{ Authorization: string }`，删 sec-fetch-* 就报
+      // TS7053（CI 的 `tsc --noEmit` 直接红）。
+      const headers: Record<string, string> = {
+        ...(route.request().headers() as Record<string, string>),
+        Authorization: `Bearer ${token}`,
+      };
       // 服务端 require_same_origin 会拒 `Sec-Fetch-Site: cross-site`（页面在
       // 4178、后端在 7914，确实是跨站）。这条守卫是正确的生产行为，不该为
       // 测试松掉。测试壳在这里扮演的是「同源直连 API 的客户端」：把浏览器
