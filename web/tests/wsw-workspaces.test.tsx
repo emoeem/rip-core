@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import i18n from "../src/i18n";
@@ -128,8 +128,12 @@ describe("WSW read-only and local tool workspaces", () => {
         "暂无 HTTP 流量。启动 Proxy/MITM 捕获请求，或从 Repeater 发送请求后会显示在这里。",
       ),
     ).toBeTruthy();
-    expect(requests.some((r) => r.path.startsWith("/api/wsw/history?") && r.method === "GET")).toBe(
-      true,
+    // 空态文案在首次渲染就存在，而列表请求由 effect 在渲染后发出；CI 上二者
+    // 竞态（本地 7/7 绿、CI 偶发红）。这里等请求真正发生，判据不放松。
+    await waitFor(() =>
+      expect(
+        requests.some((r) => r.path.startsWith("/api/wsw/history?") && r.method === "GET"),
+      ).toBe(true),
     );
     expect(screen.getByTestId("wsw-history-empty-state")).toBeTruthy();
     expect(screen.queryByText("选择一条请求以查看完整详情。")).toBeNull();
@@ -141,9 +145,11 @@ describe("WSW read-only and local tool workspaces", () => {
     render(<App />);
     expect((await screen.findAllByText("missing_hsts")).length).toBeGreaterThan(0);
     expect(await screen.findByText(/当前筛选下没有审计命中/)).toBeTruthy();
-    expect(
-      requests.some((r) => r.path.startsWith("/api/wsw/passive/hits") && r.method === "GET"),
-    ).toBe(true);
+    await waitFor(() =>
+      expect(
+        requests.some((r) => r.path.startsWith("/api/wsw/passive/hits") && r.method === "GET"),
+      ).toBe(true),
+    );
     expect(requests.some((r) => r.method === "POST")).toBe(false);
   });
 
