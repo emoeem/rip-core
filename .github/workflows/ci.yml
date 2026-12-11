@@ -177,6 +177,14 @@ jobs:
       - name: 独立包解包构建（E10 C2：4 包必须离开仓库也能构建）
         run: bash scripts/check_crate_standalone.sh
 
+      - name: workspace 闭包解包构建（E10 C2 第二阶段：workspace 内 crate 的依赖闭包）
+        # 4 个 exclude 包自带版本与依赖表，单拷目录就能测；其余 member 的
+        # `version.workspace = true` / `dep = { workspace = true }` 全部指向根清单，
+        # 必须按 path 依赖闭包整组解包才能构建——否则"解包后自足"这件事根本没法判。
+        # 默认样本组 12 个 crate（含 report-engine/report-contract，覆盖包外 schema 引用），
+        # 全量 `--all` 约 10+ 分钟，留给 nightly 而不是每次 PR。
+        run: bash scripts/check_workspace_crates_standalone.sh
+
       - name: soak 载具存活（E10 D2：20k 次 dispatch 不腐坏）
         run: |
           set -e
