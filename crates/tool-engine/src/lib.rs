@@ -28,10 +28,10 @@ pub mod state;
 pub mod venv;
 
 pub use runner::{
-    MockDriver, NoopRunControl, PythonWorkerDriver, PythonWorkerRunner, RunControl,
-    RunControlError, RunDriver, RunnerArtifact, RunnerBudget, RunnerContext, RunnerContractError,
-    RunnerEnvironment, RunnerExecution, RunnerFailure, RunnerOutcome, RunnerProgress,
-    RunnerRequest, RunnerV2,
+    MockDriver, NativeRustRunner, NoopRunControl, PodmanRunner, PythonWorkerDriver,
+    PythonWorkerRunner, RunControl, RunControlError, RunDriver, RunnerArtifact, RunnerBudget,
+    RunnerContext, RunnerContractError, RunnerEnvironment, RunnerExecution, RunnerFailure,
+    RunnerOutcome, RunnerProgress, RunnerRequest, RunnerV2,
 };
 
 use std::time::Instant;
