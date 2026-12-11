@@ -41,13 +41,25 @@ def parse_duplicates(output: str) -> dict[str, list[str]]:
 
     只吃顶层（列 0）行：同一 crate 的多个版本各占一个顶层块，子树里重复出现的
     同名 crate 是**引用**（带 `(*)`），不能重复计数。
+
+    实测坑（两个，都来自 2026-12-11 的真跑）：
+    1. 不同 cargo 版本会在顶层也打出 `name v1.2.3 (*)` 作为「已在上文出现过」的
+       引用；把它当定义会得到「只有 1 个版本的重复项」。这类行整行跳过。
+    2. **同一版本会在顶层出现多次**（不同 feature 组合/不同依赖路径各成一块），
+       例如 `crc32fast v1.5.5` 出现两次。所以这里按版本去重，返回的是
+       「版本集合」，不是「块出现次数」。
     """
     found: dict[str, list[str]] = {}
     for raw in output.splitlines():
-        m = TREE_LINE_RE.match(raw.rstrip())
+        line = raw.rstrip()
+        if line.endswith("(*)"):
+            continue
+        m = TREE_LINE_RE.match(line)
         if not m:
             continue
-        found.setdefault(m.group("name"), []).append(m.group("version"))
+        versions = found.setdefault(m.group("name"), [])
+        if m.group("version") not in versions:
+            versions.append(m.group("version"))
     return found
 
 
@@ -139,10 +151,19 @@ class CargoTreeDuplicatesTest(unittest.TestCase):
             )
         duplicates = parse_duplicates(proc.stdout)
         self.assertTrue(duplicates, "解析结果为 0：要么依赖图真的没有重复（当前不可能），要么输出格式变了")
-        # 每个条目都必须至少两个版本，否则不算重复
-        for name, versions in duplicates.items():
-            self.assertGreaterEqual(len(versions), 2, f"{name} 被解析进重复集但只有 {len(versions)} 个版本")
-        print(f"\n[cargo tree --duplicates] {len(duplicates)} 个 crate 存在多版本，共 {sum(len(v) for v in duplicates.values())} 个版本条目", file=sys.stderr)
+        # 「重复」= 同名 crate 有 ≥2 个**不同**版本（解析器已按版本去重，
+        # 因此长度就是不同版本数；同版本多块是 feature/路径导致，属正常）。
+        multi = {name: v for name, v in duplicates.items() if len(v) >= 2}
+        self.assertTrue(
+            multi,
+            "没有任何 crate 有两个及以上不同版本：要么图真的收敛了，要么解析器漏了",
+        )
+        print(
+            f"\n[cargo tree --duplicates] {len(multi)} 个 crate 存在多版本，"
+            f"共 {sum(len(v) for v in multi.values())} 个版本条目"
+            f"（另有 {len(duplicates) - len(multi)} 个单版本条目按引用忽略）",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":

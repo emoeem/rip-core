@@ -137,6 +137,11 @@ jobs:
         # （新增违规即失败；条目修好后须同步收口，否则 R-BASELINE-STALE 失败）。
         run: python3 scripts/verify_gates.py
 
+      - name: 安装 rustfmt / clippy 组件
+        # 固定 toolchain 的 runner 镜像不带这两个组件时，fmt/clippy 步骤会以
+        # 「'cargo-fmt' is not installed for the toolchain」直接红，而不是因为代码格式。
+        run: rustup component add rustfmt clippy
+
       - name: Rust 格式检查
         run: |
           cargo fmt --all -- --check
