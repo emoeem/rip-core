@@ -2,6 +2,28 @@
 
 更新：2026-12-02　用途：新会话接续执行的唯一状态源。配合自动加载的记忆索引（MEMORY.md）使用。
 
+## 2026-12-11 真 CI 首轮结果与 R3/D4/C1/D1 收口
+
+- **真 CI 首轮（push 后，run 48737718885，HEAD `e8d576a5`）**：7/8 job 绿（Python worker、Web、security、parity、PostgreSQL、perf-smoke、browser），
+  `Rust workspace（测试与 clippy 零警告）` 在「测试（离线 vendored）」步骤红。**本地等价复跑定位到真因**（干净 worktree `git worktree add --detach <sha>` + `cargo test --offline --workspace`）：
+  `crates/registry-plane/tests/kernel_zero_touch.rs:99` `kernel_src_matches_baseline` 失败——E9.1 把
+  `crates/tool-engine/src/adapter/native_rust.rs`（2098 行）的两个测试模块拆成 `native_rust/nofile_tests.rs` 与
+  `native_rust/mixed_token_tests.rs`，改了内核 src 的 blob，但 `docs/architecture-3.0/audit-f3/kernel-src-baseline.json` 没重算。
+  修法（判据要求的路）：`python3 scripts/a3_baseline_refresh.py --src --note "…E9.1 拆分理由…"`，落盘 99 个文件；
+  复验 `cargo test -p registry-plane --test kernel_zero_touch` → 4 passed。全量 `cargo test --offline --workspace` → 265 个 test 二进制全 ok、0 FAILED。
+  **教训**：这类「判据按 `git ls-tree HEAD` 算」的快照不会在本地工作区自测阶段暴露（工作区与 HEAD 不一致时它也只看 HEAD），
+  改内核 src 后必须显式跑 `scripts/a3_baseline_refresh.py --src --check`，否则只有 CI 会红。
+- **R3 收口**：`docs/adr/ADR-004-workspace-isolation-boundary.md` 定边界（租户数据面 vs 平台目录面）+ 矩阵 R3 行改为已做
+  （18 个 crate 的 workspace 命中分布、038 迁移与 fail-closed 读路径、`resource_scope::visible_filter_sql`、四条本地可跑跨租户负向用例）。
+- **D4 收口**：矩阵 33 行每行四列固定（状态/证据/缺口/批次），`docs/phase10/SUPPORT-AND-UNSUPPORTED.md` §2 共 8 条不支持声明（每条带理由）+ §4 维护规则。
+- **C1 收口**：`scripts/core_remote_git_consumer_smoke.sh`（git+rev 钉定三包、全新空 CARGO_HOME、断言无 path 源、`--offline --locked` 重放），
+  实测 rev=`e8d576a5` PASS；CI 新增 `remote-consumer` job（9 个 job）。
+- **D1 收口（本地可验证部分）**：`test_api_key_expiry.py` 5 checks OK（key-rotate 宽限期 / 硬吊销 / 过期判定进 WHERE / 停用 caller 不轮换）、
+  `policy_resolver_matrix.rs` 24 passed（144 格 totality + N1-N10 负例）；只剩「真机按 runbook 走升级/回滚」需运维窗口。
+- **push 仍受阻**：SSH 系统配置属主 `Bad owner or permissions on /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`；
+  改用 `core.sshCommand` 走安全网被拦（rule `git.ssh-env`）；https 无可用凭据（`gh` token 失效）。
+  待推提交：`e6c4d364`（ADR-004 + C1 + D4）、`9323ac6f`（D1）、以及紧随其后的 kernel 基线重算提交。
+
 ## 2026-12-11 剩余任务批次（E7/E8/E9/E10 + CI 等价复跑）
 
 - 交付清单见 `docs/RIP-CORE-REMAINING-TASKS-EXECUTION-PLAN.md` 对应条目，逐项产物：
