@@ -15,7 +15,7 @@
 | 分级 | `>= error` → error；`>= warn` → warn；其余 ok。阈值为**包含**语义 |
 | 覆盖范围 | `crates/`、`web/`、`scripts/`、`apps/`、`workers/`、`integrations/`、`docs/`、`tests/`、`schemas/` 等全部 tracked 文本源文件 |
 | 排除（第三方） | 目录分量 `target/`、`vendor/`、`node_modules/`、`third_party/`、`legacy/`、`sources-snapshot/`、`backups/` |
-| 排除（生成物） | `*.lock`、`package-lock.json`、`pnpm-lock.yaml`、`*.min.*`、`*.bak`、`*.m5-applied`、`docs/knowledge-governance/`（治理批次导出）、`schemas/sarif/`（SARIF 2.1.0 官方 schema 导出）、`docs/api/api-inventory.json`（`api_inventory.py` 生成）、`integrations/rtis/pocs/INDEX.json`（POC 索引生成物） |
+| 排除（生成物） | `*.lock`、`package-lock.json`、`pnpm-lock.yaml`、`*.min.*`、`*.bak`、`*.m5-applied`、`docs/knowledge-governance/`（治理批次导出）、`schemas/sarif/`（SARIF 2.1.0 官方 schema 导出）、`docs/api/api-inventory.json`（`rp-api inventory` 生成）、`integrations/rtis/pocs/INDEX.json`（POC 索引生成物） |
 | 排除（数据体） | `.utf8` / `.gbk`（jieba 分词词典，行多但不是代码）、全部二进制扩展名（图片/压缩包/对象文件/字体/媒体/数据库/文档） |
 
 > 计数只含 tracked 文件：本基线自身的 4 个新增文件（脚本/测试/本文/棘轮）在提交后才进入扫描，均在 800 行以下，不影响 warn/error 计数与棘轮基线。

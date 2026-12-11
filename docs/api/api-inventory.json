@@ -1,7 +1,7 @@
 {
   "schema": "rip-public-api-inventory/1",
-  "crate_count": 37,
-  "total_public_items": 3703,
+  "crate_count": 39,
+  "total_public_items": 3835,
   "crates": [
     {
       "name": "agent-engine",
@@ -241,6 +241,66 @@
       ]
     },
     {
+      "name": "api-inventory",
+      "version": "0.2.0",
+      "edition": "2021",
+      "msrv": "1.99",
+      "license": null,
+      "publish": "false",
+      "stability": "experimental",
+      "features": [],
+      "default_features": "",
+      "runtime_dependencies": [
+        "regex",
+        "serde",
+        "serde_json"
+      ],
+      "dependency_count": 3,
+      "source_files": 5,
+      "public_items": {
+        "const": [
+          "src/inventory::KINDS",
+          "src/snapshot::DEFAULT_CRATES"
+        ],
+        "enum": [
+          "src/snapshot::CheckOutcome"
+        ],
+        "fn": [
+          "src/inventory::collect",
+          "src/inventory::crate_manifests",
+          "src/inventory::item_regex_public",
+          "src/inventory::render_json",
+          "src/inventory::render_markdown",
+          "src/inventory::render_table",
+          "src/inventory::scan_crate",
+          "src/inventory::strip_comments",
+          "src/inventory::to_value",
+          "src/snapshot::build",
+          "src/snapshot::check",
+          "src/snapshot::declaration_lines",
+          "src/snapshot::normalize_declaration",
+          "src/snapshot::parse_sections",
+          "src/snapshot::snapshot_crate",
+          "src/toml_min::package",
+          "src/toml_min::parse_toml_min",
+          "src/toml_min::parse_toml_min_str",
+          "src/toml_min::workspace_package"
+        ],
+        "mod": [
+          "src/lib::inventory",
+          "src/lib::snapshot",
+          "src/lib::toml_min"
+        ],
+        "struct": [
+          "src/inventory::CrateInfo",
+          "src/inventory::Inventory",
+          "src/toml_min::ManifestMeta"
+        ]
+      },
+      "public_item_count": 28,
+      "error_types": []
+    },
+    {
       "name": "audit-engine",
       "version": "0.2.0",
       "edition": "2021",
@@ -316,7 +376,7 @@
         "tool-registry"
       ],
       "dependency_count": 11,
-      "source_files": 21,
+      "source_files": 25,
       "public_items": {
         "const": [
           "src/assemble::BROKER_VERSION",
@@ -347,18 +407,26 @@
           "src/sources/rtis::RTIS_SOURCE_ID",
           "src/sources/rtis::RTIS_TIMEOUT",
           "src/sources/rulepack::PACK_DOC_REF_ID",
-          "src/sources/rulepack::RULEPACK_SOURCE_ID"
+          "src/sources/rulepack::RULEPACK_SOURCE_ID",
+          "src/strategy::ALL",
+          "src/workspace::MAX_LEN"
         ],
         "enum": [
           "src/cache::CacheMissReason",
           "src/error::ContextBrokerError",
+          "src/fold::FactKind",
           "src/policy::BudgetComponent",
-          "src/sources/rtis::RtisStatus"
+          "src/sources/rtis::RtisStatus",
+          "src/strategy::StrategyKind"
         ],
         "fn": [
           "src/assemble::assemble",
+          "src/assemble::assemble_in",
+          "src/assemble::assemble_with_strategy",
           "src/assemble::expand",
+          "src/assemble::expand_in",
           "src/assemble::manifest",
+          "src/assemble::manifest_in",
           "src/assemble::new",
           "src/assemble::policy",
           "src/assemble::store",
@@ -377,6 +445,18 @@
           "src/estimate::est_tokens",
           "src/estimate::est_tokens_formula",
           "src/estimate::total",
+          "src/fold::as_str",
+          "src/fold::checked",
+          "src/fold::compress",
+          "src/fold::decompress",
+          "src/fold::est_tokens",
+          "src/fold::new",
+          "src/fold::new",
+          "src/fold::parse",
+          "src/fold::search_context",
+          "src/fold::status",
+          "src/fold::validate",
+          "src/fold::with_note",
           "src/intent::classify",
           "src/intent::detect_slots",
           "src/intent::emit_intent_event",
@@ -442,6 +522,9 @@
           "src/sources/rulepack::from_dir",
           "src/sources/rulepack::from_toml",
           "src/sources/rulepack::pack",
+          "src/strategy::as_str",
+          "src/strategy::compare",
+          "src/strategy::parse",
           "src/tokenizer::available",
           "src/tokenizer::count",
           "src/tokenizer::count_tokens",
@@ -449,7 +532,11 @@
           "src/tokenizer::global",
           "src/tokenizer::mode",
           "src/tokenizer::source",
-          "src/tokenizer::source"
+          "src/tokenizer::source",
+          "src/workspace::as_str",
+          "src/workspace::legacy_default",
+          "src/workspace::new",
+          "src/workspace::owns"
         ],
         "mod": [
           "src/lib::assemble",
@@ -457,13 +544,16 @@
           "src/lib::contract_adapter",
           "src/lib::error",
           "src/lib::estimate",
+          "src/lib::fold",
           "src/lib::intent",
           "src/lib::manifest",
           "src/lib::policy",
           "src/lib::score",
           "src/lib::source",
           "src/lib::sources",
+          "src/lib::strategy",
           "src/lib::tokenizer",
+          "src/lib::workspace",
           "src/sources/mod::artifact",
           "src/sources/mod::curated_knowledge",
           "src/sources/mod::knowledge",
@@ -499,6 +589,14 @@
           "src/cache::CacheValidation",
           "src/cache::TtlClassExpired",
           "src/estimate::CharCounts",
+          "src/fold::FoldFact",
+          "src/fold::FoldHit",
+          "src/fold::FoldLedger",
+          "src/fold::FoldOpts",
+          "src/fold::FoldReceipt",
+          "src/fold::FoldStatus",
+          "src/fold::FoldSummary",
+          "src/fold::Restored",
           "src/intent::ClassifyResult",
           "src/intent::FamilyRule",
           "src/intent::IntentConfig",
@@ -532,14 +630,16 @@
           "src/sources/rulepack::RuleEntry",
           "src/sources/rulepack::RulePack",
           "src/sources/rulepack::RulepackSource",
-          "src/tokenizer::TokenizerAdapter"
+          "src/strategy::OrderKey",
+          "src/tokenizer::TokenizerAdapter",
+          "src/workspace::WorkspaceId"
         ],
         "trait": [
           "src/manifest::ContextManifestStore",
           "src/source::ContextSource"
         ]
       },
-      "public_item_count": 208,
+      "public_item_count": 248,
       "error_types": [
         "src/error::ContextBrokerError",
         "src/sources/rtis::ProtocolError"
@@ -565,13 +665,14 @@
         "tar"
       ],
       "dependency_count": 7,
-      "source_files": 9,
+      "source_files": 10,
       "public_items": {
         "const": [
           "src/backup::ARCHIVE_FORMAT_VERSION",
           "src/backup::DB_MEMBER",
           "src/backup::EXTRA_PREFIX",
-          "src/backup::MANIFEST_MEMBER"
+          "src/backup::MANIFEST_MEMBER",
+          "src/lib::LATEST_MIGRATION_VERSION"
         ],
         "enum": [
           "src/error::DbError",
@@ -593,9 +694,17 @@
           "src/pool::open",
           "src/pool::readonly_file",
           "src/pool::transaction",
+          "src/pool::transaction_immediate",
           "src/pool::with_conn",
           "src/pool::with_tx",
           "src/pool::writable_file",
+          "src/resource_scope::grant",
+          "src/resource_scope::is_visible",
+          "src/resource_scope::resources_in",
+          "src/resource_scope::revoke",
+          "src/resource_scope::visible_count",
+          "src/resource_scope::visible_filter_sql",
+          "src/resource_scope::workspaces_of",
           "src/retention::builtin_policies",
           "src/retention::new",
           "src/retention::run_retention"
@@ -607,6 +716,7 @@
           "src/lib::jsonschema_lite",
           "src/lib::migrate",
           "src/lib::pool",
+          "src/lib::resource_scope",
           "src/lib::retention"
         ],
         "struct": [
@@ -619,6 +729,7 @@
           "src/pool::Pool",
           "src/pool::PoolConfig",
           "src/pool::PooledConn",
+          "src/resource_scope::ResourceScopeEntry",
           "src/retention::RetentionPolicy",
           "src/retention::RetentionReport"
         ],
@@ -626,7 +737,7 @@
           "src/error::DbResult"
         ]
       },
-      "public_item_count": 46,
+      "public_item_count": 57,
       "error_types": [
         "src/error::DbError"
       ]
@@ -1818,6 +1929,90 @@
       "error_types": [
         "src/catalog::CatalogError",
         "src/resources::ResourceError"
+      ]
+    },
+    {
+      "name": "memory-plane",
+      "version": "0.2.0",
+      "edition": "2021",
+      "msrv": "1.99",
+      "license": null,
+      "publish": "false",
+      "stability": "experimental",
+      "features": [],
+      "default_features": "",
+      "runtime_dependencies": [
+        "database",
+        "serde",
+        "serde_json",
+        "sha2"
+      ],
+      "dependency_count": 4,
+      "source_files": 7,
+      "public_items": {
+        "const": [
+          "src/workspace::MAX_LEN"
+        ],
+        "enum": [
+          "src/error::MemoryError",
+          "src/model::Importance",
+          "src/model::MemoryTier"
+        ],
+        "fn": [
+          "src/documents::add",
+          "src/documents::is_empty",
+          "src/documents::len",
+          "src/documents::new",
+          "src/model::as_str",
+          "src/model::as_str",
+          "src/model::content_sha256_hex",
+          "src/model::derived_id",
+          "src/model::empty",
+          "src/model::estimate_tokens",
+          "src/model::new",
+          "src/model::new",
+          "src/model::now_millis_text",
+          "src/model::parse",
+          "src/model::rank",
+          "src/model::with_limit",
+          "src/model::with_subject",
+          "src/runtime::hard_max_tokens",
+          "src/runtime::is_empty",
+          "src/runtime::len",
+          "src/runtime::new",
+          "src/space::bind",
+          "src/space::bindings",
+          "src/space::name",
+          "src/space::new",
+          "src/space::pool",
+          "src/space::space_id_for",
+          "src/space::with_strategy",
+          "src/workspace::as_str",
+          "src/workspace::new",
+          "src/workspace::owns"
+        ],
+        "struct": [
+          "src/documents::DocumentsSource",
+          "src/model::MemoryBody",
+          "src/model::MemoryCandidate",
+          "src/model::MemoryHit",
+          "src/model::MemoryQuery",
+          "src/model::MemoryRef",
+          "src/model::MemoryRevision",
+          "src/model::RecallOutcome",
+          "src/model::SpaceBinding",
+          "src/model::WriteReceipt",
+          "src/runtime::RuntimeMemory",
+          "src/space::SpaceSource",
+          "src/workspace::WorkspaceId"
+        ],
+        "trait": [
+          "src/model::MemorySource"
+        ]
+      },
+      "public_item_count": 49,
+      "error_types": [
+        "src/error::MemoryError"
       ]
     },
     {
@@ -3061,7 +3256,7 @@
       "edition": "2021",
       "msrv": "1.99",
       "license": null,
-      "publish": "unset",
+      "publish": "false",
       "stability": "experimental",
       "features": [],
       "default_features": "",
@@ -3289,7 +3484,7 @@
       "edition": "2021",
       "msrv": "1.99",
       "license": null,
-      "publish": "unset",
+      "publish": "false",
       "stability": "experimental",
       "features": [],
       "default_features": "",
@@ -3681,7 +3876,10 @@
           "src/adapter/egress_proxy::spawn_for_run",
           "src/adapter/egress_proxy::wait_port_closed",
           "src/adapter/egress_proxy::wait_port_ready",
+          "src/adapter/mod::cancelled_parts",
+          "src/adapter/mod::failed_parts",
           "src/adapter/mod::map_worker_code",
+          "src/adapter/mod::timed_out_parts",
           "src/adapter/native_rust::execute_native_rust_via_engine",
           "src/adapter/native_rust::new",
           "src/adapter/podman_host::acquire",
@@ -3925,11 +4123,12 @@
           "src/runner::RunDriver"
         ],
         "type": [
+          "src/adapter/mod::OutcomeParts",
           "src/document_fetch::ApprovedChecker",
           "src/document_fetch::DnsResolver"
         ]
       },
-      "public_item_count": 283,
+      "public_item_count": 287,
       "error_types": [
         "src/capability::ProbeError",
         "src/envelope::EnvelopeError",

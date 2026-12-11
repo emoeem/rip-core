@@ -23,7 +23,7 @@ E8 要把「独立发布的包」和「仓库内实验 crate」区分开，但�
 | pre-release | `0.y.z` 且 `publish` 为真或已进入独立发布清单 | `0.y` 内向后兼容；`0.y → 0.(y+1)` 允许破坏性变更，须写迁移说明 |
 | stable | `>= 1.0.0` 且已发布 | 严格 SemVer：major 才能破坏公共 API；minor 只增；patch 只修 |
 
-当前所有 crate 都是 **experimental**。`crates/api_inventory.py` 的 `stability` 列逐 crate 记录这个判定，不得把 `0.2.0` / `publish=false` 描述为稳定 API。
+当前所有 crate 都是 **experimental**。`rp-api inventory` 的 `stability` 列逐 crate 记录这个判定，不得把 `0.2.0` / `publish=false` 描述为稳定 API。
 
 ### 2. 契约面版本 vs 包版本
 
@@ -39,12 +39,13 @@ E8 要把「独立发布的包」和「仓库内实验 crate」区分开，但�
 
 机器上没有 `cargo-public-api`，因此用仓库内脚本承担同一职责：
 
-- `scripts/api_inventory.py`（E8.1）：逐 crate 记录 public items / features / MSRV / license / publish / stability / 运行时依赖，输出 `docs/api/API-INVENTORY.md` 与 `docs/api/api-inventory.json`；
-- `scripts/public_api_snapshot.py`（E8.2）：把每个 `pub` 项声明折成一行（跨行签名、`where` 子句、数组字面量、字符串内的括号都已处理），生成 `docs/api/public-api-baseline.txt`；`--check` 比对基线，**删除或改签名 = BREAKING（exit 1）**，新增 = ADDITIVE（同样 exit 1，需显式更新基线）；
+- `rp-api inventory`（E8.1，`crates/api-inventory`，C3 起 Rust 原生）：逐 crate 记录 public items / features / MSRV / license / publish / stability / 运行时依赖，输出 `docs/api/API-INVENTORY.md` 与 `docs/api/api-inventory.json`；
+- `rp-api snapshot`（E8.2）：把每个 `pub` 项声明折成一行（跨行签名、`where` 子句、数组字面量、字符串内的括号都已处理），生成 `docs/api/public-api-baseline.txt`；`--check` 比对基线，**删除或改签名 = BREAKING（exit 1）**，新增 = ADDITIVE（同样 exit 1，需显式更新基线）；
 - 基线范围默认是 E8.5 的四个独立发布包：`report-contract`、`retrieval-fusion`、`runner-contracts`、`tool-state-machine`；`--all` 可扩到全部 crate；
-- CI 步骤 `公共 API 基线检查（独立发布包，破坏性变更即红）` 已接入 `.github/workflows/ci.yml`，同批还跑 `scripts/tests/test_public_api_snapshot.py`（9 例：折叠、去重、workspace 继承、契约 crate 不得依赖 database、确定性、BREAKING/ADDITIVE/缺失基线）。
+- CI 步骤 `公共 API 基线检查（独立发布包，破坏性变更即红）` 已接入 `.github/workflows/ci.yml`，同批跑 `cargo test -p api-inventory`（10 例单测 + 6 例 check 契约 + parity/契约依赖回归）：折叠、去重、workspace 继承、契约 crate 不得依赖 database、确定性、BREAKING/ADDITIVE/缺失基线。
+- C3（2026-12-11）把两个 Python 脚本整体 Rust 化到 `crates/api-inventory`（bin `rp-api`），Python 版退役；迁移时用 parity 测试逐字节比对过 `inventory` 的 JSON（完全一致）与 `snapshot` 基线（除生成器声明行外一致）。
 
-**已知限制**（写在脚本头与本 ADR，避免过度信任）：词法快照看不见宏展开、类型别名解析与 `#[doc(hidden)]` 语义；它是「有人动了已发布包的公共面」的绊线，不是 rustdoc JSON 的替代。升级路径：装上 `cargo-public-api` 后用同一基线路径替换实现，ADR 不需重写。
+**已知限制**（写在 `crates/api-inventory/src/lib.rs` 与本 ADR，避免过度信任）：词法快照看不见宏展开、类型别名解析与 `#[doc(hidden)]` 语义；它是「有人动了已发布包的公共面」的绊线，不是 rustdoc JSON 的替代。升级路径：装上 `cargo-public-api` 后用同一基线路径替换实现，ADR 不需重写。
 
 ### 4. 弃用周期
 
@@ -65,6 +66,6 @@ E8 要把「独立发布的包」和「仓库内实验 crate」区分开，但�
 
 ## 后果
 
-- 新增/修改公共 API 的人必须跑 `python3 scripts/public_api_snapshot.py --check docs/api/public-api-baseline.txt`，破坏性变更要同时改基线并在 PR 写迁移说明；
+- 新增/修改公共 API 的人必须跑 `cargo run -p api-inventory --bin rp-api -- snapshot --check docs/api/public-api-baseline.txt`，破坏性变更要同时改基线并在 PR 写迁移说明；
 - `docs/api/API-INVENTORY.md` 是「这个 crate 现在暴露什么」的唯一权威清单，评审用它判断 `publish=false` 是否仍然成立；
 - 未完成项：E8.3（远程 Git consumer）、E8.4（27 个编译期资源逐项权属）、E8.5（逐包发布 ADR）仍按执行计划推进，本 ADR 只锁定版本与 API 兼容口径。

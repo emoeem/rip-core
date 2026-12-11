@@ -226,11 +226,15 @@ jobs:
       - name: Core 编译期资源清单回归（E8.4 manifest）
         run: python3 scripts/tests/test_compile_asset_manifest.py
 
-      - name: 公共 API 基线工具回归（E8.1/E8.2）
-        run: python3 scripts/tests/test_public_api_snapshot.py
+      - name: 公共 API 工具回归（C3：rp-api inventory/snapshot，含与 Python 版 parity）
+        run: cargo test --offline -p api-inventory
 
       - name: 公共 API 基线检查（独立发布包，破坏性变更即红）
-        run: python3 scripts/public_api_snapshot.py --check docs/api/public-api-baseline.txt
+        run: |
+          set -e
+          cargo run --offline -q -p api-inventory --bin rp-api -- snapshot --check docs/api/public-api-baseline.txt
+          cargo run --offline -q -p api-inventory --bin rp-api -- inventory --json /tmp/api-inventory.json --markdown /tmp/API-INVENTORY.md
+          test -s /tmp/api-inventory.json
 
       - name: 架构检查器实跑（E10 C4：三层方向 / 三分契约 / 领域耦合 / F2 归属）
         run: |

@@ -1,0 +1,19 @@
+[package]
+name = "api-inventory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "RIP public API inventory (E8.1) and signature baseline (E8.2), Rust-native"
+publish = false
+
+[[bin]]
+name = "rp-api"
+path = "src/bin/rp-api.rs"
+
+[dependencies]
+regex = "=1.13.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+
+[dev-dependencies]

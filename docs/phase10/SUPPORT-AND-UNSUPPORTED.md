@@ -53,7 +53,7 @@
 
 - **SemVer**：`crates/*` 均为 `0.2.0`（workspace 内版本统一由根 `Cargo.toml` 的
   `[workspace.package] version` 决定）。`0.y.z` 语义下，`y` 自增视为可能破坏兼容。
-- **公共 API 基线**：`docs/api/public-api-baseline.txt` 由 `scripts/public_api_snapshot.py`
+- **公共 API 基线**：`docs/api/public-api-baseline.txt` 由 `rp-api snapshot`（`crates/api-inventory`）
   维护，CI 里 `--check` 一旦红就说明**有破坏性变更**，必须显式更新基线并写进 CHANGELOG。
 - **CHANGELOG**：`CHANGELOG.md`（Keep a Changelog 形态，`[Unreleased]` 段随提交累积）。
 - **支持窗口**：没有 LTS。只保证「当前 HEAD 的 `cargo test --workspace` 全绿」与

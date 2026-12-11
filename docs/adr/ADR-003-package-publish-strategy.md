@@ -33,7 +33,7 @@ E8 把以下四个 crate 定为「可独立发布」的候选（`docs/api/API-IN
 | 路径 | 何时切换到它 | 前置条件（缺一律不做） |
 | --- | --- | --- |
 | C 发布 crates.io | 出现**仓库外**的真实消费者，且对方明确要求用 crates.io 依赖（而非 git 依赖） | ①该 crate 进入 `>= 0.y` 且连续 2 个 minor 无破坏性变更；②有 owner 承接 token 与 yank；③`cargo publish --dry-run` 在无 `CARGO_HOME` 缓存的干净环境通过；④README/LICENSE 齐备 |
-| D 准发布（去掉 publish=false） | 需要一个「可被 git 依赖、但语义上被当成 API」的稳定面给兄弟团队 | ①ADR-002 的 pre-release 承诺生效；②`public_api_snapshot.py --all` 基线覆盖该 crate；③CI 里有 `cargo package --list` 校验打包内容 |
+| D 准发布（去掉 publish=false） | 需要一个「可被 git 依赖、但语义上被当成 API」的稳定面给兄弟团队 | ①ADR-002 的 pre-release 承诺生效；②`rp-api snapshot --all` 基线覆盖该 crate；③CI 里有 `cargo package --list` 校验打包内容 |
 | B 独立仓库 | 该 crate 的发布节奏与主仓库明确分叉（例如它要支持完全不同的 MSRV 或平台矩阵） | ①跨仓库版本对齐方案与 CI 触发方案成文；②至少一个外部 consumer 已在用；③迁移 ADR 记录首批下游同步方式 |
 | A 保持现状 | 以上都不成立时 | 无 |
 
@@ -42,7 +42,7 @@ E8 把以下四个 crate 定为「可独立发布」的候选（`docs/api/API-IN
 ## 与 E8 其它项的关系
 
 - `docs/api/API-INVENTORY.md` 的 `Stability` 列是判据来源：某 crate 仍标 `experimental` 时，本 ADR 的 A 路径自动成立，不需要每次重新论证。
-- `scripts/public_api_snapshot.py` 的默认范围（四个 crate）与本文的四个候选严格一致；新增候选必须同时改脚本默认范围与本 ADR。
+- `rp-api snapshot` 的默认范围（`crates/api-inventory/src/snapshot.rs` 的 `DEFAULT_CRATES`，四个 crate）与本文的四个候选严格一致；新增候选必须同时改该常量与本 ADR。
 - E8.3（远程 Git consumer）验证的是「别的机器能用 git 依赖构建这个包」，这正是 A 路径成立时唯一需要保证的消费方式：固定 URL + 固定 SHA + 空缓存构建。所以 E8.5 选 A 不削弱 E8.3 的价值，反而把 E8.3 变成 A 路径的验收手段。
 
 ## 后果

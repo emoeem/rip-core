@@ -2,7 +2,7 @@
 
 - 日期：2026-12-11
 - 批次：`docs/RIP-CORE-REMAINING-TASKS-EXECUTION-PLAN.md` §10.1 第 1–2 项、§10.2 第 1 项
-- 性质：只读审计 + 一条可执行回归（`scripts/tests/test_public_api_snapshot.py::test_no_contract_crate_depends_on_database`），未改任何生产代码
+- 性质：只读审计 + 一条可执行回归（`crates/api-inventory/tests/parity.rs::no_contract_crate_depends_on_database`），未改任何生产代码
 
 ## 结论
 
@@ -48,10 +48,10 @@ OK  依赖方向检查通过：无新增违规、无基线漂移、同层边全�
 
 ### 4. 回归防线
 
-`scripts/tests/test_public_api_snapshot.py::InventoryTest::test_no_contract_crate_depends_on_database` 在 CI 里断言：所有 `*-contracts` 与 `report-contract` 的运行时空依赖不含 `database`、`rusqlite`。任何人给契约 crate 加数据库依赖会直接红，不需要等架构评审。
+`crates/api-inventory/tests/parity.rs::no_contract_crate_depends_on_database` 在 CI 里断言：所有 `*-contracts` 与 `report-contract` 的运行时空依赖不含 `database`、`rusqlite`。任何人给契约 crate 加数据库依赖会直接红，不需要等架构评审。
 
 ```bash
-$ python3 scripts/tests/test_public_api_snapshot.py -k no_contract 2>&1 | tail -3
+$ cargo test -q -p api-inventory --test parity no_contract 2>&1 | tail -3
 test_no_contract_crate_depends_on_database ... ok
 ```
 
