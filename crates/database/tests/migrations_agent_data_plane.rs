@@ -80,7 +80,7 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
     assert_eq!(
         versions,
         (1..=database::LATEST_MIGRATION_VERSION).collect::<Vec<_>>(),
-        "discover must see all current migrations 001..037 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights decisions; 035 = registry entry; 036 = registry audit hooks; 037 = tool_run_progress)"
+        "discover must see all current migrations 001..LATEST in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights decisions; 035 = registry entry; 036 = registry audit hooks; 037 = tool_run_progress)"
     );
 
     reset_dev_copy();
@@ -93,10 +93,13 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
         "first run must still apply 006_agent_data_plane"
     );
     let last = first.last().expect("at least one migration applied");
+    // 链尾断言：**同时**钉版本号与名字。只钉号会让「同号换脚本」溜过去；
+    // 只钉名会让「追加新迁移但忘了改这里」变成静默绿。两条都要。
+    // 044 = knowledge_source_entry FTS 预筛索引（R8 3.24s 缺口）。
     assert_eq!(
         (last.version, last.name.as_str()),
-        (43, "_workflow_run_lease"),
-        "chain tail is now 042 (042 api key expires; 041 resource scope; 040 context fold; 039 memory plane)"
+        (44, "_knowledge_source_fts"),
+        "chain tail 变了就更新这里（039 memory plane / 040 context fold / 041 resource scope / 042 api key expires / 043 workflow run lease / 044 knowledge source fts）"
     );
     assert_eq!(
         last.version as i64,

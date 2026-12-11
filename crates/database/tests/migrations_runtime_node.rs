@@ -69,7 +69,7 @@ fn p2_4a_migrate_twice_no_diff_on_memory() {
     assert_eq!(
         versions,
         (1..=database::LATEST_MIGRATION_VERSION).collect::<Vec<_>>(),
-        "discover must see all current migrations 001..037 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights; 035 = registry entry; 036 = registry audit hooks; 037 = tool_run_progress)"
+        "discover must see all current migrations 001..LATEST in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights; 035 = registry entry; 036 = registry audit hooks; 037 = tool_run_progress)"
     );
 
     let pool = open_memory_pool();
@@ -79,8 +79,8 @@ fn p2_4a_migrate_twice_no_diff_on_memory() {
     let last = first.last().expect("at least one migration applied");
     assert_eq!(
         (last.version, last.name.as_str()),
-        (43, "_workflow_run_lease"),
-        "first run must land 042 last"
+        (44, "_knowledge_source_fts"),
+        "first run must land the current chain tail (044 knowledge source fts)"
     );
     assert_eq!(
         last.version as i64,

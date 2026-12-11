@@ -105,13 +105,13 @@ fn p4_1_migrate_twice_no_diff_on_dev_copy() {
     assert_eq!(
         versions,
         (1..=database::LATEST_MIGRATION_VERSION).collect::<Vec<_>>(),
-        "discover must see all current migrations 001..037 in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights; 035 = registry entry; 036 = registry audit hooks)"
+        "discover must see all current migrations 001..LATEST in order (including MA-1 026 caller/api_key 两表 and MA-2 027 caller 归属列与 caller_budget and WSW-4 028 fuzz 两表; 033 = KSE review history; 034 = source data-rights; 035 = registry entry; 036 = registry audit hooks)"
     );
 
     reset_dev_copy();
     let pool = open_dev_pool();
 
-    // 第一次：全链 001..033 落地，链尾 033_knowledge_source_review_log（030 WSW-5/6 在前，WSW-4 为 028）。
+    // 第一次：全链 001..LATEST 落地（下面逐条钉死，漏一条就红）。
     let first = migrate(&pool, &dir).unwrap();
     let first_summary: Vec<(i64, String)> =
         first.iter().map(|m| (m.version, m.name.clone())).collect();
@@ -161,6 +161,7 @@ fn p4_1_migrate_twice_no_diff_on_dev_copy() {
             (41, "_resource_scope".to_string()),
             (42, "_api_key_expires".to_string()),
             (43, "_workflow_run_lease".to_string()),
+            (44, "_knowledge_source_fts".to_string()),
         ],
         "first run must apply exactly 001..043"
     );

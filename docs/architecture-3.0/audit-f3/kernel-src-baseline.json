@@ -1,5 +1,5 @@
 {
-  "note": "2026-12-11 重算（E9.1 文件棘轮）：crates/tool-engine/src/adapter/native_rust.rs 的两个测试模块拆成子模块文件 native_rust/nofile_tests.rs 与 native_rust/mixed_token_tests.rs，只为把 2098 行的适配器文件降到 1885 行；生产代码零行为改动（测试用例只换文件位置，super::* 仍指向 adapter::native_rust）。",
+  "note": "2026-12-11 重算：R5 缺陷修复（提交 b582b022）改 crates/mcp-server/src/bin/rp-mcp.rs 的 resolve_caller_key——042 迁移要求「到期与吊销必须同时判」，该函数原来只判 revoked_at，导致 key-rotate 宽限期结束后旧 key 在 rp-mcp 路径仍可用，而 rp_server 已拒（同库同 key 两入口两套结论）。改动只在授权 SQL 增加 expires_at 判据 + 注释，不动协议与工具面。",
   "kernelCrates": [
     "crates/agent-engine/src",
     "crates/tool-engine/src",
@@ -55,7 +55,7 @@
     "crates/intel-db/src/report_repo.rs": "46b5e86166cc65b7d4016dcdaa1e9825ab60f343",
     "crates/intel-db/src/run_pins.rs": "a8225cc8f8872e021374fa98333eb3bed388977f",
     "crates/intel-db/src/search_cache.rs": "659ce9909252951a3572f3b506c994d3010fecdf",
-    "crates/mcp-server/src/bin/rp-mcp.rs": "96502fb119434dd71995f81524bbda9294555174",
+    "crates/mcp-server/src/bin/rp-mcp.rs": "5397613a69d236da4c743105d7f809e6f9c1d225",
     "crates/mcp-server/src/catalog.rs": "78aed7a4b899abc9cb818287e43f84f208b18908",
     "crates/mcp-server/src/dispatch.rs": "65d33dea916662d119969bd4483da390b99e680f",
     "crates/mcp-server/src/dispatch/resolver.rs": "18d59e2735b5c3d3b2ad52379dc7fa3702fb8d77",
