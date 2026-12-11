@@ -252,6 +252,13 @@ pub async fn run_job(
         budget.retry_backoff_base_ms,
         budget.retry_backoff_max_ms,
     ));
+    // 稳态速率上限（令牌桶）：与退避闸互补——退避管「失败后慢下来」，
+    // 桶管「成功路径上不超过 N req/s」。None = 不限速（零额外开销）。
+    let bucket: Option<Arc<crate::token_bucket::TokenBucket>> =
+        budget.rate_limit_per_sec.and_then(|rate| {
+            let burst = budget.burst.unwrap_or_else(|| rate.ceil().max(1.0) as u32);
+            crate::token_bucket::TokenBucket::new(rate, burst).map(Arc::new)
+        });
     let mut last_send: Option<Instant> = None;
     let mut dispatched = initial_dispatched;
     let mut counters = FuzzJobSummary {
@@ -412,6 +419,34 @@ pub async fn run_job(
         if !backoff.is_disabled() && backoff.remaining() > Duration::ZERO {
             let go = backoff.wait_ready(&opts.cancel).await;
             if !go {
+                drop(permit);
+                cancelling = true;
+                break;
+            }
+        }
+
+        // 5b) 稳态限速闸（令牌桶）：不足 1 个令牌就按 wait_time 等够再取；
+        //     等待以 25ms 切片轮询 cancel（与退避闸同粒度），SIGTERM 不卡在
+        //     限速里。取令牌时可能被上一轮并发任务抢走 → 小循环重试，
+        //     而不是无脑继续（避免超发）。
+        if let Some(bucket) = bucket.as_ref() {
+            let mut cancelled = false;
+            while !bucket.try_acquire_one() {
+                let wait = bucket
+                    .wait_time(1)
+                    .unwrap_or_else(|| Duration::from_millis(25));
+                let slice = wait.min(Duration::from_millis(25));
+                if *opts.cancel.borrow() {
+                    cancelled = true;
+                    break;
+                }
+                tokio::time::sleep(slice).await;
+                if *opts.cancel.borrow() {
+                    cancelled = true;
+                    break;
+                }
+            }
+            if cancelled {
                 drop(permit);
                 cancelling = true;
                 break;

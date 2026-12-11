@@ -1111,3 +1111,87 @@ async fn match_hits_keywords_recorded() {
     assert!(hits.contains("TOKEN-FOUND"), "命中关键字在场：{hits}");
     assert!(!hits.contains("absent"), "未命中不投影");
 }
+
+#[tokio::test]
+async fn token_bucket_paces_steady_state_and_negative_control() {
+    // R8 稳态限速：rate_limit_per_sec=5（200ms/个）、burst=1、并发 1 →
+    // 4 条 case 的墙钟至少 ~600ms（首条免费，后 3 条各等 200ms）。
+    let (port, received, _t) = spawn_target(Behavior::Echo).await;
+    let store = mem_store();
+    let spec = echo_spec_json(
+        port,
+        &["t1", "t2", "t3", "t4"],
+        "cartesian",
+        serde_json::json!({
+            "max_requests": 10, "max_concurrency": 1,
+            "rate_window_ms": 0, "rate_max_requests": 0,
+            "min_request_interval_ms": 0, "max_duration_ms": 0,
+            "rate_limit_per_sec": 5.0, "burst": 1
+        }),
+        serde_json::json!({}),
+    );
+    let job_id = create_job(&store, "wsw-ses-fz4-test", &spec);
+    let started = std::time::Instant::now();
+    let summary = run_job(
+        &store,
+        &job_id,
+        job_opts(&job_id, "wsw-ses-fz4-test", rules_for(port), port),
+    )
+    .await
+    .expect("run ok");
+    let paced = started.elapsed();
+    assert_eq!(summary.state, "COMPLETED");
+    assert_eq!(summary.responded, 4, "限速不丢 case（不是 SKIPPED_BUDGET）");
+    assert_eq!(summary.skipped_budget, 0, "限速闸不产生 SKIPPED_BUDGET");
+    assert_eq!(received.lock().unwrap().len(), 4);
+    assert!(
+        paced >= Duration::from_millis(540),
+        "5/s + burst 1 派发 4 条应 ≥540ms（理论 600ms，留 10% 容差），实测 {paced:?}"
+    );
+
+    // 负控：同一负载去掉 rate_limit_per_sec，墙钟必须显著更短。
+    let (port2, _rx2, _t2) = spawn_target(Behavior::Echo).await;
+    let store2 = mem_store();
+    let spec2 = echo_spec_json(
+        port2,
+        &["t1", "t2", "t3", "t4"],
+        "cartesian",
+        budget_json(10, 1),
+        serde_json::json!({}),
+    );
+    let job2 = create_job(&store2, "wsw-ses-fz4-test", &spec2);
+    let started2 = std::time::Instant::now();
+    let summary2 = run_job(
+        &store2,
+        &job2,
+        job_opts(&job2, "wsw-ses-fz4-test", rules_for(port2), port2),
+    )
+    .await
+    .expect("run ok");
+    let unpaced = started2.elapsed();
+    assert_eq!(summary2.responded, 4);
+    assert!(
+        unpaced < paced,
+        "负控失败：不限速 {unpaced:?} 应快于限速 {paced:?}"
+    );
+}
+
+#[tokio::test]
+async fn token_bucket_invalid_budget_rejected() {
+    // fail-closed：rate_limit_per_sec = 0 与 burst = 0 都被 spec 预检拒绝。
+    let bad_rate = serde_json::json!({
+        "max_requests": 1, "max_concurrency": 1,
+        "rate_limit_per_sec": 0.0
+    });
+    let bad_burst = serde_json::json!({
+        "max_requests": 1, "max_concurrency": 1,
+        "rate_limit_per_sec": 5.0, "burst": 0
+    });
+    for budget in [bad_rate, bad_burst] {
+        let spec = echo_spec_json(1, &["x"], "cartesian", budget, serde_json::json!({}));
+        assert!(
+            wsw_runtime::fuzz::spec::prepare_spec(&spec).is_err(),
+            "非法限速预算必须被拒绝"
+        );
+    }
+}

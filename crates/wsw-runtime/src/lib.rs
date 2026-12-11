@@ -27,6 +27,7 @@ pub mod persist;
 pub mod scanner;
 pub mod scope;
 pub mod sender;
+pub mod token_bucket;
 pub mod wsframe;
 
 use serde::{Deserialize, Serialize};

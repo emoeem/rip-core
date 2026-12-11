@@ -101,7 +101,10 @@ pub enum FuzzMode {
 }
 
 /// 预算帽（D5；Rust 强制面。无显式 budget = spec 拒绝——fail-closed）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// 注意：因 `rate_limit_per_sec: Option<f64>`（f64 不实现 `Eq`），本结构只
+/// 派生 `PartialEq`；全仓无 `FuzzBudget` 的 `Eq`/哈希承载需求。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FuzzBudget {
     /// 总请求帽（必填 ≥ 1）。
     pub max_requests: u64,
@@ -127,6 +130,16 @@ pub struct FuzzBudget {
     /// 退避上限毫秒（指数增长封顶；0 = 不封顶，仍受 retry_backoff_base_ms 开关约束）。
     #[serde(default)]
     pub retry_backoff_max_ms: u64,
+    /// 稳态速率上限（每秒请求数）；None = 不限速。
+    ///
+    /// 与 `rate_window_ms`/`rate_max_requests` 的滑动窗口不同：窗口是
+    /// 「超帽即跳过（SKIPPED_BUDGET）」，令牌桶是「匀速等待后再发」——后者
+    /// 不丢 case，适合必须打完全量组合的稳态压测。
+    #[serde(default)]
+    pub rate_limit_per_sec: Option<f64>,
+    /// 令牌桶容量（允许的突发量）；None = 用 ceil(rate) 兜底。
+    #[serde(default)]
+    pub burst: Option<u32>,
 }
 
 fn default_max_concurrency() -> usize {
@@ -148,6 +161,22 @@ impl FuzzBudget {
             return Err(SpecError::BudgetInvalid(
                 "rate_window_ms and rate_max_requests must both be zero or both non-zero".into(),
             ));
+        }
+        // 令牌桶（稳态限速）：rate_limit_per_sec 若给出必须为有限正数。
+        if let Some(rate) = self.rate_limit_per_sec {
+            if !rate.is_finite() || rate <= 0.0 {
+                return Err(SpecError::BudgetInvalid(
+                    "rate_limit_per_sec must be a finite number > 0 when set".into(),
+                ));
+            }
+        }
+        // burst 若给出必须 >= 1（0 容量的桶永远取不到令牌）。
+        if let Some(b) = self.burst {
+            if b == 0 {
+                return Err(SpecError::BudgetInvalid(
+                    "burst must be >= 1 when set".into(),
+                ));
+            }
         }
         Ok(())
     }
