@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "F4 分层数据（唯一权威）。layer/owner 取自 F1 01-module-inventory.md:15-43；sameLayerContract 逐条对应 04-dependency-graph.md:15-43 的实测同层边。改这张表等于改架构契约，必须走评审。",
+  "note": "F4 分层数据（唯一权威）。layer/owner 取自 F1 01-module-inventory.md:15-43；sameLayerContract 逐条对应 04-dependency-graph.md:15-43 的实测同层边。改这张表等于改架构契约，必须走评审。 2026-12-11: 补登四个 workspace 外独立发布包（report-contract / retrieval-fusion / runner-contracts / tool-state-machine）到 L0，命名检查此前报 R-CRATE-UNKNOWN 致门禁4 红；四包零内部依赖，不引入新的跨层边。",
   "layerNames": {
     "0": "L0 Foundation",
     "1": "L1 Knowledge Plane",
@@ -168,6 +168,26 @@
       "layer": 1,
       "owner": "core",
       "role": "F3 通用注册面（registry_entry 四表 + 注册/升级/下线/灰度四动作 + 同事务审计 + reconcile）"
+    },
+    "report-contract": {
+      "layer": 0,
+      "owner": "core",
+      "role": "独立发布包：报告契约类型（workspace 外，publish 策略见 ADR-003）"
+    },
+    "runner-contracts": {
+      "layer": 0,
+      "owner": "core",
+      "role": "独立发布包：Runner 契约类型（工具执行结果/取消/超时词表）"
+    },
+    "retrieval-fusion": {
+      "layer": 0,
+      "owner": "core",
+      "role": "独立发布包：检索融合算法（RRF/去重），零内部依赖"
+    },
+    "tool-state-machine": {
+      "layer": 0,
+      "owner": "core",
+      "role": "独立发布包：工具执行状态机，零内部依赖"
     }
   },
   "pythonModules": {
