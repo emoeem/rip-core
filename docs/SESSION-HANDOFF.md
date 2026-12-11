@@ -1400,3 +1400,24 @@ cd /media/emo/code/pensting/rip-core && git push origin main
 迁移链尾：`LATEST_MIGRATION_VERSION = 40`（039/040 同批落地）。矩阵增量见 `docs/phase10/PRODUCTION-READINESS-MATRIX.md` §8（P11-1..P11-5，与 §2 的 33 行不混算）。
 
 未做（写在方案 §9.6，不假装）：provider 矩阵 / HTTP 代理；策略决定参与形态；search-engine 与 plugin-runtime 的 workspace 下推（R3 剩余）；折叠的自动触发阈值；online 学习排序（`tool_execution` 数据恒空）。
+
+## P11 增量收口：CI 检查器实跑 + 支持矩阵（2026-12-11，同批次续）
+
+- **C4（部分）**：`.github/workflows/ci.yml` 的 `python-workers` job 新增两步——
+  「架构检查器实跑」（`arch_three_way_check` / `arch_dep_check` /
+  `arch_domain_coupling_check` / `f2_contract_check fields|ownership`）与
+  「上下文折叠经济学工具自证」（`context_econ.py --self-test`）。本机等价实跑输出：
+  `RESULT: PASS, violations=0`（三分）、`packages=33 crate-edges=123 ... OK 依赖方向检查通过`、
+  `violations=0 data_errors=0`（领域耦合）、`26/26` 归属覆盖、`self-test ok: breakeven, folds, ...`。
+  YAML 用 `yaml.safe_load` 校验通过（21 steps）。
+- **D4 + R12 + A3**：新增 `docs/phase10/SUPPORT-AND-UNSUPPORTED.md`——已验证平台只有
+  「CachyOS / x86_64 / rustc 1.99.1 / Python 3.14.10」一行（带命令），并逐条写明
+  **明确不支持**的 7 项（第三方记忆 provider、记忆 HTTP 代理、跨 workspace 管理员读、
+  折叠自动触发、online 学习排序、迁移自动回滚、集群模式）。同批新增 `CHANGELOG.md`
+  （Keep a Changelog 形态，`[Unreleased]` 记 P11 五件）。
+- **E2**：`docs/phase10/PRODUCTION-READINESS-MATRIX.md` 头部加「增量声明」——§1–§7 冻结在
+  审计当日 `619949d0`，新事实只进 §8（当前 `c8b10b23`），两类内容不混算。
+- **R3 剩余仍开**：`crates/search-engine/src` 与 `crates/plugin-runtime/src` 的 workspace
+  下推没做。原因不是懒：检索索引库（`search_index_doc`）是**可重建派生物**，它的 workspace
+  真值来自上游表；先给索引加一列会把「隔离」变成标签而不是约束。正确做法是先定「索引侧
+  workspace 真值从哪张表来」，这需要设计决议，已列进 §8 的缺口列。

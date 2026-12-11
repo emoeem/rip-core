@@ -227,6 +227,18 @@ jobs:
       - name: 公共 API 基线检查（独立发布包，破坏性变更即红）
         run: python3 scripts/public_api_snapshot.py --check docs/api/public-api-baseline.txt
 
+      - name: 架构检查器实跑（E10 C4：三层方向 / 三分契约 / 领域耦合 / F2 归属）
+        run: |
+          set -e
+          python3 scripts/arch_three_way_check.py
+          python3 scripts/arch_dep_check.py
+          python3 scripts/arch_domain_coupling_check.py
+          python3 scripts/f2_contract_check.py fields
+          python3 scripts/f2_contract_check.py ownership
+
+      - name: 上下文折叠经济学工具自证（P11）
+        run: python3 -I scripts/context_econ.py --self-test
+
       - name: 大文件治理基线工具回归（E9.1）
         run: python3 scripts/tests/test_file_size_audit.py
 
