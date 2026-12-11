@@ -203,7 +203,8 @@ mod tests {
             // LATEST_MIGRATION_VERSION），新增迁移只需改那一处；
             // 常量与 migrations/ 目录最大编号由 database 的链尾守卫单测互校。
             assert_eq!(
-                level, database::LATEST_MIGRATION_VERSION,
+                level,
+                database::LATEST_MIGRATION_VERSION,
                 "内存库迁移水位必须等于当前链尾（database::LATEST_MIGRATION_VERSION）"
             );
             let sha = "ab".to_string() + &"0".repeat(62);

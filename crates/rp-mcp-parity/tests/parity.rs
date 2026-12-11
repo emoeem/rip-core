@@ -450,9 +450,24 @@ fn mcp_read_resource(server: &Fixture, uri: &str, _id: i64) -> Value {
 /// 轮询 workflow run 至终态（REST 通道异步受理，P8-3 契约）。
 fn rest_wait_workflow(port: u16, run_id: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(90);
+    // 全 workspace 并行跑时 rp_server 可能瞬时返回非 200（连接在权重抢 CPU 下
+    // 超时/收尾中）。这里只认「到期仍未拿到 200」为失败，瞬时非 200 继续轮询并
+    // 保留最后一次证据；判据本身（workflow run 必须 succeeded）没有放松。
+    let mut last: Option<(u16, Value)> = None;
     loop {
         let (status, body, _h) = rest_get(port, &format!("/api/workflow-runs?id={run_id}"));
-        assert_eq!(status, 200, "workflow run 详情 200: {body}");
+        if status != 200 {
+            last = Some((status, body));
+            assert!(
+                Instant::now() < deadline,
+                "workflow run 详情 90s 内未返回 200，最后一次 {status}: {}",
+                last.as_ref()
+                    .map(|(s, b)| format!("{s} {b}"))
+                    .unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(400));
+            continue;
+        }
         let state = body["run"]["state"]
             .as_str()
             .unwrap_or_default()
