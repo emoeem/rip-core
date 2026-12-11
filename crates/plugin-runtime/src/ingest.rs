@@ -702,7 +702,9 @@ fn with_snapshot(mut item: ExtendedItem, cfg: &KindConfig, snap: &SnapshotCtx) -
 mod markdown;
 mod nuclei;
 mod parser_port;
-pub use parser_port::{BuiltinKnowledgeSourceParser, KnowledgeSourceParser};
+pub use parser_port::{
+    BuiltinKnowledgeSourceParser, KindParserFn, KnowledgeSourceParser, ParserRegistry,
+};
 mod parsers;
 mod source_collection;
 mod sqlite_store;

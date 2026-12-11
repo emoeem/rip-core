@@ -53,7 +53,7 @@ pub use ingest::{
     ingest_knowledge_source, ingest_knowledge_source_with_adapters,
     ingest_knowledge_source_with_opts, ingest_knowledge_source_with_store,
     report_json as ingest_report_json, BuiltinKnowledgeSourceParser, IngestBatch, IngestOptions,
-    IngestReport, IngestWriteReport, KnowledgeSourceParser, KnowledgeSourceStore,
+    IngestReport, IngestWriteReport, KnowledgeSourceParser, KnowledgeSourceStore, ParserRegistry,
     StixDecodedBundle, CONTENT_KINDS, EXTENDED_CONTENT_KINDS, INGEST_PERMISSION_REQUIRED,
     RTIS_CONTENT_KINDS,
 };

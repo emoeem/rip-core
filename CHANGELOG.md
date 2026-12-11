@@ -24,6 +24,16 @@
 - `docs/phase10/SUPPORT-AND-UNSUPPORTED.md`：已验证平台、明确不支持的项、版本承诺。
 - CI `python-workers` job 新增「架构检查器实跑」与「折叠经济学自证」两步。
 
+- **B3 可替换解析层（2026-12-11）**
+  - `plugin-runtime`：新增 `ParserRegistry`（`ingest/parser_port.rs`）。按
+    **(content_kind, parser 键) 配对**注册覆盖，粒度精确到 `KIND_PARSER` 的那一对；
+    未注册回落 `BuiltinKnowledgeSourceParser`，默认行为不变。注册表只换
+    「怎么从包目录解析出条目」——manifest 权限、parser 键白名单、license 策略、
+    `max_entries` 截断、kind 一致性校验、持久化仍由编排面执行，
+    所以未在白名单里的配对即使注册也报 `ingest_kind_parser_mismatch`。
+  - `crates/plugin-runtime/tests/parser_registry_port.rs`：4 例钉住默认零变化、
+    覆盖只影响自身配对、白名单不可绕过、跨 kind 输出被拒。
+
 - **B4 检索质量门与跨后端口径（2026-12-11）**
   - `retrieval-fusion::metrics`（新增模块，零依赖）：`QueryMetrics` /
     `AggregateMetrics` / `QualityThresholds` / `GateVerdict`，把 Recall@K、
