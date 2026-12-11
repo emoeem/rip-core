@@ -369,6 +369,9 @@ def _load_caller_keys() -> dict | None:
                 "SELECT ak.key_hash, ak.caller_id, c.display_name, c.permission_level"
                 " FROM api_key AS ak JOIN caller AS c ON c.caller_id = ak.caller_id"
                 " WHERE ak.revoked_at IS NULL AND c.revoked_at IS NULL"
+                # R5：到期 key 不进加载面（042 expires_at；NULL = 长期有效）。
+                " AND (ak.expires_at IS NULL"
+                " OR ak.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
             ).fetchall()
         finally:
             conn.close()
@@ -406,7 +409,10 @@ def _resolve_caller_key(supplied: str) -> str | None:
             row = conn.execute(
                 "SELECT ak.key_hash, ak.caller_id"
                 " FROM api_key AS ak JOIN caller AS c ON c.caller_id = ak.caller_id"
-                " WHERE ak.key_hash = ? AND ak.revoked_at IS NULL AND c.revoked_at IS NULL",
+                " WHERE ak.key_hash = ? AND ak.revoked_at IS NULL AND c.revoked_at IS NULL"
+                # R5：过期 key 每请求直查即失效（无缓存，宽限期一到立刻生效）。
+                " AND (ak.expires_at IS NULL"
+                " OR ak.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
                 (key_hash,),
             ).fetchone()
         finally:

@@ -95,8 +95,8 @@ fn p7_1_migrate_twice_no_diff_and_fk_rejects_missing_definition() {
     let last = first.last().expect("at least one migration applied");
     assert_eq!(
         (last.version, last.name.as_str()),
-        (41, "_resource_scope"),
-        "chain tail is now 041 (041 resource scope; 040 context fold; 039 memory plane; 038 context workspace scope)"
+        (42, "_api_key_expires"),
+        "chain tail is now 042 (042 api key expires; 041 resource scope; 040 context fold; 039 memory plane)"
     );
     assert_eq!(
         last.version as i64,

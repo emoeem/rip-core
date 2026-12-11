@@ -159,6 +159,7 @@ fn p1_3_migrate_twice_no_diff_on_dev_copy() {
             (39, "_memory_plane".to_string()),
             (40, "_context_fold".to_string()),
             (41, "_resource_scope".to_string()),
+            (42, "_api_key_expires".to_string()),
         ],
         "first run must apply exactly 001..041"
     );

@@ -88,3 +88,5 @@ experiments/
 
 # Standalone excluded Core packages build in package-local target directories.
 crates/*/target/
+.pgdata/
+.pgsock/

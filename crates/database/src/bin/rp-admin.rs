@@ -12,6 +12,7 @@
 //! rp-admin key-gen        --db PATH --caller-id ID [--label LABEL]
 //! rp-admin key-list       --db PATH [--caller-id ID] [--include-revoked]
 //! rp-admin key-revoke     --db PATH --key-hash HASH
+//! rp-admin key-rotate     --db PATH --caller-id ID [--label LABEL] [--grace-hours N]
 //! rp-admin budget-set     --db PATH --caller-id ID [--max-parallel-subtasks N]
 //!                         [--max-concurrent-runs N] [--rate-window-ms MS]
 //!                         [--rate-max-steps N] [--budget-max-steps-per-run N]
@@ -101,6 +102,14 @@ enum Mode {
         db: PathBuf,
         key_hash: String,
     },
+    /// R5：签发新 key，并把该 caller 现有有效 key 置上 `expires_at`。
+    KeyRotate {
+        db: PathBuf,
+        caller_id: String,
+        label: Option<String>,
+        /// 旧 key 宽限小时数（0 = 立即吊销；缺省 24）。
+        grace_hours: u64,
+    },
     // MA-2（D6）caller 预算面四子命令（027 caller_budget 表唯一写入口）。
     BudgetSet {
         db: PathBuf,
@@ -135,6 +144,7 @@ fn usage() -> &'static str {
         rp-admin key-gen        --db PATH --caller-id ID [--label LABEL]
         rp-admin key-list       --db PATH [--caller-id ID] [--include-revoked]
         rp-admin key-revoke     --db PATH --key-hash HASH
+        rp-admin key-rotate     --db PATH --caller-id ID [--label LABEL] [--grace-hours N]
 
 backup         在线快照 + tar 归档（manifest 逐成员 sha256；源库只读零写入）
 restore        解包校验（sha256/integrity_check/user_version）后原子替换目标库
@@ -179,13 +189,14 @@ fn parse_args() -> Result<Mode, String> {
             | "key-gen"
             | "key-list"
             | "key-revoke"
+            | "key-rotate"
             | "budget-set"
             | "budget-show"
             | "budget-clear"
             | "caller-revoke"
     ) {
         return Err(format!(
-            "unknown mode {mode}: expected backup|restore|verify-archive|drill-backup|reten-archive|caller-add|caller-list|key-gen|key-list|key-revoke|budget-set|budget-show|budget-clear|caller-revoke"
+            "unknown mode {mode}: expected backup|restore|verify-archive|drill-backup|reten-archive|caller-add|caller-list|key-gen|key-list|key-revoke|key-rotate|budget-set|budget-show|budget-clear|caller-revoke"
         ));
     }
     let mut db: Option<PathBuf> = None;
@@ -202,6 +213,7 @@ fn parse_args() -> Result<Mode, String> {
     let mut label: Option<String> = None;
     let mut key_hash: Option<String> = None;
     let mut include_revoked = false;
+    let mut grace_hours: Option<u64> = None;
     let mut work: Option<PathBuf> = None;
     let mut keep = false;
     // MA-2 budget 面参数（缺省 0 = 并行关/帽不限/沿用 LoopConfig，D2）。
@@ -246,6 +258,18 @@ fn parse_args() -> Result<Mode, String> {
             "--label" => label = Some(need_value(&argv, &mut i, "--label")?),
             "--key-hash" => key_hash = Some(need_value(&argv, &mut i, "--key-hash")?),
             "--include-revoked" => include_revoked = true,
+            "--grace-hours" => {
+                let value = need_value(&argv, &mut i, "--grace-hours")?;
+                let hours: u64 = value
+                    .parse()
+                    .map_err(|_| format!("--grace-hours must be u64 >= 0, got {value}"))?;
+                if hours > 24 * 30 {
+                    return Err(format!(
+                        "--grace-hours 上限 720（30 天），got {hours}（宽限期越长，泄漏的旧 key 活得越久）"
+                    ));
+                }
+                grace_hours = Some(hours);
+            }
             "--work" => work = Some(PathBuf::from(need_value(&argv, &mut i, "--work")?)),
             "--keep" => keep = true,
             "--max-parallel-subtasks" => {
@@ -362,6 +386,21 @@ fn parse_args() -> Result<Mode, String> {
                 return Err("key-hash 须为 64 位小写 hex（sha256，key-list 输出形状）".into());
             }
             Ok(Mode::KeyRevoke { db, key_hash })
+        }
+        "key-rotate" => {
+            let db = db.ok_or("key-rotate requires --db")?;
+            let caller_id = caller_id.ok_or("key-rotate requires --caller-id")?;
+            if !caller_id.starts_with("caller-") {
+                return Err(format!(
+                    "--caller-id must start with 'caller-'（026 CHECK），got {caller_id}"
+                ));
+            }
+            Ok(Mode::KeyRotate {
+                db,
+                caller_id,
+                label,
+                grace_hours: grace_hours.unwrap_or(24),
+            })
         }
         "budget-set" => {
             let db = db.ok_or("budget-set requires --db")?;
@@ -645,6 +684,108 @@ fn run(mode: Mode) -> Result<(), String> {
                 .map_err(|e| e.to_string())?
             );
         }
+        Mode::KeyRotate {
+            db,
+            caller_id,
+            label,
+            grace_hours,
+        } => {
+            let pool = open_writable_migrated(&db)?;
+            // caller 存在性 + 停用面（与 key-gen 同口径：停用 caller 不轮换）。
+            let revoked: Option<Option<String>> = pool
+                .with_conn(|c| {
+                    c.query_row(
+                        "SELECT revoked_at FROM caller WHERE caller_id = ?1",
+                        rusqlite::params![caller_id],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .map(Some)
+                    .or_else(|err| match err {
+                        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                        other => Err(other),
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            match revoked {
+                None => return Err(format!("caller 不存在：{caller_id}（先 caller-add）")),
+                Some(Some(revoked_at)) => {
+                    return Err(format!(
+                        "caller {caller_id} 已停用（revoked_at={revoked_at}），不轮换"
+                    ))
+                }
+                Some(None) => {}
+            }
+            let plaintext = new_key_plaintext()?;
+            let key_hash = key_hash_hex(&plaintext);
+            let grace_spec = format!("+{grace_hours} hours");
+            let (created_at, expired_old, old_expires_at) = pool
+                .with_conn(|c| -> rusqlite::Result<(String, usize, Option<String>)> {
+                    let ts: String =
+                        c.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |r| {
+                            r.get(0)
+                        })?;
+                    c.execute(
+                        "INSERT INTO api_key (key_hash, caller_id, label, created_at) \
+                         VALUES (?1, ?2, ?3, ?4)",
+                        rusqlite::params![key_hash, caller_id, label, ts],
+                    )?;
+                    if grace_hours == 0 {
+                        // 零宽限 = 立即吊销旧 key（rotation 的「硬切」形态）。
+                        let n = c.execute(
+                            "UPDATE api_key SET revoked_at = ?1 \
+                             WHERE caller_id = ?2 AND revoked_at IS NULL \
+                               AND (expires_at IS NULL \
+                                    OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')) \
+                               AND key_hash <> ?3",
+                            rusqlite::params![ts, caller_id, key_hash],
+                        )?;
+                        return Ok((ts, n, None));
+                    }
+                    let n = c.execute(
+                        "UPDATE api_key SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ','now', ?1) \
+                         WHERE caller_id = ?2 AND revoked_at IS NULL \
+                           AND (expires_at IS NULL \
+                                OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')) \
+                           AND key_hash <> ?3",
+                        rusqlite::params![grace_spec, caller_id, key_hash],
+                    )?;
+                    let deadline: Option<String> = c
+                        .query_row(
+                            "SELECT expires_at FROM api_key \
+                             WHERE caller_id = ?1 AND revoked_at IS NULL AND key_hash <> ?2 \
+                             ORDER BY expires_at LIMIT 1",
+                            rusqlite::params![caller_id, key_hash],
+                            |r| r.get::<_, Option<String>>(0),
+                        )
+                        .ok()
+                        .flatten();
+                    Ok((ts, n, deadline))
+                })
+                .map_err(|e| e.to_string())?;
+            eprintln!(
+                "[rp-admin] 警示：新 key 明文仅此一次展示；旧 key {} 条已设为 {} 后失效",
+                expired_old,
+                if grace_hours == 0 {
+                    "立即".to_string()
+                } else {
+                    format!("{grace_hours} 小时")
+                }
+            );
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "key": plaintext,
+                    "key_hash": key_hash,
+                    "caller_id": caller_id,
+                    "label": label,
+                    "created_at": created_at,
+                    "grace_hours": grace_hours,
+                    "old_keys_expired": expired_old,
+                    "old_keys_expire_at": old_expires_at,
+                }))
+                .map_err(|e| e.to_string())?
+            );
+        }
         Mode::KeyList {
             db,
             caller_id,
@@ -653,7 +794,7 @@ fn run(mode: Mode) -> Result<(), String> {
             let pool = open_writable_migrated(&db)?;
             let rows: Vec<KeyRow> = pool
                 .with_conn(|c| -> rusqlite::Result<Vec<KeyRow>> {
-                    let mut sql = "SELECT key_hash, caller_id, label, created_at, last_used_at, revoked_at FROM api_key".to_string();
+                    let mut sql = "SELECT key_hash, caller_id, label, created_at, last_used_at, revoked_at, expires_at FROM api_key".to_string();
                     if caller_id.is_some() {
                         sql.push_str(" WHERE caller_id = ?1");
                     }
@@ -674,6 +815,7 @@ fn run(mode: Mode) -> Result<(), String> {
                             created_at: r.get(3)?,
                             last_used_at: r.get(4)?,
                             revoked_at: r.get(5)?,
+                            expires_at: r.get(6)?,
                         })
                     };
                     let rows = match caller_id {
@@ -1082,6 +1224,8 @@ struct KeyRow {
     created_at: String,
     last_used_at: Option<String>,
     revoked_at: Option<String>,
+    /// R5：到期时间（NULL = 长期有效；与 revoked_at 分工见 042 迁移抬头）。
+    expires_at: Option<String>,
 }
 
 #[cfg(test)]
