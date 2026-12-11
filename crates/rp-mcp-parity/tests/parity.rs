@@ -453,17 +453,12 @@ fn rest_wait_workflow(port: u16, run_id: &str) -> Value {
     // 全 workspace 并行跑时 rp_server 可能瞬时返回非 200（连接在权重抢 CPU 下
     // 超时/收尾中）。这里只认「到期仍未拿到 200」为失败，瞬时非 200 继续轮询并
     // 保留最后一次证据；判据本身（workflow run 必须 succeeded）没有放松。
-    let mut last: Option<(u16, Value)> = None;
     loop {
         let (status, body, _h) = rest_get(port, &format!("/api/workflow-runs?id={run_id}"));
         if status != 200 {
-            last = Some((status, body));
             assert!(
                 Instant::now() < deadline,
-                "workflow run 详情 90s 内未返回 200，最后一次 {status}: {}",
-                last.as_ref()
-                    .map(|(s, b)| format!("{s} {b}"))
-                    .unwrap_or_default()
+                "workflow run 详情 90s 内未返回 200，最后一次 {status}: {body}"
             );
             std::thread::sleep(Duration::from_millis(400));
             continue;
