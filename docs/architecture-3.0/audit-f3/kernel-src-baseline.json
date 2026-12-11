@@ -1,5 +1,5 @@
 {
-  "note": "2026-12-10 重算，均无注册面（a3）改动，5 个提交全部是内核缺陷修复：①f1f182bb mcp-server tools/list 双前缀名 rip.rip.* 修正 + 目录字段补齐；②2cf0f963 rp-tool MCP 通道在收到响应前关 stdin 导致慢工具误报 mcp_no_reply；③28b6067c tool-registry 孤儿行连 lifecycle 一起禁（目录与磁盘一致）；④dd674ae4 native-rust 工作区根绝对化 + 混合 token 槽位边界；⑤be015099 jsonschema input_schema default 派发前落地。判据「新增注册项不改内核实现」未被违反——本轮无任何注册项新增改动内核，基线此前只是滞后于 2026-12-09 的缺陷修复。历史：2026-12-05 三次更新（rp-semgrep-guard 更名、清单基线 follow 仓库名、batch_review 路径 env 化、rp-agent 装配点只认环境变量）。\n\n2026-12-11: 重建基线至 4245fa5b（E1 runner 收口把 native_rust/podman_host/python_worker 的失败证据构造收敛到 adapter::OutcomeParts，E7 契约 v2 与 mcp-server cancel 语义修正同期改动内核 src；均为计划内改动，非新增注册项引入）。",
+  "note": "2026-12-10 重算，均无注册面（a3）改动，5 个提交全部是内核缺陷修复：①f1f182bb mcp-server tools/list 双前缀名 rip.rip.* 修正 + 目录字段补齐；②2cf0f963 rp-tool MCP 通道在收到响应前关 stdin 导致慢工具误报 mcp_no_reply；③28b6067c tool-registry 孤儿行连 lifecycle 一起禁（目录与磁盘一致）；④dd674ae4 native-rust 工作区根绝对化 + 混合 token 槽位边界；⑤be015099 jsonschema input_schema default 派发前落地。判据「新增注册项不改内核实现」未被违反——本轮无任何注册项新增改动内核，基线此前只是滞后于 2026-12-09 的缺陷修复。历史：2026-12-05 三次更新（rp-semgrep-guard 更名、清单基线 follow 仓库名、batch_review 路径 env 化、rp-agent 装配点只认环境变量）。\n\n2026-12-11: 重建基线至 4245fa5b（E1 runner 收口把 native_rust/podman_host/python_worker 的失败证据构造收敛到 adapter::OutcomeParts，E7 契约 v2 与 mcp-server cancel 语义修正同期改动内核 src；均为计划内改动，非新增注册项引入）。\n\n2026-12-11 (R7): 重建基线至 rp-admin 042/context load 之后——唯一内核改动是 crates/tool-engine/src/adapter/native_rust.rs 增加 RLIMIT_NOFILE 护栏（NativeRustConfig.max_open_files + prlimit --nofile / systemd-run -pLimitNOFILE），属计划内执行安全改动，无新增注册项。\n",
   "kernelCrates": [
     "crates/agent-engine/src",
     "crates/tool-engine/src",
@@ -77,7 +77,7 @@
     "crates/research-engine/src/reproducibility.rs": "a5b9ee6cc105830e6b94bb066a6ba9e620444da1",
     "crates/tool-engine/src/adapter/egress_proxy.rs": "05a65a5128204d8484214ed70fa6b6c5433a8f74",
     "crates/tool-engine/src/adapter/mod.rs": "8f1ea5e5196c3ddc85b1378edc7fc029a6eb26e1",
-    "crates/tool-engine/src/adapter/native_rust.rs": "4e55fec6851273d48dbc8e860b8c604bd1d4bc12",
+    "crates/tool-engine/src/adapter/native_rust.rs": "4a0981c35cf46a82f7b94465b23a054f94486539",
     "crates/tool-engine/src/adapter/podman_host.rs": "ee0b9298645a0223bc54115c84d4c8bee9273c44",
     "crates/tool-engine/src/adapter/python_worker.rs": "441148cf44b77591477fa13be17a7e9c8abec843",
     "crates/tool-engine/src/adapter/structured_output.rs": "e10fb694e5179c5904f8de495435b1d5cd53cf70",
