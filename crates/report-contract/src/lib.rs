@@ -2,4 +2,4 @@
 
 pub mod ir;
 
-pub use ir::{from_json, validate_ir, ReportIr};
+pub use ir::{from_json, validate_ir, ReportIr, IR_V1_SCHEMA};

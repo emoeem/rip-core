@@ -23,6 +23,13 @@
 - `docs/phase10/SUPPORT-AND-UNSUPPORTED.md`：已验证平台、明确不支持的项、版本承诺。
 - CI `python-workers` job 新增「架构检查器实跑」与「折叠经济学自证」两步。
 
+### Fixed
+
+- `report-contract`：`IR_V1_SCHEMA` 的 `include_str!` 从仓库根
+  （`../../../schemas/...`）改为 crate 内副本（`../schemas/...`），解包/发布后自足；
+  新增用例 `vendored_schema_matches_repo_authority` 守「副本与仓库根权威文件逐字节一致」。
+  公共 API 基线随之更新一行——**类型未变**，变的是该 const 的源码字面量路径。
+
 ### Changed
 
 - 迁移链尾 `LATEST_MIGRATION_VERSION` 37 → **40**；`crates/database/tests/

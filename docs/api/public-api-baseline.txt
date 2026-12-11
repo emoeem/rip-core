@@ -5,7 +5,7 @@
 report-contract	src/ir.rs	const	pub const COVERAGE_DIMENSIONS: &[&str] = &[ "assets", "api_endpoints", "identity_permissions", "input_points", "business_flows", "file_processing", "data_flows", ];
 report-contract	src/ir.rs	const	pub const EVIDENCE_TYPES: &[&str] = &["provider_result", "normalized_result", "log_excerpt"];
 report-contract	src/ir.rs	const	pub const EVIDENCE_URI_PREFIXES: &[&str] = &["ripartifact: fn default_language() -> String
-report-contract	src/ir.rs	const	pub const IR_V1_SCHEMA: &str = include_str!("../../../schemas/report-ir/report-ir-v1.schema.json");
+report-contract	src/ir.rs	const	pub const IR_V1_SCHEMA: &str = include_str!("../schemas/report-ir/report-ir-v1.schema.json");
 report-contract	src/ir.rs	const	pub const REMEDIATION_PRIORITIES: &[&str] = &["immediate", "high", "medium", "low"];
 report-contract	src/ir.rs	const	pub const REPORT_KINDS: &[&str] = &["src_vuln_report", "pentest_report", "management_report"];
 report-contract	src/ir.rs	const	pub const RESULT_STATES: &[&str] = &[ "confirmed", "false_positive", "not_reproduced", "not_tested", "inconclusive", ];

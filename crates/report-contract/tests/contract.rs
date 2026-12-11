@@ -62,3 +62,21 @@ fn contract_round_trips_without_requiring_database_or_renderer() {
     let encoded = serde_json::to_value(report).expect("serialize report");
     validate_ir(&encoded).expect("round-trip remains valid");
 }
+
+/// C2：`IR_V1_SCHEMA` 的编译期内嵌源必须是 crate 内的副本（解包/发布后自足）。
+/// 这里守住"副本与仓库根权威文件逐字节一致"，防止两份漂移。
+#[test]
+fn vendored_schema_matches_repo_authority() {
+    let authority = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas/report-ir/report-ir-v1.schema.json");
+    if !authority.exists() {
+        // 独立解包场景：仓库根的 schemas/ 不在场，此时内嵌副本就是唯一真相。
+        assert!(!report_contract::IR_V1_SCHEMA.is_empty());
+        return;
+    }
+    let on_disk = std::fs::read_to_string(&authority).expect("read authority schema");
+    assert_eq!(
+        report_contract::IR_V1_SCHEMA, on_disk,
+        "crates/report-contract/schemas/ 下的副本与 schemas/report-ir/ 的权威文件不一致：请同步副本"
+    );
+}

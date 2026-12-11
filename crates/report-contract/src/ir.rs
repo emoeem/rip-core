@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// IR v1 schema 文本（编译期内嵌；落盘单点 schemas/report-ir/report-ir-v1.schema.json）。
-pub const IR_V1_SCHEMA: &str = include_str!("../../../schemas/report-ir/report-ir-v1.schema.json");
+pub const IR_V1_SCHEMA: &str = include_str!("../schemas/report-ir/report-ir-v1.schema.json");
 
 /// severity 词表（D1——RTIS 权威值镜像只读，03-DOMAIN-MODEL :140）。
 pub const SEVERITIES: &[&str] = &["critical", "high", "medium", "low", "info"];
