@@ -77,6 +77,9 @@ EXACT: dict[str, str] = {
     "db": "unavailable",
     "not_found": "not_found",
     "illegal_transition": "conflict",
+    # run 被另一个推进者持有（043 租约）：是"当前状态冲突"，不是实现缺陷。
+    # 归 internal 会误导运维去报警查 bug，实际处置是稍后重试。
+    "run_leased": "conflict",
     "cycle_detected": "validation",
     "full": "unavailable",
     "not_running": "unavailable",

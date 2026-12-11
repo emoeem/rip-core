@@ -2,7 +2,7 @@
  "schema": 1,
  "generatedBy": "scripts/generate_error_catalog.py",
  "rule": "code = rip.<area>.<enum>.<variant>；enum/variant 为 Rust 标识符的 snake_case",
- "count": 248,
+ "count": 249,
  "codes": [
   {
    "code": "rip.agent.agent_error.broker",
@@ -1330,6 +1330,14 @@
    "enum": "workflow_error",
    "variant": "parse",
    "class": "validation",
+   "crate": "workflow-engine"
+  },
+  {
+   "code": "rip.workflow.workflow_error.run_leased",
+   "area": "workflow",
+   "enum": "workflow_error",
+   "variant": "run_leased",
+   "class": "conflict",
    "crate": "workflow-engine"
   },
   {
