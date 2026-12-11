@@ -13,6 +13,7 @@ pub mod ir;
 pub mod ooxml;
 pub mod qc;
 pub mod render;
+pub mod untrusted;
 
 pub use fonts::{discover_system_fonts, FontSource};
 pub use ir::{from_json, validate_ir, ReportIr};
@@ -25,3 +26,4 @@ pub use render::markdown::render_markdown;
 pub use render::pdf::render_pdf;
 pub use render::sarif::render_sarif;
 pub use render::svg::render_attack_path_svg;
+pub use untrusted::{attach_to_ir, sanitize, SanitizedText};
