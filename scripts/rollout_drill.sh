@@ -6,7 +6,11 @@
 # 用法：bash scripts/rollout_drill.sh [OLD_PORT] [NEW_PORT]
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "${REPO}"
-OLD_PORT="${1:-7894}"; NEW_PORT="${2:-7895}"
+# 端口：默认动态挑两个空闲端口。固定端口在共享 runner 上会被别的作业占掉，
+# 表现出来就是"旧实例没起来"，把演练判红——那与灰度逻辑无关，是最会骗人的一类失败。
+pick_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'; }
+OLD_PORT="${1:-$(pick_port)}"; NEW_PORT="${2:-$(pick_port)}"
+while [[ "${NEW_PORT}" == "${OLD_PORT}" ]]; do NEW_PORT="$(pick_port)"; done
 TOKEN="drill-$$"
 D="target/rollout-drill"; rm -rf "$D"; mkdir -p "$D"
 SEED="migrations/platform-fullbatch.db"; [[ -f "$SEED" ]] || SEED="migrations/platform.db"
@@ -24,7 +28,8 @@ boot() { # $1=log $2=port
   echo $!
 }
 wait_up() { # $1=port
-  for _ in $(seq 1 40); do
+  # 120 × 0.5s = 60s：冷启动 runner 上服务首启明显慢于本机，20s 不够。
+  for _ in $(seq 1 120); do
     code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${TOKEN}" \
       "http://127.0.0.1:$1/api/overview" 2>/dev/null)"
     [[ "$code" == "200" ]] && return 0
