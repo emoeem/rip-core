@@ -254,11 +254,28 @@ test.describe("P6-8 真实后端操作回路（RP_P6_E2E=1）", () => {
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
     const backend = proc?.env?.RP_P6_BASE_URL ?? "";
     const token = proc?.env?.RP_P6_TOKEN ?? "";
-    await page.route("**/api/**", (route) => {
+    // 2026-12-11 修：原来用 `route.continue({ url: 后端地址, headers })` 把请求
+    // 改写到另一个源。Playwright 的 continue 是**在页面网络栈里**重发的——跨源 +
+    // 自带 Authorization 头 → 浏览器先发预检，而 rp_server 不返回任何
+    // Access-Control-* 头（这是刻意的：不给任何来源开 CORS 口子）。结果页面拿到
+    // 的是 `TypeError: Failed to fetch`，详情页停在「加载失败」，于是
+    // detail-state 元素根本没渲染，这条 E2E 永久红。
+    // 正确做法是 `route.fetch()`：请求由 Playwright 的 API 侧发出，不经页面的
+    // 同源策略，天然不受 CORS 限制；拿到响应后 fulfill 回页面。服务端保持严格，
+    // 只有测试壳在适配——不要为了让测试好写就去给生产服务加 CORS。
+    await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
       const apiPath = url.pathname + url.search;
       const headers = { ...route.request().headers(), Authorization: `Bearer ${token}` };
-      route.continue({ url: `${backend}${apiPath}`, headers });
+      // 服务端 require_same_origin 会拒 `Sec-Fetch-Site: cross-site`（页面在
+      // 4178、后端在 7914，确实是跨站）。这条守卫是正确的生产行为，不该为
+      // 测试松掉。测试壳在这里扮演的是「同源直连 API 的客户端」：把浏览器
+      // 自动加的跨站标记和 Origin 一并摘掉，等于 CLI 客户端（无 Origin）路径。
+      delete headers["sec-fetch-site"];
+      delete headers["sec-fetch-mode"];
+      delete headers["origin"];
+      const response = await route.fetch({ url: `${backend}${apiPath}`, headers });
+      await route.fulfill({ response });
     });
     await page.goto("/plugins/knowledge.rtis-redteam");
     await expect(page.getByTestId("detail-state")).toContainText("DISABLED");

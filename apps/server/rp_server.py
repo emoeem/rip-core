@@ -76,7 +76,10 @@
 - RP_HOST            监听地址，默认 127.0.0.1
 - RP_DB_PATH         数据库路径，默认仓库内 migrations/platform.db
 - RP_RTIS_ROOT       RTIS task data root（默认 integrations/rtis）
-- RP_RTIS_SCRIPT     RTIS CLI path（默认 integrations/rtis/rtis.py）
+- RP_RTIS_BIN        RTIS task CLI 二进制（默认 target/debug/rtis-task；17a8e8ab
+                      起 RTIS Python 面已整体移植为 Rust，rtis.py 不再存在）
+- RP_RTIS_SCRIPT     旧 RTIS Python CLI 路径（仅老部署回退用；文件存在且
+                      RP_RTIS_BIN 不可执行时才走它）
 - RP_AUX_DB          Phase 1-4 数据面只读库（如 migrations/dev-b5.db），缺省不挂载
 - RP_AUTH_TOKEN      明文令牌（优先）
 - RP_AUTH_TOKEN_FILE 令牌文件路径（默认仓库根 .rp-workbench-token，权限应为 600）
@@ -96,6 +99,10 @@
                       MA-1 起行尾追加 caller 字段三态（default=legacy 单令牌
                       /caller_id=多 key 命中/"-"=匿名未过鉴权），019 表零 ALTER；
                       本文件零 SQL 写（Phase 6 静态门禁）不变
+- RP_API_AUDIT_MAX_BYTES 审计 JSONL 单文件上限字节（默认 67108864 = 64 MiB；
+                      0 = 不轮转，回到"交给外部 logrotate"的旧行为）。R1：
+                      超过即滚动为 `.1`，旧的顺移，整段持锁防并发重名
+- RP_API_AUDIT_KEEP  轮转保留份数（默认 5；0 = 不保留，直接截断）
 - RP_SSE_POLL_MS      MA-4 SSE tail 轮询周期毫秒（默认 500）
 - RP_SSE_HEARTBEAT_S  SSE 心跳注释行间隔秒（默认 15；`: ping` 保活探活）
 - RP_SSE_MAX_CLIENTS  SSE 订阅连接帽（默认 16；超限 503 sse_capacity）
@@ -219,7 +226,13 @@ DOC_BIN = (os.environ.get("RP_DOC_BIN") or "target/debug/rp-doc").strip()
 VERIFY_BIN = (os.environ.get("RP_VERIFY_BIN") or "target/debug/rp-verify").strip()
 # RTIS task files are the task source of truth; /api/tasks only reads their
 # imported SQLite projection and must never write research_task directly.
+# 2026-12-11 R1 修：rtis.py 已在 17a8e8ab 整体移植为 Rust 并删除，但这里仍
+# 硬编码 `[sys.executable, rtis.py]` → 每次 /api/tasks 都 502
+# `rtis_cmd_failed`（python 报 "can't open file .../rtis.py"）。改走 rtis-task
+# 二进制；RP_RTIS_SCRIPT 仍保留——老部署（未升级的 rtis.py 副本）可以显式指回
+# 脚本，两条路径都支持，判定按文件后缀。
 RTIS_SCRIPT = _repo_path(os.environ.get("RP_RTIS_SCRIPT") or "integrations/rtis/rtis.py")
+RTIS_BIN = (os.environ.get("RP_RTIS_BIN") or "target/debug/rtis-task").strip()
 RTIS_ROOT = _repo_path(os.environ.get("RP_RTIS_ROOT") or "integrations/rtis")
 RTIS_TASK_TIMEOUT_S = 30
 # P6 ToolRun UI write face: the API delegates to the existing rp-tool → rp-mcp
@@ -443,6 +456,10 @@ WORKFLOW_SYNC_TIMEOUT_S = 60
 RATE_LIMIT_WINDOW_S = 60
 RATE_LIMIT_RPM = int((os.environ.get("RP_RATE_LIMIT_RPM") or "600").strip() or "600")
 API_AUDIT_LOG = (os.environ.get("RP_API_AUDIT_LOG") or "").strip() or None
+# R1：审计 JSONL 自带轮转（0 = 不轮转，保留旧行为；外部 logrotate 仍可接管）。
+AUDIT_MAX_BYTES = int((os.environ.get("RP_API_AUDIT_MAX_BYTES") or str(64 * 1024 * 1024)).strip() or str(64 * 1024 * 1024))
+AUDIT_KEEP = int((os.environ.get("RP_API_AUDIT_KEEP") or "5").strip() or "5")
+_audit_lock = threading.Lock()
 
 # MA-4 SSE 推送面四常量（D1/D3；详见头注 MA-4 段与 env 说明区）。
 SSE_POLL_MS = int((os.environ.get("RP_SSE_POLL_MS") or "500").strip() or "500")
@@ -499,14 +516,52 @@ def audit_api_access(record: dict) -> None:
     行形状与 migrations/019_external_api_audit.sql 的 external_api_audit
     表列一一对应（rate_limited/auth_enabled 以 0/1 记，供装载对账）；
     MA-1（D5）起行尾追加 caller 字段（default/caller_id/"-"=匿名未过
-    鉴权），019 表列形状零改动（external_api_audit 由 Rust 面写入）。"""
+    鉴权），019 表列形状零改动（external_api_audit 由 Rust 面写入）。
+
+    R1（本节新增）：自带轮转。此前轮转要靠外部 logrotate，而"谁负责装"
+    一直没人答——结果是审计会无声涨满盘。改为服务内按大小滚动：
+    写入后如果超过 RP_API_AUDIT_MAX_BYTES，把当前文件改名为 `.1`，
+    `.1`→`.2` 顺移，保留 RP_API_AUDIT_KEEP 份。整段持锁，多线程
+    ThreadingHTTPServer 下不会两个线程同时滚出 `.1.1` 这种残废名字。
+    """
     if not API_AUDIT_LOG:
         return
-    try:
-        with open(API_AUDIT_LOG, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
-    except OSError as exc:
-        print(f"[rp-server] 审计写入失败（不阻塞响应）：{exc}", file=sys.stderr)
+    with _audit_lock:
+        try:
+            with open(API_AUDIT_LOG, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False,
+                                    separators=(",", ":")) + "\n")
+        except OSError as exc:
+            print(f"[rp-server] 审计写入失败（不阻塞响应）：{exc}", file=sys.stderr)
+            return
+        if AUDIT_MAX_BYTES <= 0:
+            return
+        try:
+            if os.path.getsize(API_AUDIT_LOG) < AUDIT_MAX_BYTES:
+                return
+            _rotate_audit_log()
+        except OSError as exc:
+            # 轮转失败不阻塞响应，但要留痕：下次写之前没人知道盘满是因为它。
+            print(f"[rp-server] 审计轮转失败（不阻塞响应）：{exc}", file=sys.stderr)
+
+
+def _rotate_audit_log() -> None:
+    """`x.jsonl` → `x.jsonl.1`，旧的 `.1`→`.2` …，丢弃超过 KEEP 的最旧一份。
+
+    用 `os.replace`（同目录原子改名），不用「删掉再建」——后者在
+    改名与重建之间会有窗口，消费侧 tail -F 会读到半个文件。
+    """
+    if AUDIT_KEEP <= 0:  # 0 = 不保留历史，直接截断
+        open(API_AUDIT_LOG, "w", encoding="utf-8").close()
+        return
+    oldest = f"{API_AUDIT_LOG}.{AUDIT_KEEP}"
+    if os.path.exists(oldest):
+        os.unlink(oldest)
+    for idx in range(AUDIT_KEEP - 1, 0, -1):
+        src, dst = f"{API_AUDIT_LOG}.{idx}", f"{API_AUDIT_LOG}.{idx + 1}"
+        if os.path.exists(src):
+            os.replace(src, dst)
+    os.replace(API_AUDIT_LOG, f"{API_AUDIT_LOG}.1")
 
 
 def trace_response_headers(payload: dict) -> dict:
@@ -1291,6 +1346,23 @@ def handle_reviews(conn: sqlite3.Connection, params: dict) -> dict:
     }
 
 
+def _rtis_argv() -> list[str]:
+    """RTIS task CLI 的启动 argv 前缀。
+
+    优先 rtis-task 二进制（移植后的唯一实现）；只有当它不可执行、且
+    RP_RTIS_SCRIPT 指向的 Python 脚本真的存在时才回退——
+    两种都不可用就直接抛，别让 subprocess 去报一个"文件不存在"的模糊错误。
+    """
+    if os.access(RTIS_BIN, os.X_OK):
+        return [RTIS_BIN]
+    if RTIS_SCRIPT.endswith(".py") and os.path.exists(RTIS_SCRIPT):
+        return [sys.executable, RTIS_SCRIPT]
+    raise ApiError(
+        502, "rtis_bin_missing",
+        f"RTIS task CLI 不可用：{RTIS_BIN} 不可执行，且回退脚本 {RTIS_SCRIPT} 不存在",
+    )
+
+
 def _rtis_json(extra_args: list[str], timeout_s: int = RTIS_TASK_TIMEOUT_S,
                missing_task_id: str | None = None) -> dict:
     """Run the RTIS task CLI against the configured source root."""
@@ -1298,7 +1370,7 @@ def _rtis_json(extra_args: list[str], timeout_s: int = RTIS_TASK_TIMEOUT_S,
     env["RTIS_ROOT"] = RTIS_ROOT
     try:
         proc = subprocess.run(
-            [sys.executable, RTIS_SCRIPT, *extra_args],
+            [*_rtis_argv(), *extra_args],
             capture_output=True,
             text=True,
             timeout=timeout_s,

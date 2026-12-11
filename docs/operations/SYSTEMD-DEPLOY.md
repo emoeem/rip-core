@@ -134,8 +134,12 @@ journalctl -u rp-backup.service -n 20 --no-pager     # 看上一次结果
 2. **`ProtectProc=invisible`/`ProcSubset=pid` 的兼容性**：systemd < 247 不认，会报
    warning 并忽略（不会失败）。目标机若是老发行版，把这两行删掉，其余不变。
 3. **日志轮转**：`LogsDirectory=rip` 只管目录，journald 的 `SystemMaxUse` 是宿主策略。
-   审计 JSONL（`RP_API_AUDIT_LOG`）的轮转没有实现——它在服务内追加写，轮转要靠
-   外部 `logrotate`，目前无人负责，记在这里。
+   审计 JSONL（`RP_API_AUDIT_LOG`）**自带轮转**（R1 起）：`RP_API_AUDIT_MAX_BYTES`
+   默认 64 MiB，超过即把当前文件滚成 `.1`、旧份顺移，保留 `RP_API_AUDIT_KEEP`
+   份（默认 5）；`MAX_BYTES=0` 回到「交给外部 logrotate」的旧行为。多线程下
+   整段持锁，不会滚出 `.1.1` 这种残废名字。判据探针
+   `scripts/tests/test_audit_log_rotation.py`（11 项 PASS）覆盖滚动、顺移、
+   超份删除、KEEP=0 截断、MAX_BYTES=0 关闭五条路径。
 4. **`MemoryMax=2G` 是防跑飞量级**，不是容量规划结论；容量结论看
    `docs/phase10/PERF-PERCENTILES.md` 与 `SOAK-EVIDENCE.md`。
 

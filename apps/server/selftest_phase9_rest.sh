@@ -61,7 +61,7 @@ SERVER_PID=""; SERVER2_PID=""
 echo "== 0. 构建（cargo --offline）"
 cargo build --offline -q -p tool-registry --bin rp-tool || { echo "rp-tool build FAIL"; exit 1; }
 cargo build --offline -q -p workflow-engine --bin rp-workflow || { echo "rp-workflow build FAIL"; exit 1; }
-cargo build --offline -q -p intel-db --bin rp-ingest || { echo "rp-ingest build FAIL"; exit 1; }
+cargo build --offline -q -p knowledge-orchestrator --bin rp-ingest || { echo "rp-ingest build FAIL"; exit 1; }
 RP_TOOL="target/debug/rp-tool"
 RP_WF="target/debug/rp-workflow"
 
@@ -230,7 +230,11 @@ doc = pathlib.Path("docs/phase9/REST-API-CONTRACT.md").read_text()
 # rp_server.py API_ROUTES 键（词含连字符：agent-runs / workflow-runs）
 block = re.search(r"API_ROUTES = \{(.*?)\n\}", src, re.S).group(1)
 routes = sorted(set(re.findall(r'"(/api/(?:[a-z0-9_-]+|research/assets|curated-pocs/(?:search|summary)))":', block)))
-assert len(routes) == 25, f"API_ROUTES 应 25 条只读路由（含 Projects 与 Research Assets），实得 {len(routes)}: {routes}"
+# 2026-12-11：25 → 30。RIP3 读面（skills / knowledge-cards /
+# feedback-candidates / graph / retrieval-evaluation）上线后 API_ROUTES 真的
+# 长到 30 条，文档也跟着补齐；这条断言原来写死 25 却没跟着走，于是契约对账
+# 永久红。数字仍是硬钉值——加路由必须同时加文档行并更新这里。
+assert len(routes) == 30, f"API_ROUTES 应 30 条只读路由（含 Projects/Research Assets/RIP3 读面），实得 {len(routes)}: {routes}"
 
 # 文档端点总览段（标记之间）
 m = re.search(r"<!-- ENDPOINTS:BEGIN -->(.*?)<!-- ENDPOINTS:END -->", doc, re.S)
@@ -240,7 +244,8 @@ doc_get = {p for meth, p in rows if meth == "GET"}
 doc_post = {p for meth, p in rows if meth == "POST"}
 doc_patch = {p for meth, p in rows if meth == "PATCH"}
 
-dynamic_get = {"/api/plugins/<plugin_id>", "/api/projects/<project_id>", "/api/research/assets/<asset_id>",
+# /api/graph/export 同样是静态 GET（STIX 导出），文档里跟着 /api/graph 一起列。
+dynamic_get = {"/api/graph/export", "/api/plugins/<plugin_id>", "/api/projects/<project_id>", "/api/research/assets/<asset_id>",
                "/api/knowledge-ingestions/<ingestion_id>",
                "/api/knowledge-ingestions/<ingestion_id>/candidates/<candidate_id>"}
 expected_post = {
@@ -257,6 +262,7 @@ expected_post = {
     "/api/workflow-runs",
     "/api/workflow-runs/<action>",
     "/api/workflow-runs/<run_id>/<action>",
+    "/api/tasks",   # P6：POST /api/tasks 经 RTIS CLI 创任务（文档 121 行）
     "/api/knowledge-ingestions",
     "/api/knowledge-ingestions/<ingestion_id>/retry",
 }
@@ -271,8 +277,8 @@ if doc_post != expected_post:
 expected_patch = {"/api/projects/<project_id>"}
 if doc_patch != expected_patch:
     problems.append(f"文档 PATCH 集合不一致: doc={sorted(doc_patch)} expect={sorted(expected_patch)}")
-if len(doc_get) != 30:
-    problems.append(f"文档 GET 行应 30（25 静态 + 5 动态详情），实得 {len(doc_get)}")
+if len(doc_get) != 36:
+    problems.append(f"文档 GET 行应 36（31 静态 + 5 动态详情），实得 {len(doc_get)}")
 
 # 动作词表对账（rp_server.py 词表 ↔ 文档行内词表）
 plug = re.search(r"PLUGIN_WRITE_ACTIONS = \(([^)]*)\)", src).group(1)

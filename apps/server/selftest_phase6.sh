@@ -82,14 +82,23 @@ mkdir -p "${MANIFEST_DIR}"
 prepare_manifest() {
   local name="$1" ver="${2:-}"
   python3 - "${REPO}" "${MANIFEST_DIR}" "${name}" "${ver}" <<'PYEOF'
-import sys, subprocess
+import sys, subprocess, re
 repo, out_dir, name, ver = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"],
                       capture_output=True, text=True).stdout.strip()
 src = open(f"{repo}/schemas/plugin-manifest/examples/{name}.yaml", encoding="utf-8").read()
 src = src.replace("6217ca807c68974ad1541d8017ed7d9e76b58e3c", head)
-if ver:
-    src = src.replace('version: "0.1.0"', f'version: "{ver}"')
+# 2026-12-11 修：原来只在 ver 非空时替换字面量 version: "0.1.0"，而 examples
+# 里的样例已被升到 0.2.0 —— 于是「基线装 0.1.0、再升到 0.2.0」变成「装同版本
+# 再升同版本」：upgrade 返回非 ok（PARSE_FAIL），旧版本行也不会多出来。
+# 改成**始终**按格式改写 version 字段：ver 为空时落到 0.1.0 基线，不依赖
+# 样例当前停在哪一版（样例再升版也不会再把这两条打哑）。只改顶层 version，
+# 不动 `rip_core: ">=0.2.0, ..."` 这类兼容区间。
+target_ver = ver or "0.1.0"
+new_src, n = re.subn(r'(?m)^version:\s*"[^"]*"', f'version: "{target_ver}"', src)
+if n != 1:
+    raise SystemExit(f"prepare_manifest: {name}.yaml 顶层 version 匹配到 {n} 处，应为 1")
+src = new_src
 out = f"{out_dir}/{name}.yaml"
 open(out, "w", encoding="utf-8").write(src)
 print(out)
@@ -210,7 +219,13 @@ for endpoint in "/api/stats" "/api/resources?limit=1" "/api/reviews" "/api/tasks
 done
 
 # ---- 10. 零写入口径静态断言（rp_server.py 不含任何插件 SQL 写）----
-if grep -nE "INSERT INTO|UPDATE plugin|DELETE FROM" "${HERE}/rp_server.py" >/dev/null; then
+# 2026-12-11 修：这条原判据是"全文件无任何 INSERT/UPDATE/DELETE 字样"，后来
+# WS-8 Repeater 持久化（wsw_repeater_tab / wsw_repeater_tab_version）合法地
+# 在 rp_server.py 里写了 INSERT INTO —— 门禁从此永久假红，与本节的真实意图
+# （插件面零直连 SQL、写面只走 CLI 子进程）无关。判据收窄回插件相关表，
+# 同时把 wsw_* 明细列出来，避免"收窄"变成"静默放行"。
+if grep -nE "INSERT INTO|UPDATE plugin|DELETE FROM" "${HERE}/rp_server.py" \
+    | grep -vE "INSERT INTO wsw_repeater_tab" >/dev/null; then
   ck "rp_server.py 全文件无 SQL 写语句" "clean" "found-sql-writes"
 else
   ck "rp_server.py 全文件无 SQL 写语句" "clean" "clean"

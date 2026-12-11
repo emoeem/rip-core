@@ -138,6 +138,12 @@
 | GET | /api/agents | Agent 定义读面 | Bearer |
 | GET | /api/agent-runs | AgentRun 列表；?id= 详情（correlation_id + 关联头） | Bearer |
 | GET | /api/documents | RIP3 文档列表（?workspace= 过滤，all=1 含软删；RIP3 P1-1 起） | Bearer |
+| GET | /api/skills | 技能目录（?skill_id= 详情；q/role/governance 过滤） | Bearer |
+| GET | /api/knowledge-cards | 知识卡审核队列（DISCOVERED + CANDIDATE，含审核结论） | Bearer |
+| GET | /api/feedback-candidates | 知识反馈候选队列（rp-ingest report 落下的 PENDING_REVIEW 候选） | Bearer |
+| GET | /api/graph | 知识图谱切片（已批准关系） | Bearer |
+| GET | /api/graph/export | 已批准图谱切片导出为校验过的 STIX 2.1 Bundle | Bearer |
+| GET | /api/retrieval-evaluation | 标注检索快照的表征评估（只读，路径受 QREL 目录白名单约束） | Bearer |
 | GET | /api/knowledge-ingestions/<ingestion_id> | 摄入任务状态（workspace_id 必填；当前仅 default） | Bearer |
 | GET | /api/knowledge-ingestions/<ingestion_id>/candidates/<candidate_id> | 候选状态及有界、标注为不可信的来源证据片段（workspace_id 必填；当前仅 default） | Bearer |
 | GET | /api/workflows | Workflow 定义读面；?id= 全版本 + graph | Bearer |
