@@ -6,6 +6,7 @@
 //! cargo run --offline -p context-broker --bin rp-context -- expand --manifest-id <id> --item-id <id>
 //! cargo run --offline -p context-broker --bin rp-context -- manifest-show --manifest-id <id>
 //! cargo run --offline -p context-broker --bin rp-context -- cache-stats
+//! cargo run --offline -p context-broker --bin rp-context -- load --count 200 --concurrency 8
 //! ~~~
 //!
 //! 默认面（仓库根运行）：--db migrations/dev-p4.db（Agent 运行库副本，红线：
@@ -40,6 +41,7 @@ fn usage_text() -> &'static str {
      \x20 expand --manifest-id <id> --item-id <id> [--db <path>]\n\
      \x20 manifest-show --manifest-id <id> [--db <path>]\n\
      \x20 cache-stats [--data-dir <dir>]\n\
+     \x20 load --count <n> --concurrency <c> [--task-id <prefix>] [--text <text>] [--db <path>]\n\
      \x20 cache-attrib [--data-dir <dir>] [--policy-version <v>]  (缓存失效静态归因 JSON, CB-1)\n\
      \n\
      help: rp-context --help（stdout, exit 0）"
@@ -66,6 +68,9 @@ struct Flags {
     policy_version: String,
     rulepack_dir: PathBuf,
     manifest_dirs: Vec<PathBuf>,
+    /// load 子命令：请求数与并发（R8/D2 容量面）。
+    load_count: usize,
+    load_concurrency: usize,
 }
 
 fn parse_flags(args: &[String]) -> Flags {
@@ -91,6 +96,8 @@ fn parse_flags(args: &[String]) -> Flags {
             PathBuf::from("containerfiles/rip-tool-webresearch"),
             PathBuf::from("containerfiles/rip-tool-coreutils"),
         ],
+        load_count: 50,
+        load_concurrency: 4,
     };
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
@@ -108,6 +115,8 @@ fn parse_flags(args: &[String]) -> Flags {
             "--data-dir" => flags.data_dir = Some(PathBuf::from(value(&mut iter))),
             "--policy-version" => flags.policy_version = value(&mut iter),
             "--rulepack-dir" => flags.rulepack_dir = PathBuf::from(value(&mut iter)),
+            "--count" => flags.load_count = value(&mut iter).parse().unwrap_or(50),
+            "--concurrency" => flags.load_concurrency = value(&mut iter).parse().unwrap_or(4),
             "--manifest-dirs" => {
                 flags.manifest_dirs = value(&mut iter).split(',').map(PathBuf::from).collect();
             }
@@ -351,6 +360,77 @@ fn run() -> i32 {
                     return 1;
                 }
             }
+        }
+        "load" => {
+            let broker = build_broker(&flags);
+            let count = flags.load_count.max(1);
+            let concurrency = flags.load_concurrency.clamp(1, 64).min(count);
+            let prefix = flags
+                .task_id
+                .clone()
+                .unwrap_or_else(|| "load".to_string());
+            let text = flags.text.clone();
+            let latencies: std::sync::Mutex<Vec<u128>> = std::sync::Mutex::new(Vec::new());
+            let errors = std::sync::atomic::AtomicUsize::new(0);
+            let started = std::time::Instant::now();
+            std::thread::scope(|scope| {
+                for worker in 0..concurrency {
+                    let broker = &broker;
+                    let latencies = &latencies;
+                    let errors = &errors;
+                    let prefix = prefix.as_str();
+                    let text = text.as_str();
+                    scope.spawn(move || {
+                        let mut i = worker;
+                        while i < count {
+                            let began = std::time::Instant::now();
+                            let outcome = broker.assemble(&AssembleRequest {
+                                task_id: format!("{prefix}-{i}"),
+                                text: text.to_string(),
+                                correlation_id: format!("load-{prefix}-{i}"),
+                                trace_id: None,
+                                actor: "rp-context-load".to_string(),
+                            });
+                            latencies
+                                .lock()
+                                .unwrap()
+                                .push(began.elapsed().as_micros());
+                            if outcome.is_err() {
+                                errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            i += concurrency;
+                        }
+                    });
+                }
+            });
+            let wall_ms = started.elapsed().as_millis() as u64;
+            let mut values = latencies.into_inner().unwrap();
+            values.sort_unstable();
+            let pct = |q: f64| -> f64 {
+                if values.is_empty() {
+                    return 0.0;
+                }
+                let rank = ((values.len() as f64 - 1.0) * q).round() as usize;
+                values[rank] as f64 / 1000.0
+            };
+            let error_count = errors.load(std::sync::atomic::Ordering::Relaxed);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "count": count,
+                    "concurrency": concurrency,
+                    "wall_ms": wall_ms,
+                    "throughput_per_s": if wall_ms == 0 { 0.0 } else { (count as f64) * 1000.0 / (wall_ms as f64) },
+                    "p50_ms": pct(0.50),
+                    "p95_ms": pct(0.95),
+                    "p99_ms": pct(0.99),
+                    "max_ms": values.last().map(|v| *v as f64 / 1000.0).unwrap_or(0.0),
+                    "errors": error_count,
+                    "error_rate": error_count as f64 / count as f64,
+                }))
+                .unwrap_or_default()
+            );
+            return 0;
         }
         "cache-stats" => {
             let cache_dir = flags
