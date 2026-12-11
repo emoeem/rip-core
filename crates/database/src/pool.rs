@@ -168,13 +168,22 @@ impl Pool {
         f(&conn).map_err(DbError::from)
     }
 
-    /// 借出连接执行一次事务闭包：Ok 提交，Err 回滚。
+    /// 借出连接执行一次**写**事务闭包：Ok 提交，Err 回滚。
+    ///
+    /// 事务以 `BEGIN IMMEDIATE` 开启（不是 rusqlite 缺省的 DEFERRED）：
+    /// DEFERRED 事务在「先读后写」时会从 SHARED 升级到 RESERVED，此时若另一个
+    /// 连接也持有 SHARED，SQLite 为避免死锁**立刻**返回 SQLITE_BUSY，且不走
+    /// busy_timeout 等待——多进程并发写同一库时表现为随机的
+    /// `database is locked`（B6 演练复现：8 个 rp-workflow 并发，4 个在
+    /// 任意节点随到 `tool_drive_failed: database is locked`）。
+    /// IMMEDIATE 在 BEGIN 处就抢 RESERVED，冲突走 busy_timeout 正常排队，
+    /// 事务内不再有锁升级。只读事务请继续用 [`PooledConn::transaction`]。
     pub fn with_tx<T, E>(&self, f: impl FnOnce(&Connection) -> Result<T, E>) -> DbResult<T>
     where
         DbError: From<E>,
     {
         let mut conn = self.get()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_immediate()?;
         match f(&tx) {
             Ok(v) => {
                 tx.commit().map_err(DbError::Sqlite)?;
@@ -198,12 +207,25 @@ pub struct PooledConn {
 }
 
 impl PooledConn {
-    /// 在此连接上开启事务（等价 `Connection::transaction`）。
+    /// 在此连接上开启**只读**事务（等价 `Connection::transaction`，DEFERRED）。
+    ///
+    /// 需要写的事务一律走 [`Pool::with_tx`] 或 [`PooledConn::transaction_immediate`]：
+    /// DEFERRED 的锁升级在跨进程并发下会绕过 busy_timeout 直接返回 SQLITE_BUSY。
     pub fn transaction(&mut self) -> DbResult<rusqlite::Transaction<'_>> {
         self.conn
             .as_mut()
             .expect("pooled connection present")
             .transaction()
+            .map_err(DbError::Sqlite)
+    }
+
+    /// 在此连接上开启写事务（`BEGIN IMMEDIATE`）：BEGIN 处即抢 RESERVED，
+    /// 冲突按 busy_timeout 排队，事务内不做锁升级（B6 并发写修复）。
+    pub fn transaction_immediate(&mut self) -> DbResult<rusqlite::Transaction<'_>> {
+        self.conn
+            .as_mut()
+            .expect("pooled connection present")
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(DbError::Sqlite)
     }
 }

@@ -1,0 +1,51 @@
+{
+  "schema": "workflow/definition-v1",
+  "workflow_id": "wf-drill-crash",
+  "version": 1,
+  "name": "R9 崩溃后续跑演练（start -> n1 -> n2(慢) -> n3 -> end）",
+  "description": "三个同构 tool 节点串行：n1 立刻完成、n2 睡 DRILL_SLEEP_SECONDS 供演练脚本在中途 SIGKILL、n3 收尾。台账在 run input 的 ledger 键，三节点用 $/ledger 引用同一个文件；判据是 resume 后 n1 不重跑、n2 重跑、n3 只跑一次。",
+  "compat": "graph-v1",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "ledger": { "type": "string" }
+    },
+    "required": ["ledger"]
+  },
+  "graph": {
+    "nodes": [
+      { "id": "start", "type": "start" },
+      {
+        "id": "n1",
+        "type": "tool",
+        "params": {
+          "tool_id": "rip.drill.sleep_node",
+          "input": { "args": ["$/ledger", "n1", "0"] }
+        }
+      },
+      {
+        "id": "n2",
+        "type": "tool",
+        "params": {
+          "tool_id": "rip.drill.sleep_node",
+          "input": { "args": ["$/ledger", "n2", "6"] }
+        }
+      },
+      {
+        "id": "n3",
+        "type": "tool",
+        "params": {
+          "tool_id": "rip.drill.sleep_node",
+          "input": { "args": ["$/ledger", "n3", "0"] }
+        }
+      },
+      { "id": "done", "type": "end" }
+    ],
+    "edges": [
+      { "from": "start", "to": "n1" },
+      { "from": "n1", "to": "n2" },
+      { "from": "n2", "to": "n3" },
+      { "from": "n3", "to": "done" }
+    ]
+  }
+}

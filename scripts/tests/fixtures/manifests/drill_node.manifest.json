@@ -1,0 +1,105 @@
+{
+  "schema_version": "1",
+  "id": "rip.drill.sleep_node",
+  "name": "R9 Crash Drill Node (python worker)",
+  "version": "0.1.0",
+  "kind": "tool",
+  "family": "utility",
+  "description": "只在 R9 崩溃后续跑演练里使用的最小工具：向台账追加一行后按参数睡眠，供演练脚本在节点执行中被 SIGKILL。input.args 由 scripts/rip_cli_worker.py 原样当 argv 传给 scripts/tests/fixtures/drill_node.py（结构化输出 Adapter 对该 id 无规则 → 恒等透传 {exit_code, stdout, stderr_tail}）。",
+  "runtime": {
+    "type": "python_worker",
+    "protocol_version": "1",
+    "worker_name": "rip-cli-worker",
+    "command": [
+      "python3",
+      "-I",
+      "scripts/rip_cli_worker.py",
+      "scripts/tests/fixtures/drill_node.py"
+    ],
+    "working_dir": "repo://research-platform",
+    "restart": "per_run",
+    "venv": {
+      "path": "workers/python/.venv",
+      "direct_deps": [
+        "pip"
+      ]
+    }
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "args"
+    ],
+    "properties": {
+      "args": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "string"
+        },
+        "description": "[ledger_path, tag, sleep_seconds]；由演练脚本按 run input 的 $/ledger 绑定"
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object",
+    "required": [
+      "exit_code",
+      "stdout",
+      "stderr_tail"
+    ],
+    "properties": {
+      "exit_code": {
+        "type": "integer"
+      },
+      "stdout": {
+        "type": "string"
+      },
+      "stderr_tail": {
+        "type": "string"
+      }
+    }
+  },
+  "resources": {
+    "cpu": "1",
+    "memory": "128Mi",
+    "timeout_seconds": 120,
+    "max_output_bytes": 65536
+  },
+  "network": {
+    "mode": "none"
+  },
+  "secrets": [],
+  "permission_level": "T0",
+  "idempotent": false,
+  "health": {
+    "probe": {
+      "type": "none"
+    },
+    "on_run_recover": false
+  },
+  "examples": [
+    {
+      "input": {
+        "args": [
+          "/tmp/drill-ledger.txt",
+          "n1",
+          "0"
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "origin": "rip-native",
+    "source_path": "scripts/tests/fixtures/drill_node.py",
+    "license": "Apache-2.0",
+    "dependencies": [],
+    "tested": "scripts/tests/test_workflow_crash_resume.sh（R9：单行台账 + sleep，供 SIGKILL 演练）",
+    "known_limits": [
+      "idempotent=false：每次执行都会追加台账，演练脚本按行计数判重跑",
+      "仅用于本机演练，不注册进默认 Registry"
+    ]
+  }
+}

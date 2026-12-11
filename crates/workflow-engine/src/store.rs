@@ -492,13 +492,19 @@ impl WorkflowStore {
 
 /// 便捷构造：可写文件库池（CLI 用；生产库守卫在 CLI 层）。
 pub fn writable_pool(path: &std::path::Path) -> Result<Pool, WorkflowError> {
-    Pool::open(PoolConfig {
+    let pool = Pool::open(PoolConfig {
         path: database::DbPath::File(path.to_path_buf()),
         readonly: false,
         max_connections: 1,
         busy_timeout: std::time::Duration::from_secs(5),
     })
-    .map_err(WorkflowError::from)
+    .map_err(WorkflowError::from)?;
+    // 工作流运行库是高频写库（每节点多次状态写 + tool_run 关联），按
+    // 12-STORAGE 的「高频写运行库显式开 WAL」口径打开：读不再阻塞写，
+    // 跨进程并发 run 不会因为 SHARED/RESERVED 互斥而随机 database is locked。
+    // 失败不致命（只读介质等场景退化为 rollback journal，写事务已走 IMMEDIATE）。
+    let _ = pool.enable_wal();
+    Ok(pool)
 }
 
 /// 便捷构造：只读文件库池（import-legacy 源库用）。
