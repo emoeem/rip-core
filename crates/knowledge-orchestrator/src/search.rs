@@ -108,7 +108,7 @@ pub fn bm25_search(
         "SELECT c.knowledge_id, c.title, c.knowledge_type, paradedb.score(c.knowledge_id) AS score
          FROM knowledge_cards c
          WHERE {where_sql} AND (c.title @@@ $2 OR c.content @@@ $2)
-         ORDER BY score DESC LIMIT ${lim_idx}"
+         ORDER BY score DESC, c.knowledge_id LIMIT ${lim_idx}"
     );
     let ktype = filters.knowledge_type.map(|k| k.as_str().to_string());
     let mut conn = pool.get()?;
@@ -148,6 +148,81 @@ pub fn bm25_search(
             source: "bm25".to_string(),
         })
         .collect())
+}
+
+/// 分页 BM25：与 SQLite（`search-engine`）同一套语义——`total_matched` 是
+/// **翻页前**的命中总数，`hits` 是 `[offset, offset+limit)` 这一页。
+///
+/// 为什么必须成对返回：只给 `limit` 时调用方无法判断「还有没有下一页」，
+/// 两边分页语义就会分叉（SQLite 侧 `Hits::total_matched` 早就是这个口径）。
+/// `total_matched` 用独立的 COUNT 查询算，不复用分页结果长度——后者永远 ≤ limit。
+pub fn bm25_search_paged(
+    pool: &PgPool,
+    filters: &SearchFilters,
+    query: &str,
+    limit: u32,
+    offset: u32,
+) -> IntelResult<(Vec<SearchHit>, usize)> {
+    let has_type = filters.knowledge_type.is_some();
+    let has_json = filters.json_contains.is_some();
+    let type_idx = if has_type { Some(3) } else { None };
+    let json_idx = if has_json {
+        Some(if has_type { 4 } else { 3 })
+    } else {
+        None
+    };
+    let base = 3 + (has_type as usize) + (has_json as usize);
+    let lim_idx = base;
+    let off_idx = base + 1;
+    let where_sql = filters_where(filters, 1, type_idx)
+        .replace("$JSON", &format!("${}", json_idx.unwrap_or(0)));
+
+    let page_sql = format!(
+        "SELECT c.knowledge_id, c.title, c.knowledge_type, paradedb.score(c.knowledge_id) AS score
+         FROM knowledge_cards c
+         WHERE {where_sql} AND (c.title @@@ $2 OR c.content @@@ $2)
+         ORDER BY score DESC, c.knowledge_id LIMIT ${lim_idx} OFFSET ${off_idx}"
+    );
+    let count_sql = format!(
+        "SELECT count(*) FROM knowledge_cards c
+         WHERE {where_sql} AND (c.title @@@ $2 OR c.content @@@ $2)"
+    );
+
+    let ktype = filters.knowledge_type.map(|k| k.as_str().to_string());
+    let lim = limit as i64;
+    let off = offset as i64;
+    let mut conn = pool.get()?;
+
+    // 参数按 SQL 出现顺序：$1 ws、$2 query、[$3 type]、[$n json]。
+    let count_params: Vec<&(dyn postgres::types::ToSql + Sync)> = match (has_type, has_json) {
+        (true, true) => vec![
+            &filters.workspace_id,
+            &query,
+            &ktype,
+            &filters.json_contains,
+        ],
+        (true, false) => vec![&filters.workspace_id, &query, &ktype],
+        (false, true) => vec![&filters.workspace_id, &query, &filters.json_contains],
+        (false, false) => vec![&filters.workspace_id, &query],
+    };
+    let total: i64 = conn.query_one(&count_sql, &count_params)?.get(0);
+
+    let mut page_params = count_params;
+    page_params.push(&lim);
+    page_params.push(&off);
+    let rows = conn.query(&page_sql, &page_params)?;
+
+    let hits = rows
+        .iter()
+        .map(|r| SearchHit {
+            knowledge_id: r.get(0),
+            title: r.get(1),
+            knowledge_type: r.get(2),
+            score: r.get::<_, Option<f32>>(3).unwrap_or(0.0),
+            source: "bm25".to_string(),
+        })
+        .collect();
+    Ok((hits, total as usize))
 }
 
 fn embed_provider(config: &EmbedWorkerConfig) -> EmbedWorkerProvider {

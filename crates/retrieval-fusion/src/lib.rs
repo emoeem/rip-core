@@ -8,6 +8,8 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+pub mod metrics;
+
 /// Default reciprocal-rank fusion constant from the common RRF formulation.
 pub const DEFAULT_RRF_K: f32 = 60.0;
 

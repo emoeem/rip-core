@@ -120,6 +120,12 @@ jobs:
       - name: Typed Ingestion Engine v2 PostgreSQL conformance
         run: cargo test --offline -p knowledge-orchestrator --test ingestion_v2_pg -- --test-threads=1
 
+      # B4：固定语料质量门（PG 侧）。与 search-engine 的 SQLite 侧用例共用
+      # retrieval-fusion::metrics 的实现与同一份阈值，两侧各自对同一组人工
+      # qrel 达标才算 parity——逐位比对 bm25 分数是伪判据（尺度不可比）。
+      - name: 固定语料检索质量门（B4 PG 侧，跨后端口径一致）
+        run: cargo test --offline -p knowledge-orchestrator --test retrieval_quality_gate_pg -- --test-threads=1
+
       - name: PostgreSQL source monitor smoke
         run: python3 scripts/tests/phase7_source_monitor_pg_smoke.py
 

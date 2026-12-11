@@ -24,6 +24,19 @@
 - `docs/phase10/SUPPORT-AND-UNSUPPORTED.md`：已验证平台、明确不支持的项、版本承诺。
 - CI `python-workers` job 新增「架构检查器实跑」与「折叠经济学自证」两步。
 
+- **B4 检索质量门与跨后端口径（2026-12-11）**
+  - `retrieval-fusion::metrics`（新增模块，零依赖）：`QueryMetrics` /
+    `AggregateMetrics` / `QualityThresholds` / `GateVerdict`，把 Recall@K、
+    Precision@K、MRR、NDCG@K 与判据下沉到 DB-agnostic 层；SQLite（FTS5）与
+    PostgreSQL（pg_search bm25）共用同一份实现，避免两个后端各算各的。
+  - `knowledge-orchestrator::bench` 的四个指标函数改为委托给该模块（同名薄封装，
+    数值语义不变，原钉值单测保持绿）。
+  - 新增固定语料质量门两侧用例：`crates/search-engine/tests/quality_gate_fixed_corpus.rs`
+    （SQLite，3 例）与 `crates/knowledge-orchestrator/tests/retrieval_quality_gate_pg.rs`
+    （PG，3 例，无 DSN 时跳过）；PG 侧已挂进 CI 的 PostgreSQL job。
+  - 公共 API 基线追加 12 行（新增 11 项 + `metrics` 模块声明），`verdict: ADDITIVE`，
+    按 `docs/api/API-COMPATIBILITY-POLICY.md` §3.1 走的是纯新增路径。
+
 - **E10 收口批次（2026-12-11）**
   - `api-inventory`（bin `rp-api`）：公共 API 面工具 Rust 化，Python 两脚本退役；
     `snapshot --check` 进 CI，破坏性变更即红。

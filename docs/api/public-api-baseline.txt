@@ -31,7 +31,19 @@ retrieval-fusion	src/lib.rs	const	pub const DEFAULT_MMR_LAMBDA: f32 = 0.7;
 retrieval-fusion	src/lib.rs	const	pub const DEFAULT_RRF_K: f32 = 60.0;
 retrieval-fusion	src/lib.rs	fn	pub fn maximal_marginal_relevance<T: FusionHit>(hits: &[T], lambda: f32, limit: usize) -> Vec<T>
 retrieval-fusion	src/lib.rs	fn	pub fn reciprocal_rank_fusion<T: FusionHit>(channels: &[Vec<T>], limit: usize, k: f32) -> Vec<T>
+retrieval-fusion	src/lib.rs	mod	pub mod metrics;
 retrieval-fusion	src/lib.rs	trait	pub trait FusionHit: Clone
+retrieval-fusion	src/metrics.rs	const	pub const BASELINE: Self = Self
+retrieval-fusion	src/metrics.rs	fn	pub fn evaluate( ranked: &[&str], relevant: &std::collections::HashSet<String>, k: usize, ) -> QueryMetrics
+retrieval-fusion	src/metrics.rs	fn	pub fn is_judgeable(&self) -> bool
+retrieval-fusion	src/metrics.rs	fn	pub fn judge(agg: &AggregateMetrics, t: &QualityThresholds) -> Self
+retrieval-fusion	src/metrics.rs	fn	pub fn ndcg_at_k(top: &[&str], relevant: &std::collections::HashSet<String>) -> f64
+retrieval-fusion	src/metrics.rs	fn	pub fn of(rows: &[QueryMetrics]) -> Self
+retrieval-fusion	src/metrics.rs	struct	pub struct AggregateMetrics
+retrieval-fusion	src/metrics.rs	struct	pub struct GateCheck
+retrieval-fusion	src/metrics.rs	struct	pub struct GateVerdict
+retrieval-fusion	src/metrics.rs	struct	pub struct QualityThresholds
+retrieval-fusion	src/metrics.rs	struct	pub struct QueryMetrics
 ## runner-contracts version=0.1.0 edition=2021 msrv=1.99
 runner-contracts	src/lib.rs	enum	pub enum RunnerContractError
 runner-contracts	src/lib.rs	enum	pub enum RunnerOutcome

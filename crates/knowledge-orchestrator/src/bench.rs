@@ -35,60 +35,35 @@ pub struct BenchRow {
     pub hits: usize,
 }
 
-/// Recall@K：|相关 ∩ 前 K| / |相关|（相关集空时返回 0——无判据查询不进平均）。
+// 指标实现已下沉到 `retrieval-fusion::metrics`（跨后端共用同一份实现，
+// 保证 SQLite 与 PG 算的是同一个数）；这里保留同名薄封装，避免既有调用面
+// 与单测钉值大规模改写。
+use retrieval_fusion::metrics::evaluate as evaluate_query;
+pub use retrieval_fusion::metrics::QueryMetrics;
+
+/// Recall@K：|相关 ∩ 前 K| / |相关|（相关集空时可判性见 `QueryMetrics`）。
 pub fn recall_at_k(ranked: &[String], relevant: &HashSet<String>, k: usize) -> f64 {
-    if relevant.is_empty() {
-        return 0.0;
-    }
-    let hits = ranked
-        .iter()
-        .take(k)
-        .filter(|id| relevant.contains(*id))
-        .count();
-    hits as f64 / relevant.len() as f64
+    metrics_of(ranked, relevant, k).recall
 }
 
 /// Precision@K：|相关 ∩ 前 K| / K。
 pub fn precision_at_k(ranked: &[String], relevant: &HashSet<String>, k: usize) -> f64 {
-    if k == 0 {
-        return 0.0;
-    }
-    let hits = ranked
-        .iter()
-        .take(k)
-        .filter(|id| relevant.contains(*id))
-        .count();
-    hits as f64 / k as f64
+    metrics_of(ranked, relevant, k).precision
 }
 
 /// MRR：首个相关文档排名倒数的均值分量（无相关命中为 0）。
 pub fn mrr(ranked: &[String], relevant: &HashSet<String>) -> f64 {
-    ranked
-        .iter()
-        .position(|id| relevant.contains(id))
-        .map(|p| 1.0 / (p + 1) as f64)
-        .unwrap_or(0.0)
+    metrics_of(ranked, relevant, usize::MAX).mrr
 }
 
-/// NDCG@K（二值相关）：DCG = Σ rel_i / log2(i+2)；IDCG = 完整 qrel 集（min
-/// (|relevant|, k) 项）的理想序列同式——未检出的相关文档在分母扣分，NDCG
-/// 同时反映排序质量与召回不足。
+/// NDCG@K（二值相关，分母用完整 qrel 集）。
 pub fn ndcg_at_k(ranked: &[String], relevant: &HashSet<String>, k: usize) -> f64 {
-    let dcg: f64 = ranked
-        .iter()
-        .take(k)
-        .enumerate()
-        .map(|(i, id)| {
-            let rel = if relevant.contains(id) { 1.0 } else { 0.0 };
-            rel / (i as f64 + 2.0).log2()
-        })
-        .sum();
-    let ideal_hits = relevant.len().min(k);
-    let idcg: f64 = (0..ideal_hits).map(|i| 1.0 / (i as f64 + 2.0).log2()).sum();
-    if idcg == 0.0 {
-        return 0.0;
-    }
-    dcg / idcg
+    metrics_of(ranked, relevant, k).ndcg
+}
+
+fn metrics_of(ranked: &[String], relevant: &HashSet<String>, k: usize) -> QueryMetrics {
+    let refs: Vec<&str> = ranked.iter().map(|s| s.as_str()).collect();
+    evaluate_query(&refs, relevant, k)
 }
 
 fn evaluate(mode: &str, q: &BenchQuery, ranked: &[String], k: usize, latency: f64) -> BenchRow {
