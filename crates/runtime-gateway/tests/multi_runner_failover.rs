@@ -419,6 +419,93 @@ fn bench_iterations(default: usize) -> usize {
 }
 
 /// 最近秩百分位（输入必须已升序）。`p` 取 0.0..=1.0。
+/// soak 迭代数：`SOAK_ITERS` 覆盖（缺省 1000；上限 200000，约等于一次长稳压）。
+fn soak_iterations(default: usize) -> usize {
+    std::env::var("SOAK_ITERS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<usize>().ok())
+        .filter(|n| (1..=200_000).contains(n))
+        .unwrap_or(default)
+}
+
+/// 本进程常驻内存（KiB）。只有 Linux 有 `/proc/self/status`；其它平台返回 None，
+/// soak 就不做增长判据（宁可少一条断言，也不写一个永远为真的假断言）。
+fn resident_kb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let raw = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in raw.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                return rest.split_whitespace().next()?.parse::<u64>().ok();
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// E10-D2 的 soak：不是「跑很多次」，而是「跑很久并看三件随时间变的事」——
+/// 延迟有没有台阶、内存有没有单调爬、有没有报错。判据故意宽松：
+/// 它要抓的是**泄漏级**增长（>256 MiB），不是抖动，抖动交给百分位文档。
+#[test]
+#[ignore]
+fn soak_dispatch_latency() {
+    let (gateway, _engine, _pool, _vm_probe, _host_probe) = two_runner_env();
+    let iterations = soak_iterations(1000);
+    let window = 100usize.min(iterations.max(1));
+    let rss_start = resident_kb();
+    let mut window_p95: Vec<f64> = Vec::new();
+    let mut buf: Vec<f64> = Vec::with_capacity(window);
+    let mut total_ms = 0.0f64;
+
+    for i in 0..iterations {
+        let run_id = format!("rn-p103-soak-{i}");
+        let start = std::time::Instant::now();
+        let outcome = gateway
+            .dispatch(&request(&run_id))
+            .unwrap_or_else(|err| panic!("soak dispatch must not error (iteration {i}): {err:?}"));
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        assert!(
+            matches!(outcome, DispatchOutcome::Queued { .. }),
+            "soak assumes healthy runners (run {run_id}): {outcome:?}"
+        );
+        total_ms += elapsed_ms;
+        buf.push(elapsed_ms);
+        if buf.len() == window {
+            buf.sort_by(|a, b| a.partial_cmp(b).expect("finite floats"));
+            window_p95.push(percentile_ms(&buf, 0.95));
+            buf.clear();
+        }
+    }
+
+    let rss_end = resident_kb();
+    let first = window_p95.first().copied().unwrap_or(0.0);
+    let last = window_p95.last().copied().unwrap_or(0.0);
+    let max_window = window_p95.iter().copied().fold(f64::MIN, f64::max);
+    println!(
+        "SOAK dispatch n={iterations} window={window} mean_ms={:.3} windows={}",
+        total_ms / iterations as f64,
+        window_p95.len()
+    );
+    println!(
+        "SOAK latency window_first_p95={first:.3} window_last_p95={last:.3} window_max_p95={max_window:.3}"
+    );
+    match (rss_start, rss_end) {
+        (Some(a), Some(b)) => {
+            let delta_mib = (b as f64 - a as f64) / 1024.0;
+            println!("SOAK rss start_kb={a} end_kb={b} delta_mib={delta_mib:.1}");
+            assert!(
+                delta_mib < 256.0,
+                "soak 期间常驻内存增长 {delta_mib:.1} MiB 超过 256 MiB 上限——按泄漏排查，不要放宽阈值"
+            );
+        }
+        _ => println!("SOAK rss unavailable (non-Linux) —— 内存增长判据跳过"),
+    }
+}
+
 fn percentile_ms(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
