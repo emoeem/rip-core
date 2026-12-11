@@ -33,11 +33,13 @@ RPO 由**备份频率**决定，不由恢复速度决定。当前仓库里没有
 | 方案 | RPO | 代价 | 现状 |
 |---|---|---|---|
 | 手工（现在） | = 距上次备份的时间，**不可承诺** | 0 | 已可执行，命令在 `SYSTEMD-DEPLOY.md` §3 |
-| `systemd` timer 每 15 分钟 | ≤ 15 min | 一个 `.timer` + 保留策略（`rp-admin reten-archive`） | **未做** |
+| `systemd` timer 每 15 分钟 | ≤ 15 min | 一个 `.timer` + 保留策略（`rp-admin reten-archive`） | **已实现**：`containerfiles/systemd/rp-backup.{service,timer}`，`Persistent=yes`（停机补跑）+ 备份后自校验 + 保留策略串在同一条 ExecStart 里；`scripts/check_systemd_unit.sh` 40 PASS 断言其节拍与硬化面 |
 | 每 15 分钟增量 | ≤ 15 min，体积小 | SQLite 没有原生物理增量；WAL 归档或 `VACUUM INTO` 全量 | 未做 |
 
-**本报告的口径**：在写出 timer 之前，对外只能承诺"**故障后 100 ms 内可开始恢复**，
-RPO 取决于运维值班的备份纪律"。把 RPO 写成"15 分钟"是撒谎——没有东西每 15 分钟跑。
+**本报告的口径（2026-12-11 更新）**：timer 制品已入库并通过静态校验，但**尚未装到
+任何机器上**——`systemctl enable --now rp-backup.timer` 要 root。所以：
+**在有人把它装上去之前，RPO 仍等于"距上次手工备份"**。制品的意义是把"RPO=15min"
+从一句承诺变成一条可核对的配置；装上之后才变成事实。
 
 ## 4. RTO 分解（真故障时的时间线）
 

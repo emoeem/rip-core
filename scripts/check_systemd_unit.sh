@@ -18,9 +18,14 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO}"
 
 UNIT="containerfiles/systemd/rp-server.service"
+BACKUP_UNIT="containerfiles/systemd/rp-backup.service"
+BACKUP_TIMER="containerfiles/systemd/rp-backup.timer"
 PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); echo "[PASS] $1"; else FAIL=$((FAIL+1)); echo "[FAIL] $1 (期望=$2 实际=$3)"; fi; }
 ck_has() { if grep -qE "^$2=" "$UNIT"; then PASS=$((PASS+1)); echo "[PASS] $1"; else FAIL=$((FAIL+1)); echo "[FAIL] $1 (缺 $2=)"; fi; }
+# 与 ck_is 同款，但作用于指定文件（rp-server 与备份单元的断言要分开读，否则
+# 会拿 rp-server.service 的值去比对 timer 的指令，永远空）。
+ck_is_file() { local f="$2" key="$3" want="$4" got; got="$(grep -E "^${key}=" "$f" | head -1 | cut -d= -f2- )"; ck "$1" "$want" "$got"; }
 ck_is() { local got; got="$(grep -E "^$2=" "$UNIT" | head -1 | cut -d= -f2- )"; ck "$1" "$3" "$got"; }
 ck_not() { if grep -qE "$2" "$UNIT"; then FAIL=$((FAIL+1)); echo "[FAIL] $1 (命中禁忌 $2)"; else PASS=$((PASS+1)); echo "[PASS] $1"; fi; }
 
@@ -102,6 +107,45 @@ ck_not "不带 CAP_NET_BIND_SERVICE" "^AmbientCapabilities=.*CAP_"
 ck_not "不设 User=root" "^User=root$"
 ck_not "不写明文令牌到 unit" "(TOKEN|PASSWORD|SECRET)="
 ck_not "不开 ProtectSystem=no" "^ProtectSystem=no$"
+
+echo "== 6. 定时备份单元（D3：RPO 由 timer 决定）"
+for f in "${BACKUP_UNIT}" "${BACKUP_TIMER}"; do
+  [[ -f "$f" ]] || { FAIL=$((FAIL+1)); echo "[FAIL] 缺少 $f"; }
+done
+if [[ -f "${BACKUP_UNIT}" && -f "${BACKUP_TIMER}" ]]; then
+  TMPB="$(mktemp -d /tmp/rp-backup.XXXX)"
+  mkdir -p "${TMPB}/srv/rip-core" "${TMPB}/var/lib/rip"
+  sed -e "s#/srv/rip-core#${TMPB}/srv/rip-core#g" -e "s#/var/lib/rip#${TMPB}/var/lib/rip#g" \
+      "${BACKUP_UNIT}" > "${TMPB}/rp-backup.service"
+  sed -e "s#/srv/rip-core#${TMPB}/srv/rip-core#g" "${BACKUP_TIMER}" > "${TMPB}/rp-backup.timer"
+  if systemd-analyze verify "${TMPB}/rp-backup.service" "${TMPB}/rp-backup.timer" >/dev/null 2>&1; then
+    ck "备份单元 verify 通过" "0" "0"
+  else
+    ck "备份单元 verify 通过" "0" "1"
+  fi
+  rm -rf "${TMPB}"
+
+  # 节拍：RPO 的唯一来源必须写在 timer 里，且必须是可解析的日历表达式
+  CK_CAL="$(grep -E '^OnCalendar=' "${BACKUP_TIMER}" | head -1 | cut -d= -f2-)"
+  if [[ -n "${CK_CAL}" ]] && systemd-analyze calendar "${CK_CAL}" >/dev/null 2>&1; then
+    ck "OnCalendar 可解析" "ok" "ok"
+  else
+    ck "OnCalendar 可解析" "ok" "bad(${CK_CAL})"
+  fi
+  ck_is_file "timer 指向备份服务" "${BACKUP_TIMER}" "Unit" "rp-backup.service"
+  # 关机期间错过的节拍必须补跑，否则 RPO 随停机时长无限拉长
+  ck_is_file "Persistent=yes（停机补跑）" "${BACKUP_TIMER}" "Persistent" "yes"
+  # 备份动作必须是"先备份再自校验"，不能只 backup
+  if grep -q 'verify-archive' "${BACKUP_UNIT}"; then PASS=$((PASS+1)); echo "[PASS] 备份后自校验（verify-archive）"; else FAIL=$((FAIL+1)); echo "[FAIL] 备份后自校验（verify-archive）"; fi
+  # 备份进程不许拿 capability、不许以 root 跑
+  for f in "${BACKUP_UNIT}" "${BACKUP_TIMER}"; do
+    ck_not "($(basename "$f")) 不以 root 运行" "^User=root$" 
+    ck_not "($(basename "$f")) 无 capability" "AmbientCapabilities=CAP_"
+    ck_not "($(basename "$f")) 不含明文令牌" "(TOKEN|PASSWORD|SECRET)="
+  done
+  # 保留策略必须在备份链里（否则 timer 会把盘写满）
+  if grep -q 'reten-archive' "${BACKUP_UNIT}"; then PASS=$((PASS+1)); echo "[PASS] 备份链含保留策略（reten-archive）"; else FAIL=$((FAIL+1)); echo "[FAIL] 备份链含保留策略（reten-archive）"; fi
+fi
 
 echo "== 汇总: PASS=${PASS} FAIL=${FAIL}"
 [[ $FAIL -eq 0 ]] || exit 1

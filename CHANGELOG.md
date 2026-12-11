@@ -30,6 +30,9 @@
   - `observability`（bin `rp-metrics`）：把 perf 账本 / `PERF-PERCENTILES.md` /
     `SOAK-EVIDENCE.md` 渲染成 Prometheus textfile（14 条样本 + `rip_perf_regression`
     判据），写文件走 `.tmp`+rename；`METRICS-AND-ALERTS.md` §5 给 cron 与 4 条规则。
+  - D3 定时备份制品：`containerfiles/systemd/rp-backup.{service,timer}`（15 分钟节拍、
+    Persistent 补跑、备份后自校验、保留策略串在同一条 ExecStart），
+    `check_systemd_unit.sh` 扩到 40 PASS。
   - D3 RPO/RTO 实测：`docs/operations/RPO-RTO.md`（3.75MB 库 backup 85ms / restore 14ms，
     恢复全程≈100ms；RPO 取决于备份频率，timer 未做故不作承诺）。
   - D2 容量模型：`docs/phase10/CAPACITY-MODEL.md`（两点线性、0.73 KiB/次、

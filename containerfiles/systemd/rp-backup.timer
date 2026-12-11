@@ -1,0 +1,21 @@
+[Unit]
+# 备份节拍（E10 D3）：RPO 由这个文件决定。
+# 每 15 分钟一跑 → RPO ≤ 15min + 单次备份耗时（3.75MB 库实测 85ms，见
+# docs/operations/RPO-RTO.md）。要改 RPO 只改 OnCalendar，不要在别处写"15 分钟"。
+Description=RIP core 数据库定时备份节拍（每 15 分钟）
+Documentation=file:///srv/rip-core/docs/operations/SYSTEMD-DEPLOY.md
+
+[Timer]
+# 整点对齐（:00 :15 :30 :45），而不是"从现在起每 15 分钟"——对齐后运维看日志/看
+# 归档时间戳能直接对表，不用心算偏移。
+OnCalendar=*-*-* *:00,15,30,45:00
+# Persistent=yes：机器关了一段时间再起来，错过的节拍立刻补一次（否则 RPO 会随
+# 停机时长无限拉长，而这正是"备份没跑"最典型的失效形态）。
+Persistent=yes
+# 抖动 60s：多台机器同节拍时不要一起撞盘。
+RandomizedDelaySec=60s
+AccuracySec=1s
+Unit=rp-backup.service
+
+[Install]
+WantedBy=timers.target

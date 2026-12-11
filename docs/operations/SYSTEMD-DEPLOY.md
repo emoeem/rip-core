@@ -90,6 +90,29 @@ journalctl -u rp-server -n 20 --no-pager
 回滚：`systemctl disable --now rp-server`，代码目录与库都不动——服务是只读+单库写，
 停掉就是回到"没有后台服务"的状态。
 
+## 3.5 定时备份（RPO 的唯一来源）
+
+`rp-backup.service` + `rp-backup.timer`：每 15 分钟（`:00 :15 :30 :45`）跑一次
+`backup → verify-archive → 软链 latest.tar → reten-archive`。
+
+```bash
+sudo install -m 0644 containerfiles/systemd/rp-backup.service /etc/systemd/system/
+sudo install -m 0644 containerfiles/systemd/rp-backup.timer   /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now rp-backup.timer
+systemctl list-timers rp-backup.timer --no-pager     # 看下一次触发
+journalctl -u rp-backup.service -n 20 --no-pager     # 看上一次结果
+```
+
+三个设计约束，改这个单元前先读：
+
+1. **`Persistent=yes`**：机器停机期间错过的节拍起来后补一次。没有它，RPO 会随停机
+   时长无限拉长——而"备份悄悄没跑"正是最典型的失效形态。
+2. **备份后自校验**：`verify-archive` 在同一条 `ExecStart` 里。只 `backup` 不校验，
+   等于把"文件存在"当"备份可用"。
+3. **保留策略必须串在链上**：`reten-archive` 每次都跑。timer 每秒 15 分钟写一个
+   全量 tar，没有保留策略就是把盘写满的定时器。
+
 ## 4. 容器形态（对照）
 
 `apps/server/Containerfile` 已存在（Podman 构建）。两者的取舍：
