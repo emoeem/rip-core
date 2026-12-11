@@ -13,8 +13,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod canary;
 pub mod decision;
 pub mod probe;
 
+pub use canary::{bucket, side_for, Plan, PlanError, Side};
 pub use decision::{decide, Action, Verdict};
 pub use probe::{http_probe, ProbeOutcome};

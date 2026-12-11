@@ -220,6 +220,9 @@ jobs:
           # 起两个真 rp_server、制造五个局面、断言四条退出码 + 记录形状。
           # 跑不通就是判据或探活坏了——这正是这条闸门要拦的东西。
           bash scripts/rollout_drill.sh 7894 7895
+          # canary 按比例放量：三条性质（单调/粘性/可复现）用 CLI 真跑，
+          # 不只看单元测试——判定与统计必须走同一个函数。
+          bash scripts/canary_drill.sh
 
       - name: 崩溃恢复三判据（E10 R9：执行中被杀 / 事务写到一半被杀 / 两进程争抢同一 run）
         run: |

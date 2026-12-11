@@ -11,5 +11,9 @@ publish = false
 name = "rp-rollout"
 path = "src/bin/rp-rollout.rs"
 
+[[bin]]
+name = "rp-canary"
+path = "src/bin/rp-canary.rs"
+
 [dependencies]
 serde_json = "1.0"

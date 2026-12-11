@@ -95,8 +95,9 @@ esac
    长连接（SSE，`/api/events`）在切换时的重连行为都没测。SSE 客户端在
    `systemctl stop` 时会收到断流，需要客户端重连——这一条在
    `docs/phase10/SOAK-EVIDENCE.md` 的口径之外，属未验证。
-2. **分批（canary 百分比）未实现**：本工具只做"全量切/全量回"。按比例放量需要
-   反代权重支持，属部署层，不在这个 crate 里。
+2. ~~**分批（canary 百分比）未实现**~~ → **判定层已实现**（`crates/rollout/src/canary.rs`
+   + `rp-canary` + `scripts/canary_drill.sh`）。剩下的是**反代层**：把 `rp-canary` 算出的
+   归属喂给 Caddy/nginx 的权重或一致性哈希，这一层仍属部署编排，没演练。
 3. **多副本一致性**：两个实例共用同一个 sqlite 会成为新的单点；真实蓝绿要么
    读写分离，要么在切换窗口内禁写。这一点与 `docs/operations/SYSTEMD-DEPLOY.md`
    §5 的"单库写"是同一个坑。
@@ -120,3 +121,67 @@ cp -r scripts apps "$W"/; cp target/debug/rp-rollout "$W/target/debug/"
 cp migrations/*.sql "$W/migrations/"      # 只拷 sql，不拷 db —— 复现干净检出
 cd "$W" && bash scripts/rollout_drill.sh  # 期望 PASS=6 FAIL=0
 ```
+
+## 6. canary 按比例放量的判定层
+
+`crates/rollout/src/canary.rs` 把"这一批放多少 / 这个 key 走哪一侧"做成纯函数，
+`rp-canary` 是它的 CLI，`scripts/canary_drill.sh` 在真二进制上验三条性质。
+
+### 6.1 三条性质与它们各自的失败长什么样
+
+| 性质 | 含义 | 破坏了会怎样 | 判据 |
+|---|---|---|---|
+| 单调 | 同一 key 随百分比增长只 `old → new` 一次 | 同一用户在两代实现间反复穿越，缓存/会话/幂等键全乱 | `--check-monotone`，flips 必须 0 |
+| 粘性 | 同一批内同一 key 永远同一侧 | "放 10%" 实际是"每请求 10% 概率"，客户端看到随机 200/500 | 同 key 在 `--at 30` 下判 50 次不翻转 |
+| 可复现 | 判定只由 key + 百分比决定 | 进程重启后同一 key 换边，反代与工作流两条链路结论不一致 | 两次独立进程输出逐字节一致 |
+
+第三条是**排除 `std::hash::RandomState` 的那一条**。它每次进程启动换种子，单测和
+同进程内的重复调用都抓不到；只有"起两次进程比输出"才抓得到。实现用 FNV-1a 64 位
+对 100 取模：无随机种子、无依赖、桶正好等于百分比单位。
+
+### 6.2 用法
+
+```bash
+# 阶梯计划：5% → 36% → 68% → 100%（4 批，先小步后大步）
+rp-canary --staircase 5 --steps 4 --keys-file keys.txt
+
+# 显式计划 + 看每个 key 的桶与归属
+rp-canary --plan 5,25,100 --keys u-1,u-2 --at 25 --show-per-key
+
+# 单调性自检（CI 用）
+rp-canary --check-monotone --n 2000        # exit 0 = 无来回跳；3 = 有
+```
+
+计划合法性是硬约束，不是提示：**末批必须 100%**。不写 100 的"计划"永远停在
+新旧并存，等于两套 bug 面同时在线；灰度要么走完，要么 `rollback`，没有第三态。
+批次必须严格递增（回退走 `rp-rollout` 的 rollback 动作，不靠调小百分比）。
+
+### 6.3 演练证据
+
+`bash scripts/canary_drill.sh`（已接进 CI 的 R11 step）：
+
+```
+[canary] PASS 单调：flips=0
+[canary] PASS 可复现：两次调用逐字节一致
+[canary] PASS 粘性：5 个 key × 50 次判定无翻转
+[canary] PASS 末批非 100% 被拒
+[canary] PASS 非递增计划被拒
+[canary] PASS 单批 100% 被接受
+    batch[0]   5% → new=480 (4.8%)
+    batch[1]  25% → new=2498 (24.9%)
+    batch[2] 100% → new=10000 (100.0%)
+[canary] PASS 5% → 实际 4.8%
+[canary] PASS 25% → 实际 24.9%
+[canary] 全部通过
+```
+
+**变异负控**（把 `bucket()` 换成 `RandomState` 再跑）：单调性 `flips=32412`、
+可复现段两次输出不一致、粘性 5/5 key 翻转，三条性质同时变红，总 exit=1；
+换回 FNV 后 exit=0。这说明这三条判据**真的在测东西**，不是恒真断言。
+
+### 6.4 仍然没证明的
+
+反代层没接：`rp-canary` 算出归属后，由谁把 `old`/`new` 映射到真实 upstream 仍
+未实现。真实做法有两条——Caddy 的 `lb_policy` + 动态 upstream 权重，或 nginx 的
+`split_clients`（按一致性哈希键分流）。两条都没演练，也没做 SSE 长连接在
+比例切换时的重连观测（同 §5.1）。
