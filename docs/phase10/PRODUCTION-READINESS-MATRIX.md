@@ -155,3 +155,13 @@ $ git status --short
 **本节对外的一条硬话**：P11-1 的隔离**不是类型层强制**——`assemble()` 仍留在
 `'default'` workspace，生产调用面必须走 `assemble_in(workspace, req)`。这条已经写进
 `crates/context-broker/src/assemble.rs:136` 的 doc 注释与 P11 方案 §9.1，不靠记忆传递。
+
+---
+
+## 9. 第五批增量（2026-12-11）：备份恢复演练证据（R4 / D3 / R2 回滚路径）
+
+§2 的 R4/D3 行保持审计当日原样；这一行是本轮实跑后的就绪口径。
+
+| ID | 能力 | 状态 | 证据（本轮实跑） | 缺口 |
+|---|---|---|---|---|
+| P12-1 | 备份恢复演练：主库被毁后只用归档回到可查询状态 | 通过（本机） | `rp-admin drill-backup`（`crates/database/src/bin/rp-admin.rs` 的 `drill_backup()`）：备份 → 校验归档 → 落地基线 → **主文件覆盖成垃圾字节 + 删侧车** → 恢复 → `integrity_check`/`user_version`/表数三方对账。三跑：v1/17 表 6ms、v40/86 表 6ms、+200MiB/87 表 `restore_ms 403`；三次均 `integrity ok`、`user_version` 一致、`ok true`。单测 2 条（正常路径 + 归档截断负控）；CI 加演练步骤并断言五项。详见 `docs/phase10/BACKUP-DRILL-EVIDENCE.md` | 跨机恢复、异地副本、RPO 实测、>10 GiB 大库、PG 侧均未验证；在线恢复明确不支持（已写进 `SUPPORT-AND-UNSUPPORTED.md`） |

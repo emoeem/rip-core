@@ -244,6 +244,31 @@ jobs:
       - name: 上下文折叠经济学工具自证（P11，Rust 实现）
         run: cargo run --quiet -p context-broker --bin rp-context-econ -- --self-test
 
+      # R4/D3 证据面：不是「备份命令能跑」，而是「主库被毁后能从归档回到可用状态」。
+      # 演练自己造库（不依赖迁移链），断言 integrity_check / user_version / 表数三方对账。
+      - name: 备份恢复演练（备份→破坏主库→恢复→完整性对账）
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          c = sqlite3.connect('/tmp/drill-ci.db')
+          c.execute("CREATE TABLE t1(id INTEGER PRIMARY KEY, v TEXT NOT NULL)")
+          c.execute("CREATE TABLE t2(id INTEGER PRIMARY KEY, b BLOB)")
+          c.executemany("INSERT INTO t1(v) VALUES (?)", [("row",) for _ in range(500)])
+          c.execute("PRAGMA user_version = 11")
+          c.commit(); c.close()
+          PY
+          cargo run --quiet -p database --bin rp-admin -- drill-backup --db /tmp/drill-ci.db --out /tmp/drill-ci.json
+          python3 - <<'PY'
+          import json, sys
+          r = json.load(open('/tmp/drill-ci.json'))
+          assert r['ok'] is True, r
+          assert r['integrity'] == 'ok', r
+          assert r['user_version'] == 11 and r['user_version_after_restore'] == 11, r
+          assert r['tables_after_restore'] >= 2, r
+          assert r['fault_bytes'] > 0, r
+          print(f"drill ok: tables={r['tables_after_restore']} restore_ms={r['restore_ms']} fault_bytes={r['fault_bytes']}")
+          PY
+
       - name: 大文件治理基线工具回归（E9.1）
         run: python3 scripts/tests/test_file_size_audit.py
 

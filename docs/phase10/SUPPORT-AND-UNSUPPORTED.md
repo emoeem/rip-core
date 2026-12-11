@@ -47,6 +47,7 @@
 | 基于历史成功率的 online 学习排序 | 不支持（当前阶段） | `tool_execution` 的成功率数据在 Phase 4 恒空（`crates/context-broker/src/score.rs` 的 w5 注释），没有数据就没有策略；保留 w5 权重为 0 的通路 |
 | 迁移的自动回滚 | 不支持 | `MIGRATION.md:63-64` 定义回滚 = 还原备份；执行器只前进 |
 | 多 master 写入 / 集群模式 | 不支持 | 单一 SQLite 文件 + WAL；没有协调层 |
+| 恢复期的在线写入 | 不支持 | 恢复契约为离线（替换主文件前不接管写入方）；在线恢复未设计，见 `docs/phase10/BACKUP-DRILL-EVIDENCE.md` §4 |
 
 ## 3. 版本与兼容（A3）
 

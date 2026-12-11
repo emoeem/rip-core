@@ -1446,3 +1446,18 @@ cd /media/emo/code/pensting/rip-core && git push origin main
   `search_index_doc` 36 列无 workspace、数据源 `resource` 表无 workspace 列 ⇒ 直接加列
   只会得到恒为 `default` 的假标签）；**E10 D1** 写了 `docs/phase10/METRICS-AND-ALERTS.md`
   （只用 log.jsonl 量到过的 2.399ms / 0.474ms 推阈值，未测量项逐条列出）。
+
+## 第五批增量（2026-12-11）：R4/D3 备份恢复演练落地
+
+- 新增 `rp-admin drill-backup --db <源库> [--work DIR] [--out JSON] [--keep]`：
+  备份 → 校验归档 → 落地基线 primary → **注入故障（主文件写成垃圾 + 删侧车）** →
+  从同一归档恢复 → `integrity_check` / `user_version` / 表数三方对账，逐段计时出 JSON。
+  源库全程只读，演练只在工作目录动文件。
+- 实测（本机 CachyOS/x86_64）：v1/17 表 `restore_ms 6`；v40/86 表 `restore_ms 6`；
+  +200 MiB 填充（211 MiB，87 表）`backup_ms 4631 / restore_ms 403`，三次 `ok true`。
+- 回归：`cargo test -p database --bin rp-admin` 8 passed（含 2 条新增：正常路径 +
+  归档截断负控）；CI 在 python-workers job 加演练步骤，断言
+  `ok/integrity/user_version/tables_after_restore/fault_bytes` 五项。
+- 文档：`docs/phase10/BACKUP-DRILL-EVIDENCE.md`（含 §4「这次没覆盖什么」），
+  `SUPPORT-AND-UNSUPPORTED.md` 增「恢复期在线写入 不支持」，
+  矩阵新增 §9 P12-1。

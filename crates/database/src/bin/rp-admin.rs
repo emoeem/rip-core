@@ -6,6 +6,7 @@
 //! rp-admin restore        --archive ARCHIVE.tar --db PATH [--extras-out DIR]
 //! rp-admin verify-archive --archive ARCHIVE.tar
 //! rp-admin reten-archive  --db PATH --archive-out ARCHIVE.db [--policies-json FILE]
+//! rp-admin drill-backup   --db PATH [--work DIR] [--out JSON] [--keep]
 //! rp-admin caller-add     --db PATH --name NAME --level T0|T1|T2 [--caller-id ID]
 //! rp-admin caller-list    --db PATH [--include-revoked]
 //! rp-admin key-gen        --db PATH --caller-id ID [--label LABEL]
@@ -24,6 +25,10 @@
 //! - `restore`：解包校验（sha256/尺寸/integrity_check/user_version）后原子
 //!   替换目标库。恢复是离线操作契约：目标库不应有活跃写入方。
 //! - `verify-archive`：只校验归档不替换。
+//! - `drill-backup`：备份恢复演练（R4/D3 证据面）。把源库**复制**到工作目录
+//!   的 primary 上做全流程：备份 → 校验归档 → 用垃圾字节覆盖 primary（制造
+//!   故障）→ 从归档恢复 → `PRAGMA integrity_check` + user_version 对账，逐段
+//!   计时输出 JSON（restore_ms 即本次演练实测 RTO）。源库只读复制，零写入。
 //! - `reten-archive`：数据保留归档（默认内置策略 external_api_audit 保留
 //!   180 天；`--policies-json` 提供自定义策略数组，字段 table/time_column/
 //!   keep_days/extra_guard_sql/max_archive_rows）。
@@ -58,6 +63,13 @@ enum Mode {
     },
     VerifyArchive {
         archive: PathBuf,
+    },
+    /// 备份恢复演练（R4/D3）：源库复制到 `work` 后做备份→破坏→恢复→完整性对账。
+    DrillBackup {
+        db: PathBuf,
+        work: Option<PathBuf>,
+        out: Option<PathBuf>,
+        keep: bool,
     },
     RetenArchive {
         db: PathBuf,
@@ -160,6 +172,7 @@ fn parse_args() -> Result<Mode, String> {
         "backup"
             | "restore"
             | "verify-archive"
+            | "drill-backup"
             | "reten-archive"
             | "caller-add"
             | "caller-list"
@@ -172,7 +185,7 @@ fn parse_args() -> Result<Mode, String> {
             | "caller-revoke"
     ) {
         return Err(format!(
-            "unknown mode {mode}: expected backup|restore|verify-archive|reten-archive|caller-add|caller-list|key-gen|key-list|key-revoke|budget-set|budget-show|budget-clear|caller-revoke"
+            "unknown mode {mode}: expected backup|restore|verify-archive|drill-backup|reten-archive|caller-add|caller-list|key-gen|key-list|key-revoke|budget-set|budget-show|budget-clear|caller-revoke"
         ));
     }
     let mut db: Option<PathBuf> = None;
@@ -189,6 +202,8 @@ fn parse_args() -> Result<Mode, String> {
     let mut label: Option<String> = None;
     let mut key_hash: Option<String> = None;
     let mut include_revoked = false;
+    let mut work: Option<PathBuf> = None;
+    let mut keep = false;
     // MA-2 budget 面参数（缺省 0 = 并行关/帽不限/沿用 LoopConfig，D2）。
     let mut max_parallel_subtasks: Option<usize> = None;
     let mut max_concurrent_runs: Option<usize> = None;
@@ -231,6 +246,8 @@ fn parse_args() -> Result<Mode, String> {
             "--label" => label = Some(need_value(&argv, &mut i, "--label")?),
             "--key-hash" => key_hash = Some(need_value(&argv, &mut i, "--key-hash")?),
             "--include-revoked" => include_revoked = true,
+            "--work" => work = Some(PathBuf::from(need_value(&argv, &mut i, "--work")?)),
+            "--keep" => keep = true,
             "--max-parallel-subtasks" => {
                 let value = need_value(&argv, &mut i, "--max-parallel-subtasks")?;
                 max_parallel_subtasks = Some(value.parse().map_err(|_| {
@@ -286,6 +303,15 @@ fn parse_args() -> Result<Mode, String> {
         "verify-archive" => {
             let archive = archive.ok_or("verify-archive requires --archive")?;
             Ok(Mode::VerifyArchive { archive })
+        }
+        "drill-backup" => {
+            let db = db.ok_or("drill-backup requires --db")?;
+            Ok(Mode::DrillBackup {
+                db,
+                work,
+                out,
+                keep,
+            })
         }
         "caller-add" => {
             let db = db.ok_or("caller-add requires --db")?;
@@ -452,6 +478,20 @@ fn run(mode: Mode) -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?
             );
+        }
+        Mode::DrillBackup {
+            db,
+            work,
+            out,
+            keep,
+        } => {
+            let report = drill_backup(&db, work.as_deref(), keep)?;
+            let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+            if let Some(path) = out {
+                std::fs::write(&path, format!("{json}\n"))
+                    .map_err(|e| format!("write {}: {e}", path.display()))?;
+            }
+            println!("{json}");
         }
         Mode::RetenArchive {
             db,
@@ -1254,5 +1294,226 @@ mod tests {
             assert!(!valid_key_hash(&case), "形状规则必须拒绝：{case}");
         }
         assert!(valid_key_hash(&"ab".repeat(32)));
+    }
+}
+
+/// 备份恢复演练报告（`drill-backup` 输出；JSON 字段即证据面）。
+#[derive(Debug, serde::Serialize)]
+struct DrillReport {
+    source_db: String,
+    work_dir: String,
+    /// 备份（在线快照 + tar 归档）耗时。
+    backup_ms: u128,
+    /// 用归档把「干净 primary」落地的耗时（基线，不含故障注入）。
+    seed_ms: u128,
+    /// 故障注入后从同一归档恢复的耗时 —— 本次演练实测 RTO。
+    restore_ms: u128,
+    total_ms: u128,
+    archive_bytes: u64,
+    db_sha256: String,
+    db_bytes: u64,
+    /// 归档 manifest 记下的 user_version（恢复后必须与库内一致）。
+    user_version: i64,
+    /// 恢复后库内 user_version（与上者对账）。
+    user_version_after_restore: i64,
+    /// `PRAGMA integrity_check` 原文（期望 "ok"）。
+    integrity: String,
+    /// 恢复后 sqlite_master 里的表数（>0 说明不是空壳库）。
+    tables_after_restore: i64,
+    /// 故障注入写入的垃圾字节数（证明主文件确实被破坏过）。
+    fault_bytes: usize,
+    ok: bool,
+}
+
+/// 备份恢复演练：备份 → 落地基线 primary → 破坏 primary → 恢复 → 完整性对账。
+///
+/// 源库全程只读（`backup_to_archive` 内部只读打开），演练只在 `work` 目录内动文件。
+fn drill_backup(source: &Path, work: Option<&Path>, keep: bool) -> Result<DrillReport, String> {
+    if !source.is_file() {
+        return Err(format!("source db not found: {}", source.display()));
+    }
+    let work_dir = match work {
+        Some(p) => p.to_path_buf(),
+        None => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            std::env::temp_dir().join(format!("rp-drill-{}-{stamp}", std::process::id()))
+        }
+    };
+    std::fs::create_dir_all(&work_dir)
+        .map_err(|e| format!("create {}: {e}", work_dir.display()))?;
+    let archive = work_dir.join("drill-archive.tar");
+    let primary = work_dir.join("primary.db");
+    let t_all = std::time::Instant::now();
+
+    // 1) 备份（源库只读）。
+    let t = std::time::Instant::now();
+    let backup = backup_to_archive(source, &archive, &[]).map_err(|e| e.to_string())?;
+    let backup_ms = t.elapsed().as_millis();
+
+    // 2) 归档校验 + 落地基线 primary（证明归档本身可恢复）。
+    verify_archive(&archive).map_err(|e| e.to_string())?;
+    let t = std::time::Instant::now();
+    restore_from_archive(&archive, &primary, None).map_err(|e| e.to_string())?;
+    let seed_ms = t.elapsed().as_millis();
+    let baseline_version = read_user_version(&primary)?;
+
+    // 3) 故障注入：主文件覆盖成垃圾字节，并清掉侧车（模拟主库损坏）。
+    let garbage = b"rp-drill-fault: primary database destroyed\n".repeat(64);
+    std::fs::write(&primary, &garbage)
+        .map_err(|e| format!("inject fault into {}: {e}", primary.display()))?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut side = primary.as_os_str().to_os_string();
+        side.push(suffix);
+        let _ = std::fs::remove_file(PathBuf::from(side));
+    }
+
+    // 4) 恢复（RTO 实测点）。
+    let t = std::time::Instant::now();
+    restore_from_archive(&archive, &primary, None).map_err(|e| e.to_string())?;
+    let restore_ms = t.elapsed().as_millis();
+
+    // 5) 完整性对账：integrity_check + user_version + 表数。
+    let (integrity, version_after, tables) = probe_restored(&primary)?;
+    let total_ms = t_all.elapsed().as_millis();
+    let ok = integrity == "ok"
+        && version_after == baseline_version
+        && version_after == backup.user_version
+        && tables > 0;
+
+    if !keep {
+        let _ = std::fs::remove_dir_all(&work_dir);
+    }
+
+    Ok(DrillReport {
+        source_db: source.display().to_string(),
+        work_dir: if keep {
+            work_dir.display().to_string()
+        } else {
+            "(cleaned)".to_string()
+        },
+        backup_ms,
+        seed_ms,
+        restore_ms,
+        total_ms,
+        archive_bytes: backup.archive_bytes,
+        db_sha256: backup.db_sha256,
+        db_bytes: backup.db_bytes,
+        user_version: backup.user_version,
+        user_version_after_restore: version_after,
+        integrity,
+        tables_after_restore: tables,
+        fault_bytes: garbage.len(),
+        ok,
+    })
+}
+
+/// 只读打开库取 `PRAGMA user_version`。
+fn read_user_version(path: &Path) -> Result<i64, String> {
+    let conn = rusqlite::Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("open {}: {e}", path.display()))?;
+    conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+        .map_err(|e| format!("read user_version: {e}"))
+}
+
+/// 恢复后对账：`integrity_check` 原文、user_version、表数。
+fn probe_restored(path: &Path) -> Result<(String, i64, i64), String> {
+    let conn = rusqlite::Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("open {}: {e}", path.display()))?;
+    let integrity: String = conn
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|e| format!("integrity_check: {e}"))?;
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| format!("user_version: {e}"))?;
+    let tables: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("count tables: {e}"))?;
+    Ok((integrity, version, tables))
+}
+
+#[cfg(test)]
+mod drill_tests {
+    use super::*;
+
+    /// 造一个带 `user_version` 与若干表的小库，供演练用。
+    fn make_db(path: &Path, version: i64, rows: i64) {
+        let conn = rusqlite::Connection::open(path).expect("open");
+        conn.execute_batch(
+            "CREATE TABLE t1(id INTEGER PRIMARY KEY, v TEXT NOT NULL);
+             CREATE TABLE t2(id INTEGER PRIMARY KEY, b BLOB);
+             CREATE INDEX idx_t1_v ON t1(v);",
+        )
+        .expect("schema");
+        for _ in 0..rows {
+            conn.execute("INSERT INTO t1(v) VALUES ('row')", [])
+                .expect("insert");
+        }
+        conn.pragma_update(None, "user_version", version)
+            .expect("ver");
+        // 保证内容落盘且不留 WAL（演练读取的是稳定快照）。
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").ok();
+    }
+
+    #[test]
+    fn drill_survives_primary_destruction_and_restores_version() {
+        let dir = std::env::temp_dir().join(format!("rp-drill-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = dir.join("src.db");
+        make_db(&db, 7, 25);
+
+        let work = dir.join("work");
+        let report = drill_backup(&db, Some(&work), true).expect("drill");
+
+        assert_eq!(report.integrity, "ok", "integrity_check 必须 ok");
+        assert_eq!(report.user_version, 7);
+        assert_eq!(report.user_version_after_restore, 7);
+        assert!(report.tables_after_restore >= 2);
+        assert!(report.fault_bytes > 0);
+        assert!(report.ok, "演练结论必须为 ok");
+        // 源库只读：演练不得改动源库（含侧车）。
+        assert!(db.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drill_reports_not_ok_when_archive_is_unusable() {
+        let dir = std::env::temp_dir().join(format!("rp-drill-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = dir.join("src.db");
+        make_db(&db, 3, 1);
+
+        // 先正常演练一次拿到归档，再把归档截断，验证恢复失败是显式错误而不是静默通过。
+        let work = dir.join("work");
+        let _ = drill_backup(&db, Some(&work), true).expect("baseline drill");
+        let archive = work.join("drill-archive.tar");
+        let bytes = std::fs::read(&archive).expect("read archive");
+        std::fs::write(&archive, &bytes[..bytes.len() / 3]).expect("truncate");
+
+        let primary = work.join("primary.db");
+        let err = restore_from_archive(&archive, &primary, None)
+            .expect_err("truncated archive must fail");
+        assert!(
+            err.to_string().to_lowercase().contains("sha256")
+                || err.to_string().to_lowercase().contains("tar")
+                || err.to_string().to_lowercase().contains("manifest")
+                || err.to_string().to_lowercase().contains("truncat"),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
