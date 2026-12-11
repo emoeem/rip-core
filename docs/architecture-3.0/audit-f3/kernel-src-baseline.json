@@ -1,5 +1,5 @@
 {
-  "note": "2026-12-11 重算：R5 缺陷修复（提交 b582b022）改 crates/mcp-server/src/bin/rp-mcp.rs 的 resolve_caller_key——042 迁移要求「到期与吊销必须同时判」，该函数原来只判 revoked_at，导致 key-rotate 宽限期结束后旧 key 在 rp-mcp 路径仍可用，而 rp_server 已拒（同库同 key 两入口两套结论）。改动只在授权 SQL 增加 expires_at 判据 + 注释，不动协议与工具面。",
+  "note": "2026-12-11 重算（第二次）：A2「Port 唯一」——native_rust / podman_host 接 RunnerV2（提交 8972ba74）改 crates/tool-engine/src/runner.rs 与 src/lib.rs。这是**有意的架构收敛**而非顺手改内核：此前 RunnerOrchestrator 被 adapter/native_rust.rs 与 adapter/podman_host.rs 直接调用，两条执行路径绕过 RunnerV2 trait，于是「Port 唯一」不成立、Runner 面无法被替换。本次新增 NativeRustRunner / PodmanRunner 两个薄适配层（构造期钉死 Engine + run_id + manifest，execute 走既有 execute_native_rust_via_engine / execute_container_via_engine，那两个函数一字未改），把 3/3 Adapter 都收到 RunnerV2 之下。判据本身没放松：仍逐 blob 比对，只是把「内核 src 允许的形态」更新到收敛后的样子。上一次重算见下方历史 note。\n\n--- 历史 ---\n2026-12-11 重算：R5 缺陷修复（提交 b582b022）改 crates/mcp-server/src/bin/rp-mcp.rs 的 resolve_caller_key——042 迁移要求「到期与吊销必须同时判」，该函数原来只判 revoked_at，导致 key-rotate 宽限期结束后旧 key 在 rp-mcp 路径仍可用，而 rp_server 已拒（同库同 key 两入口两套结论）。改动只在授权 SQL 增加 expires_at 判据 + 注释，不动协议与工具面。",
   "kernelCrates": [
     "crates/agent-engine/src",
     "crates/tool-engine/src",
@@ -92,11 +92,11 @@
     "crates/tool-engine/src/document_fetch.rs": "f18c49230758d39550d2ca17860b5bc20444e4d1",
     "crates/tool-engine/src/envelope.rs": "8cf1facf751567a128df3f45fde9c952593f89b5",
     "crates/tool-engine/src/image_ledger.rs": "c6d6cfe8a5aabc987b9be795fcecd85727af9836",
-    "crates/tool-engine/src/lib.rs": "1be44fc7d7e455facaaffea078d666cedde346a5",
+    "crates/tool-engine/src/lib.rs": "62962efc658de4dee2a53cbdd48bf74c94944a2a",
     "crates/tool-engine/src/mock_runner.rs": "8d3086b5a5b336f0d64eb336de3f196b3e09f12d",
     "crates/tool-engine/src/policy.rs": "db6284d1f4880f6e4d6be5c87dc55641fc0141a5",
     "crates/tool-engine/src/request.rs": "0b31a47e54ac1082e9a8d07132584a3bafa248f6",
-    "crates/tool-engine/src/runner.rs": "f5a5d38032a1e61a6c5c4378a554f4ae6394644f",
+    "crates/tool-engine/src/runner.rs": "76b7d0749a88c5b576a11e1ad3d84ec3c33ac38e",
     "crates/tool-engine/src/state.rs": "82a3a74307fd6f9fdc30acb8ae7510cfac11594c",
     "crates/tool-engine/src/venv.rs": "12818fc3fcdc156dc78929b5dda590f551ca311a",
     "crates/tool-registry/src/bin/rp-tool.rs": "0dc026a79a783bf59d011c28ad442d09e7d5c305",

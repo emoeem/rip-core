@@ -35,7 +35,7 @@
 | --- | --- | --- |
 | 请求 5xx 比例 | 没有对外 HTTP 服务面（`rp-server` 是本地 REST，没接进来） | 接进反向代理后取代理侧指标 |
 | 连接池等待 | 单机 SQLite，无池化压力数据 | 换 PG 后再测（矩阵 B4 同源） |
-| 检索 QPS / p99 | `search-engine` 只有正确性用例 | 先补压测载具 |
+| 检索 QPS / p99 | 载具已有：`scripts/search-load.sh`（2000 文档 × 2000 查询，release）；本机实测 **110–130 QPS / p99 15.8–27.7ms**（详见 §4 说明段） | 阈值待运营签；进 CI 前需单独 release job |
 | 磁盘增长速率 | `scripts/disk_gc.sh` 存在但无长期采样 | node_exporter `node_filesystem_avail_bytes` |
 
 ## 4. 目标值（PROVISIONAL）
@@ -48,8 +48,51 @@
 | 备份 RPO | 15 min | 见 `RPO-RTO.md`（timer 已备制品） | 运营 |
 
 签字前这些值只用于**告警初值**，改阈值请同时改
+
 `docs/phase10/METRICS-AND-ALERTS.md` 里的 `RipSloErrorRateHigh` 等规则——一处改、
 两处生效，别让文档与规则各说一套。
+
+**检索 QPS / p99 的实测值与测量条件（2026-12-11，D2 补载具）**
+
+| 项 | 值 |
+| --- | --- |
+| 载具 | `crates/search-engine/tests/load_latency.rs` + `scripts/search-load.sh`（`#[ignore]`，release-only，不进默认 CI） |
+| 规模 | 2000 条合成 `IndexDoc`（Han 2-gram 中文词 + ASCII 英文词都能真命中）× 2000 次混合查询（中文词 / 英文词 / 带 `SearchFilters` 的过滤查询，各 1/3；预热 100 次丢弃） |
+| 本机实测 | **QPS 110–130**，p50 8.5–16.0 ms，p95 13.9–30.7 ms，p99 **15.8–27.7 ms**，max 20–56 ms，索引构建 51–146 ms |
+| 机器 | Linux x86_64，16 核，load average 7–8（**并非空载**，同一 release 二进制连跑三次曾出现 66 / 127 / 128 QPS 的 2 倍漂移） |
+| 形态 | 单进程、无网络、SQLite 文件库（`max_connections=1`），索引库在 `std::env::temp_dir()` 下临时建、跑完删 |
+| 写出的机器可读结果 | `target/load-latency.json`，形如 `{"docs":2000,"queries":2000,"qps":130.17,"p50_us":8571,"p95_us":13893,"p99_us":15805,"max_us":20108,"build_ms":51.19}` |
+
+**这是下限，不是生产值。** 理由三条：
+
+1. **它是本机单进程数字**，没有真实并发、没有页面缓存竞争、没有生产数据分布
+   （合成文档等长、词表只有 22 个词，热缓存比真实语料友好）。
+2. **机器不空载**：同一二进制重复跑，QPS 在 66–130 之间浮动，p99 在 15.8–39.0
+   ms 之间浮动。任何"我们 p99 = 16ms"的说法都必须带测量条件。
+3. **它已经暴露了一个真实瓶颈，而不是在测一个健康路径**：`SearchEngine::search`
+   每次调用都走 `query.rs::load_docs_filtered`——对 `search_index_doc` 全表扫，
+   并对返回的每一行的 20 个 JSON 列做 `serde_json` 反序列化，**之后**才与 FTS
+   命中集求交。固定成本与命中条数无关，实测佐证：
+   - 2000 文档时「无关键词的纯浏览查询」（只过滤 + load_docs，不做 FTS）p50 就有
+     **17.5–22.8 ms**，即任何查询在命中之前已付掉这份成本，对应的天花板约 45–60 QPS；
+   - 规模扫描随文档数近似线性：500 文档 → 536 QPS / p99 3.75 ms；2000 → 110–130
+     QPS；4000 → 56 QPS / p99 42.8 ms。
+
+   **量测与门禁分离**：载具默认「只量不判」QPS——写 `target/load-latency.json`、
+   打日志、断言 p99 与「三类查询都真命中」，但**不对 QPS 设门禁**。理由：把一个
+   已知红的阈值钉在默认路径上，只会练出「看见这条红就跳过」的习惯。要当门禁时
+   显式开 `SEARCH_LOAD_GATE=1`：
+
+   ```
+   SEARCH_LOAD_GATE=1 cargo test --release --offline -p search-engine \
+     --test load_latency -- --ignored --nocapture    # 本机当前会红：QPS 136 <= floor 200
+   ```
+
+   阈值仍是 **200，未按实测下调**（`QPS_FLOOR` 保留原值）。真要让门禁稳定转绿，
+   改的是查询路径（把过滤条件下推到 SQL、或对 `IndexDoc` 做列式存储避免逐行
+   JSON 反序列化），不是阈值。阈值等运营看完瓶颈结论后再签；启用门禁前必须
+   单独起一个 release job（默认 `cargo test` 以 `#[ignore]` 跳过，不拖慢现有流水线）。
+
 
 ## 5. 怎么跑
 
