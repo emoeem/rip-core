@@ -17,7 +17,9 @@ ALTER TABLE api_key ADD COLUMN expires_at TEXT;
 
 CREATE INDEX IF NOT EXISTS ix_api_key_expires ON api_key(expires_at);
 
-INSERT OR IGNORE INTO schema_version (version, description, applied_at)
-VALUES (42, 'V42 api key expires', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+INSERT OR IGNORE INTO schema_version (version, name, description, applied_at, applied_by) VALUES
+  (42, 'V42 api key expires',
+   'R5 密钥轮换宽限期：api_key 增 expires_at（revoked_at 管人为吊销，expires_at 管到期，两者都为 NULL 即长期有效；校验路径必须同时判两者）',
+   strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), '042_api_key_expires.sql');
 
 PRAGMA user_version = 42;

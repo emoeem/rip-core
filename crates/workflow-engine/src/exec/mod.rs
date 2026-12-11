@@ -51,6 +51,7 @@ use std::time::Duration;
 
 use crate::control::WorkflowControl;
 use crate::error::WorkflowError;
+use crate::lease::{HeldLease, DEFAULT_LEASE_TTL_SECS};
 use crate::state::{
     merge_output, type_word, NodeEntityColumn, NodeRow, RunEntityColumn, RunRow, RunStore,
 };
@@ -129,6 +130,8 @@ pub struct WorkflowExecutor {
     agent_driver: Option<Arc<dyn node_agent::AgentNodeDriver>>,
     broker: Option<Arc<Broker>>,
     node_timeout: Duration,
+    /// run 级租约 TTL（秒；见 [`crate::lease`]）。
+    lease_ttl_secs: i64,
 }
 
 /// 一次 run 的终态结果。
@@ -156,6 +159,7 @@ impl WorkflowExecutor {
             agent_driver: None,
             broker: None,
             node_timeout: Duration::from_millis(DEFAULT_NODE_TIMEOUT_MS),
+            lease_ttl_secs: DEFAULT_LEASE_TTL_SECS,
         }
     }
 
@@ -185,6 +189,15 @@ impl WorkflowExecutor {
     /// 覆盖节点超时（默认 [`DEFAULT_NODE_TIMEOUT_MS`]）。
     pub fn with_node_timeout_ms(mut self, timeout_ms: u64) -> Self {
         self.node_timeout = Duration::from_millis(timeout_ms.max(1));
+        self
+    }
+
+    /// 覆盖 run 级租约 TTL（秒；默认 [`DEFAULT_LEASE_TTL_SECS`]）。
+    ///
+    /// 生产不需要调：持锁进程存活时每波续租，TTL 只需覆盖一次续租间隔。
+    /// 测试里调小是为了让「被遗弃的推进者（等价于进程崩溃）」的租约快速过期。
+    pub fn with_lease_ttl_secs(mut self, ttl_secs: i64) -> Self {
+        self.lease_ttl_secs = ttl_secs.max(1);
         self
     }
 
@@ -243,6 +256,14 @@ impl WorkflowExecutor {
             .iter()
             .map(|n| (n.id().to_string(), n.kind().as_str().to_string()))
             .collect::<Vec<_>>();
+        // R9：run 级租约。新 run_id 无争抢，仍统一走同一把锁，保证
+        // 「任何时刻一个 run 只有一个推进者」这条不变量没有例外。
+        let lease = HeldLease::acquire(
+            self.pool.clone(),
+            &run_id,
+            &new_id("lease"),
+            self.lease_ttl_secs,
+        )?;
         self.runs.create_run_with_caller(
             &run_id,
             workflow_id,
@@ -259,7 +280,7 @@ impl WorkflowExecutor {
             None,
             None,
         )?;
-        self.drive_run(&run_id, &def, input.clone())
+        self.drive_run(&run_id, &def, input.clone(), &lease)
     }
 
     /// 协作式暂停（P8-3，D-TC-04 请求位语义）：写 018 workflow_run_control
@@ -311,6 +332,16 @@ impl WorkflowExecutor {
                 )))
             }
         }
+        // R9：抢租约必须在任何写操作之前。`restore_from_snapshot` 会把
+        // 残留 running 行复位成 pending——如果第二个 Runner 先复位、随后
+        // 才发现锁不在自己手上，它已经把第一个 Runner 正在跑的节点状态
+        // 抹了。锁要挡的就是这个。
+        let lease = HeldLease::acquire(
+            self.pool.clone(),
+            run_id,
+            &new_id("lease"),
+            self.lease_ttl_secs,
+        )?;
         if let Some(approval) = inject {
             if !approval.is_object() {
                 return Err(WorkflowError::InvalidInput(format!(
@@ -359,7 +390,7 @@ impl WorkflowExecutor {
                 None,
             )?;
         }
-        self.drive_run(run_id, &def, state)
+        self.drive_run(run_id, &def, state, &lease)
     }
 
     /// 失败重试（P8-2 口径：failed 为终态不迁出，以新 run 承载）：新 run
@@ -421,6 +452,12 @@ impl WorkflowExecutor {
         // 继承 caller 口径同源，control.rs:332 先例）；原行 legacy NULL 即
         // 继承 None 零回归。
         let inherited_caller = self.run_caller_of(run_id)?;
+        let lease = HeldLease::acquire(
+            self.pool.clone(),
+            &new_run_id,
+            &new_id("lease"),
+            self.lease_ttl_secs,
+        )?;
         self.runs.create_run_with_caller(
             &new_run_id,
             &row.workflow_id,
@@ -442,7 +479,7 @@ impl WorkflowExecutor {
         let state = self
             .runs
             .restored_state(&new_run_id, &checkpoint.snapshot, &row.input)?;
-        self.drive_run(&new_run_id, &def, state)
+        self.drive_run(&new_run_id, &def, state, &lease)
     }
 
     /// 协作式取消（queued/running/paused → cancelled，与冻结跃迁表一致；
@@ -502,12 +539,21 @@ impl WorkflowExecutor {
         run_id: &str,
         def: &WorkflowDefinition,
         mut state: Value,
+        lease: &HeldLease,
     ) -> Result<RunOutcome, WorkflowError> {
         let edges = def.edges().to_vec();
         // 迭代守卫：无环图每轮至少一个节点状态变化（执行或跳过），
         // 上限 4n + 16 轮（ paranoia，理论 n 轮内终局）。
         let max_rounds = def.nodes().len() * 4 + 16;
         for _round in 0..max_rounds {
+            // 续租：长 run 的每一波刷新 expires_at（丢锁即 fail-closed，
+            // 不带着不确定的互斥继续推进）。
+            if !lease.renew(self.lease_ttl_secs)? {
+                return Err(WorkflowError::RunLeased {
+                    run_id: run_id.to_string(),
+                    owner: "lost during drive".to_string(),
+                });
+            }
             // 协作取消：每波读回 run 现态，cancelled 即止。
             let current = self.runs.run_row(run_id)?;
             if current.state == WorkflowRunState::Cancelled {

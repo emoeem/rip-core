@@ -46,6 +46,14 @@ pub enum WorkflowError {
     /// 受理面输入非法（run 输入非 object / 非法节点目标 / 非法 branch 边
     /// 载荷等；执行器受理校验失败原文）。
     InvalidInput(String),
+    /// run 已被另一个推进者持有（043 run 级租约；R9 多 Runner 争抢同一 run
+    /// 的互斥面。fail-closed：不排队、不重试，由调用方决定重试时机）。
+    RunLeased {
+        /// run id。
+        run_id: String,
+        /// 当前持锁者描述（`<owner> (pid <n>)`）。
+        owner: String,
+    },
     /// 执行面失败（节点派发链失败后的 run 级包装；载荷原文含 node_id 与
     /// code，文本含 kind 词 machine 可 grep）。
     Exec(String),
@@ -80,6 +88,10 @@ impl std::fmt::Display for WorkflowError {
                 )
             }
             WorkflowError::InvalidInput(r) => write!(f, "workflow run input invalid: {r}"),
+            WorkflowError::RunLeased { run_id, owner } => write!(
+                f,
+                "workflow run {run_id} is leased by {owner}; another runner is driving it"
+            ),
             WorkflowError::Exec(r) => write!(f, "workflow run execution error: {r}"),
         }
     }

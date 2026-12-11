@@ -142,4 +142,11 @@ BEGIN
     );
 END;
 
+-- 登记行：同 035，原文件只有 DDL + 触发器。
+INSERT OR IGNORE INTO schema_version (version, name, description, applied_at, applied_by) VALUES
+  (36, 'V36 registry audit hooks',
+   '注册面变更审计：tool/plugin/skill/workflow 表上的审计触发器 + audit_event 联动',
+   strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), '036_registry_audit_hooks.sql');
+
+PRAGMA user_version = 36;
 COMMIT;

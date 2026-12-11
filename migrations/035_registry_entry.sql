@@ -108,4 +108,13 @@ CREATE TABLE IF NOT EXISTS registry_contract_test (
 CREATE INDEX IF NOT EXISTS ix_registry_contract_test_entry
     ON registry_contract_test (kind, entry_key, version);
 
+-- 登记行：035 原先只写了 DDL，没落 schema_version（执行器只补 PRAGMA
+-- user_version，不看登记表）。2026-12-11 补——否则按 schema_version 对账
+-- 会以为链断在 034。
+INSERT OR IGNORE INTO schema_version (version, name, description, applied_at, applied_by) VALUES
+  (35, 'V35 registry entry',
+   'L2 能力面统一注册项：registry_entry / registry_contract_test 等表（多态 kind + 版本 + 生命周期/治理/信任/权限四列）',
+   strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), '035_registry_entry.sql');
+
+PRAGMA user_version = 35;
 COMMIT;

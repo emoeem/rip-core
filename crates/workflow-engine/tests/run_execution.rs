@@ -550,6 +550,17 @@ fn resume_from_checkpoint_keeps_completed_nodes_and_attempts() {
     );
     // kill 模拟：残留线程继续阻塞，不再等待其结果（drop handle）。
     drop(handle);
+    // 租约等价物：真 SIGKILL 会让持锁 pid 从 /proc 消失，租约立刻可抢；
+    // 进程内模拟没有这个信号（线程还阻塞在同一个 pid 里，且仍会续租），
+    // 所以这里把它的租约置为过期，等价于「第二台 Runner 上 TTL 已过」。
+    pool.with_conn(|c| {
+        c.execute(
+            "UPDATE workflow_run_lease SET expires_at = 0 WHERE run_id = ?1",
+            [&run_id_in_flight],
+        )
+        .map_err(database::DbError::Sqlite)
+    })
+    .expect("expire abandoned lease");
     let row = runs.run_row(&run_id_in_flight).expect("run row");
     assert_eq!(
         row.state,
@@ -766,5 +777,248 @@ fn acceptance_gates_reject_non_executable_definitions() {
     assert!(
         executor.cancel(&outcome.run_id).is_err(),
         "terminal run cannot cancel"
+    );
+}
+
+// ─── R9 剩余缺口 ②：多 Runner 同时争抢同一 run ────────────────────────────
+//
+// 崩溃点在「节点执行中」已由 `resume_from_checkpoint_keeps_completed_nodes_and_attempts`
+// 覆盖；这里补的是**两个执行器同时 resume 同一个非终态 run**。判据不看
+// 「谁先返回」，只看外部副作用与落库事实：
+//   1. 每个节点最多被驱动一次（驱动计数是外部副作用的代理）；
+//   2. run 终态唯一且为 succeeded（不出现一个 succeeded 一个 failed 的行）；
+//   3. 节点 attempt 单调，不出现同一 attempt 被两次 node_start 消费。
+//
+// 这个测试是**特性描述（characterization）**：先测出现行为，再决定要不要
+// 收紧。若某天并发 resume 出现节点双驱动，本测试会红。
+#[test]
+fn concurrent_resume_on_same_run_does_not_double_drive_nodes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let path = temp_db("concurrent-resume");
+    let pool = open_migrated(&path);
+    register_kb_tool(&pool);
+    let doc = workflow_engine::parse_definition(
+        r#"{
+        "schema": "workflow/definition-v1",
+        "workflow_id": "wf-r9-concurrent",
+        "version": 1,
+        "name": "two runners race one run",
+        "graph": {
+            "nodes": [
+                { "id": "start", "type": "start" },
+                { "id": "a", "type": "tool", "params": { "tool_id": "rip.kb.keyword_search", "input": {"keyword": "a"} } },
+                { "id": "b", "type": "tool", "params": { "tool_id": "rip.kb.keyword_search", "input": {"keyword": "b"} } },
+                { "id": "done", "type": "end" }
+            ],
+            "edges": [
+                { "from": "start", "to": "a" },
+                { "from": "a", "to": "b" },
+                { "from": "b", "to": "done" }
+            ]
+        }
+    }"#,
+    )
+    .expect("parse");
+    WorkflowStore::new(pool.clone())
+        .put(&doc, "exec-test")
+        .expect("put");
+
+    // 第一段：a 快速成功、b 阻塞（kill 点载具，同既有 resume 测试）。
+    struct BlockOnB {
+        pool: Pool,
+    }
+    impl ToolRunDriver for BlockOnB {
+        fn drive(
+            &self,
+            engine: &Engine,
+            run_id: &str,
+        ) -> Result<DriveOutcome, tool_engine::EngineError> {
+            let keyword: Option<String> = self
+                .pool
+                .with_conn(|c| {
+                    let raw: Option<String> = c
+                        .query_row(
+                            "SELECT replay_json FROM tool_run WHERE run_id = ?1",
+                            [run_id],
+                            |r| r.get(0),
+                        )
+                        .map_err(database::DbError::Sqlite)
+                        .unwrap_or(None);
+                    let parsed: serde_json::Value = raw
+                        .and_then(|t| serde_json::from_str(&t).ok())
+                        .unwrap_or(serde_json::Value::Null);
+                    Ok::<_, database::DbError>(
+                        parsed
+                            .get("input_sanitized")
+                            .and_then(|v| v["keyword"].as_str())
+                            .map(str::to_string),
+                    )
+                })
+                .ok()
+                .flatten();
+            if keyword.as_deref() == Some("b") {
+                let (_tx, rx): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+                let _ = rx.recv();
+                unreachable!("blocked");
+            }
+            engine.drive(run_id, &MockRunner::succeed(mock_result(), "ok"))
+        }
+    }
+
+    let handle = {
+        let pool = pool.clone();
+        std::thread::spawn(move || {
+            let driver: Arc<dyn ToolRunDriver> = Arc::new(BlockOnB { pool: pool.clone() });
+            WorkflowExecutor::new(pool).with_tool_driver(driver).start(
+                "wf-r9-concurrent",
+                None,
+                &json!({}),
+            )
+        })
+    };
+    let runs = workflow_engine::RunStore::new(pool.clone());
+    let mut run_id = String::new();
+    for _ in 0..300 {
+        std::thread::sleep(Duration::from_millis(20));
+        let found: Option<String> = pool
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT cr.run_id FROM workflow_checkpoint cr
+                     JOIN workflow_run_node nr ON nr.run_id = cr.run_id AND nr.node_id = 'b'
+                     WHERE cr.node_id = 'a' AND cr.node_state = 'succeeded'
+                       AND nr.state = 'running'
+                     LIMIT 1",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(database::DbError::Sqlite)
+            })
+            .expect("poll");
+        if let Some(id) = found {
+            run_id = id;
+            break;
+        }
+    }
+    assert!(!run_id.is_empty(), "must reach the kill point");
+    // 崩溃等价物：BlockOnB 线程永久阻塞（等价于推进者死掉不再续租）。真进程
+    // 被 SIGKILL 时租约靠两条路放行——pid 不在 /proc（本机），或 TTL 到期
+    // （跨机/容器重建）。同一进程内的测试线程 pid 仍活着，所以这里直接把
+    // 租约置为已过期，复现「TTL 到期」那一条，其余判定照走真实代码。
+    let expired = pool
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE workflow_run_lease SET expires_at = 0 WHERE run_id = ?1",
+                [&run_id],
+            )
+            .map_err(database::DbError::Sqlite)
+        })
+        .expect("expire abandoned lease");
+    assert_eq!(
+        expired, 1,
+        "崩溃的推进者必须留下一行租约（否则测的不是租约路径）"
+    );
+    drop(handle);
+
+    // 第二段：两个 Runner 同时 resume 同一个 running run。
+    let drives = Arc::new(AtomicUsize::new(0));
+    struct Counting {
+        runner: MockRunner,
+        drives: Arc<AtomicUsize>,
+    }
+    impl ToolRunDriver for Counting {
+        fn drive(
+            &self,
+            engine: &Engine,
+            run_id: &str,
+        ) -> Result<DriveOutcome, tool_engine::EngineError> {
+            self.drives.fetch_add(1, Ordering::SeqCst);
+            engine.drive(run_id, &self.runner)
+        }
+    }
+    let mut results = Vec::new();
+    let mut threads = Vec::new();
+    for _ in 0..2 {
+        let pool = pool.clone();
+        let drives = drives.clone();
+        let run_id = run_id.clone();
+        threads.push(std::thread::spawn(move || {
+            let driver: Arc<dyn ToolRunDriver> = Arc::new(Counting {
+                runner: MockRunner::succeed(mock_result(), "recovered"),
+                drives,
+            });
+            WorkflowExecutor::new(pool)
+                .with_tool_driver(driver)
+                .resume(&run_id)
+                .map(|o| o.state)
+                .map_err(|e| e.to_string())
+        }));
+    }
+    for t in threads {
+        results.push(t.join().expect("runner thread"));
+    }
+
+    // 事实 1：恰好一个 Runner 抢到租约并跑到 succeeded，另一个被
+    // RunLeased fail-closed 拒绝（不排队、不静默成功）。
+    let ok = results.iter().filter(|r| r.is_ok()).count();
+    let leased = results
+        .iter()
+        .filter(|r| matches!(r, Err(e) if e.contains("is leased by")))
+        .count();
+    assert_eq!(
+        (ok, leased),
+        (1, 1),
+        "应当恰好一个成功、一个被租约拒绝；results={results:?}"
+    );
+    assert_eq!(
+        results.iter().filter_map(|r| r.as_ref().ok()).next(),
+        Some(&domain::WorkflowRunState::Succeeded)
+    );
+
+    // 事实 2：run 到 succeeded（由抢到锁的那个 Runner 完成）。
+    let row = runs.run_row(&run_id).expect("run row");
+    assert_eq!(
+        row.state,
+        domain::WorkflowRunState::Succeeded,
+        "final run state must be succeeded, results={results:?}"
+    );
+    // 事实 3：撞锁的 Runner 没有留下任何租约残留（落败者不写库）。
+    let holders: i64 = pool
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM workflow_run_lease WHERE run_id = ?1",
+                [&run_id],
+                |r| r.get(0),
+            )
+            .map_err(database::DbError::Sqlite)
+        })
+        .expect("count lease");
+    assert_eq!(
+        holders, 0,
+        "drive 结束后必须释放租约，防下一次 resume 被自己锁死"
+    );
+    // 节点 attempt：a=1（不重跑）、b=2（kill 前 1 + 续跑 1）、done=1。
+    let rows = runs.node_rows(&run_id).expect("node rows");
+    let find = |id: &str| rows.iter().find(|r| r.node_id == id).expect("node row");
+    assert_eq!(
+        (find("a").state.as_str(), find("a").attempt),
+        ("succeeded", 1)
+    );
+    assert_eq!(
+        (find("b").state.as_str(), find("b").attempt),
+        ("succeeded", 2)
+    );
+    assert_eq!(
+        (find("done").state.as_str(), find("done").attempt),
+        ("succeeded", 1)
+    );
+    // 外部副作用：b 与 done 之外的驱动次数 = 1(a) + 1(b)；start/done 不经驱动。
+    // 允许第二个 Runner 在拿到 NodeNotStartable / 已被别人推进后**不驱动**，
+    // 但绝不允许同一个节点被驱动两次。
+    let n = drives.load(Ordering::SeqCst);
+    assert!(
+        n <= 2,
+        "节点最多各驱动一次（a + b），实得 {n} 次；并发 resume 出现了重复执行"
     );
 }

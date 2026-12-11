@@ -160,8 +160,9 @@ fn p1_3_migrate_twice_no_diff_on_dev_copy() {
             (40, "_context_fold".to_string()),
             (41, "_resource_scope".to_string()),
             (42, "_api_key_expires".to_string()),
+            (43, "_workflow_run_lease".to_string()),
         ],
-        "first run must apply exactly 001..041"
+        "first run must apply exactly 001..043"
     );
 
     let dump1 = schema_dump(&pool);

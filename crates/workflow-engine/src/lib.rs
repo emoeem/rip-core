@@ -39,6 +39,7 @@ pub mod control;
 pub mod dsl;
 pub mod error;
 pub mod exec;
+pub mod lease;
 pub mod state;
 pub mod store;
 pub mod validate;
@@ -55,6 +56,7 @@ pub use dsl::{
 };
 pub use error::WorkflowError;
 pub use exec::{node_agent, RunOutcome, WorkflowExecutor, DEFAULT_NODE_TIMEOUT_MS};
+pub use lease::{HeldLease, LeaseRow, LeaseStore, DEFAULT_LEASE_TTL_SECS};
 pub use state::{
     snapshot_node_states, CheckpointRow, NodeEntityColumn, NodeRow, NodeSnapshot, RunEntityColumn,
     RunRow, RunStore,

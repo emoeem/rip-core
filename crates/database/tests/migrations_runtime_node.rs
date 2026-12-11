@@ -79,7 +79,7 @@ fn p2_4a_migrate_twice_no_diff_on_memory() {
     let last = first.last().expect("at least one migration applied");
     assert_eq!(
         (last.version, last.name.as_str()),
-        (42, "_api_key_expires"),
+        (43, "_workflow_run_lease"),
         "first run must land 042 last"
     );
     assert_eq!(

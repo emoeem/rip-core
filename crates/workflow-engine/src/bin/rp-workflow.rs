@@ -21,7 +21,8 @@
 //! 装载失败（JSON 语法 / Schema 违规）= 2；静态校验拒绝（环/孤立/必填
 //! 参数/非法边端点，错误文本含 kind 词）= 1；受理拒绝（input 非 object /
 //! 非法 branch 边形状 / run 或定义不存在等 InvalidInput）= 2；
-//! 存储错误 = 1；用法错误 = 2。默认 `--db migrations/dev-p8.db`（*.db 已
+//! 存储错误 = 1；用法错误 = 2；run 已被另一个推进者持锁（043 run 级租约，
+//! R9 多 Runner 争抢）= 3（可重试，不是失败）。默认 `--db migrations/dev-p8.db`（*.db 已
 //! gitignore；platform*.db 一律拒绝，生产库守卫与 rp-agent 同款）。
 //!
 //! run 受理面（P8-2/P8-3）：compat 必须 graph-v1（legacy 参考行永不执行）；
@@ -1272,6 +1273,8 @@ fn print_outcome(outcome: &RunOutcome) -> i32 {
 }
 
 /// 受理错误 exit 映射：InvalidInput / NotFound / Parse / Schema = 2；
+/// RunLeased = 3（另一个推进者持锁，**可重试**，与「参数错了」区分开——
+/// 脚本靠退出码分流，混成 1 会让人以为 run 失败去查节点）；
 /// 其余（存储 / 非预期）= 1。
 fn exit_code_of(err: &WorkflowError) -> i32 {
     match err {
@@ -1280,6 +1283,7 @@ fn exit_code_of(err: &WorkflowError) -> i32 {
         | WorkflowError::Parse(_)
         | WorkflowError::Schema(_)
         | WorkflowError::RunNotFound { .. } => 2,
+        WorkflowError::RunLeased { .. } => 3,
         _ => 1,
     }
 }

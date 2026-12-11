@@ -21,6 +21,10 @@ mkdir -p "$ROOT/.out/r9"
 WORK="$(mktemp -d "$ROOT/.out/r9/drill-$(date +%s).XXXXXX")"
 DB="$WORK/drill.db"
 LEDGER="$WORK/ledger.txt"
+
+# shellcheck source=scripts/tests/lib_ensure_db.sh
+source "$ROOT/scripts/tests/lib_ensure_db.sh"
+
 FIXTURES="$ROOT/scripts/tests/fixtures"
 MANIFESTS="$FIXTURES/manifests,$ROOT/manifests/tools"
 SLEEP_SECONDS=6
@@ -48,7 +52,7 @@ count_tag() { grep -c "^$1 .* begin$" "$LEDGER" 2>/dev/null || true; }
 count_stage() { grep -c "^$1 .* $2$" "$LEDGER" 2>/dev/null || true; }
 
 echo "[r9] workdir=$WORK"
-cp migrations/dev-p4.db "$DB" || fail "复制基线库失败"
+ensure_drill_db "$DB" || fail "准备基线库失败"
 [[ "$(sqlite3 "$DB" 'PRAGMA user_version;')" -ge 42 ]] || fail "基线库版本不足 42"
 
 command -v cargo >/dev/null || fail "缺 cargo"

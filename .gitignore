@@ -90,3 +90,6 @@ experiments/
 crates/*/target/
 .pgdata/
 .pgsock/
+
+# TypeScript 增量编译缓存（web 构建产物，不入库）
+*.tsbuildinfo
