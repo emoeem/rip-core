@@ -2,6 +2,34 @@
 
 更新：2026-12-02　用途：新会话接续执行的唯一状态源。配合自动加载的记忆索引（MEMORY.md）使用。
 
+## 2026-12-11 剩余任务批次（E7/E8/E9/E10 + CI 等价复跑）
+
+- 交付清单见 `docs/RIP-CORE-REMAINING-TASKS-EXECUTION-PLAN.md` 对应条目，逐项产物：
+  - E8.1/E8.2 `scripts/public_api_snapshot.py`（词法折叠 + ADDITIVE/BREAKING 判定）、`docs/api/public-api-baseline.txt`（52 条 / 4 crates）、`docs/adr/ADR-002-semver-and-api-compatibility.md`。
+  - E8.4 `scripts/core_compile_asset_audit.py --manifest/--json`、`docs/api/COMPILE-ASSET-MANIFEST.md`（38 行真实生成）、`scripts/tests/test_compile_asset_manifest.py`。
+  - E8.5 `docs/adr/ADR-003-package-publish-strategy.md`（路径 A：四包保持 `publish=false`）。
+  - E7.1 `scripts/kernel_type_leak_scan.py` + `scripts/kernel_leak_allow.txt`（零例外）+ 回归 5 例；E7 契约依赖审计 `docs/phase0/E7-CONTRACT-DEPENDENCY-AUDIT.md`。
+  - E9.1 `scripts/file_size_audit.py`（`--check/--json/--ratchet`）、`docs/phase9/FILE-SIZE-AUDIT.md`、`docs/phase9/file-size-ratchet.json`。
+  - E9.2 `docs/phase9/DEPENDENCY-GOVERNANCE.md`、`scripts/tests/test_dependency_policy.py`、`deny.toml` 收紧。
+  - E10 `docs/phase10/PRODUCTION-READINESS-MATRIX.md`（33 项：通过 4 / 部分 23 / 未做 6 / 阻塞 0）。
+- **CI 本地等价复跑**：`docs/phase10/CI-LOCAL-MIRROR-2026-12-11.md`。可执行步骤全绿
+  （verify_gates 四门禁、workspace 测试连续两轮 0 红、clippy workspace -D warnings、
+  全仓 fmt、四个 exclude 包构建、治理脚本与回归、web format/build/test、repo 扫描）。
+  跑不了的仅 PostgreSQL 服务类 job（本机 docker 不可用）与 Playwright 视觉门禁（需联网装浏览器）。
+- 本轮修掉的真实红灯：①链尾 036→037 硬编码（新增 `database::LATEST_MIGRATION_VERSION` 单一真源 + 守卫单测）；
+  ②`request_cancel` 对不存在 run 静默 `Ok(false)`（MCP `NotFound` 分支曾是死代码）；
+  ③`verify_gates` 门禁4 `R-CRATE-UNKNOWN`（四个 workspace 外发布包补登 `layers.json` L0 core）；
+  ④`kernel_zero_touch` 基线漂移（重建 90→97 文件并写明理由）；⑤全仓 fmt；⑥`rp-mcp-parity` op5 并行假红。
+- **push 仍受阻（未解除）**：`git push origin main` 报
+  `Bad owner or permissions on /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`（属主非 root）。
+  解除与验证：`sudo chown root:root /etc/ssh/ssh_config.d/*.conf && cd <repo> && git push origin main`。
+  token 已失效（`gh auth status`），`GIT_SSH_COMMAND` 走 env 会被安全网拦；请人工在终端执行。
+  因此在真 CI 跑出结果之前，**不要**把本轮记为「CI 已通过」。
+- 剩余未做项：E10 的 6 项（B4 依赖 E4、C1 依赖 E8.3、D4、E1、E2、R12）与 23 项「部分」；
+  其中最大缺口是 context 层 `workspace_id` 隔离（`migrations/008_context_broker.sql:44`
+  的 `context_manifest` 无 workspace 列，context-broker/search-engine/plugin-runtime 的
+  `workspace_id` 命中为 0），需设计评审后再动。
+
 ## 2026-12-02 P6 报告生成与评估接线（本轮）
 
 - `rp-report generate --plan <vp-id>` 已接通已完成 P5 计划 → SQLite ToolRun/Evidence → 原始字节 Artifact → Report IR v1 → PostgreSQL reports/task ledger。重复生成使用内容身份保持幂等；P5 观察只进入 coverage/appendix，不生成 Finding。
