@@ -30,6 +30,8 @@
   - `observability`（bin `rp-metrics`）：把 perf 账本 / `PERF-PERCENTILES.md` /
     `SOAK-EVIDENCE.md` 渲染成 Prometheus textfile（14 条样本 + `rip_perf_regression`
     判据），写文件走 `.tmp`+rename；`METRICS-AND-ALERTS.md` §5 给 cron 与 4 条规则。
+  - D2 容量模型：`docs/phase10/CAPACITY-MODEL.md`（两点线性、0.73 KiB/次、
+    安全水位 2.2k dispatch/s），soak 载具以 20k 一档进 CI 防腐坏。
   - R5 报表：`rp-admin key-usage`（按 caller 汇总 active/grace/expired/revoked 与
     未吊销侧/已吊销侧最后使用时刻）+ `database::key_usage` 模块（4 单测）+
     `scripts/tests/test_key_usage_report.py` 5 条判据，进 CI。
