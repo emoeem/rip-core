@@ -1,0 +1,75 @@
+[Unit]
+# rip 平台服务单元（R1：把「部署形态」从口头约定变成可 verify 的制品）
+#
+# 这个文件是**模板**：`/srv/rip-core`、`rip` 用户、`/etc/rip/rip.env` 都是可替换的。
+# 校验方式：`bash scripts/check_systemd_unit.sh`（systemd-analyze verify + 硬化项断言）。
+#
+# 设计取向：默认**最小权限**。rp_server 只监听本地端口、只读写自己的库目录，
+# 因此不需要任何 capability、不需要可写 /usr、不需要 home。
+Description=RIP platform server (read/write API for the workbench)
+Documentation=file:///srv/rip-core/docs/operations/SYSTEMD-DEPLOY.md
+After=network-online.target local-fs.target
+Wants=network-online.target
+# 库在 /var/lib/rip 时先要挂载到位；不写 RequiresMountsFor 会在冷启动抢跑。
+RequiresMountsFor=/var/lib/rip
+
+[Service]
+Type=simple
+User=rip
+Group=rip
+WorkingDirectory=/srv/rip-core
+# 令牌/端口/库路径全部走环境文件，**不写进 unit**（unit 是可公开的制品）。
+EnvironmentFile=-/etc/rip/rip.env
+ExecStart=/usr/bin/python3 -I /srv/rip-core/apps/server/rp_server.py
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=20s
+KillMode=mixed
+
+# --- 权限面：先减到零，再按需加 ---
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+UMask=0077
+# 807 端口以下的绑定在这里不支持（需要 CAP_NET_BIND_SERVICE）；要 80/443 请用
+# 反代（docs/operations/HTTPS-CUTOVER-RUNBOOK.md），不要给服务加 capability。
+
+# --- 文件系统面：只读系统，只写自己的状态目录 ---
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+ReadWritePaths=/var/lib/rip
+StateDirectory=rip
+StateDirectoryMode=0750
+LogsDirectory=rip
+LogsDirectoryMode=0750
+
+# --- 内核/系统调用面 ---
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# --- 资源面 ---
+LimitNOFILE=8192
+# 内存上限给的是「防跑飞」量级，不是容量规划值；容量结论要按 PERF-PERCENTILES
+# 与 SOAK-EVIDENCE 的口径另做（见 docs/phase10/）。
+MemoryMax=2G
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target
