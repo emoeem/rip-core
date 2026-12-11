@@ -26,6 +26,7 @@
 //! SENT/RESPONDED 不重派——D5/判据 8）。
 
 pub mod analyzer;
+pub mod backoff;
 pub mod mutator;
 pub mod persist;
 pub mod spec;
@@ -246,6 +247,11 @@ pub async fn run_job(
     let combo = spec::CombinationIter::new(&prepared.effective_payloads, mode)?;
     let total = combo.total();
     let rate = RateWindow::new(budget.rate_window_ms);
+    // 服务侧退避闸（429/5xx + Retry-After → 全 job 共享；base=0 即关闭）。
+    let backoff = Arc::new(backoff::BackoffGate::new(
+        budget.retry_backoff_base_ms,
+        budget.retry_backoff_max_ms,
+    ));
     let mut last_send: Option<Instant> = None;
     let mut dispatched = initial_dispatched;
     let mut counters = FuzzJobSummary {
@@ -401,6 +407,17 @@ pub async fn run_job(
             }
         }
 
+        // 5) 退避闸：服务侧限流（上一轮 429/5xx）后的统一等待——等待期间
+        //    取消即放弃（不再派发新 case，drain 后收敛 CANCELLED）。
+        if !backoff.is_disabled() && backoff.remaining() > Duration::ZERO {
+            let go = backoff.wait_ready(&opts.cancel).await;
+            if !go {
+                drop(permit);
+                cancelling = true;
+                break;
+            }
+        }
+
         // ---- case 构建 + scope 预检分流 ----
         let assignment_refs: Vec<Option<&str>> = assignment.iter().map(|o| o.as_deref()).collect();
         let request = match spec::build_case_request(
@@ -528,6 +545,7 @@ pub async fn run_job(
         let regexes = compiled_regexes(&analyze.regexes)?;
         let case_id2 = case_id.clone();
         let job_id2 = job_id.to_string();
+        let backoff2 = Arc::clone(&backoff);
         handles.push(tokio::spawn(async move {
             let _permit = permit;
             let outcome =
@@ -544,6 +562,7 @@ pub async fn run_job(
                 &regexes,
                 &baseline2,
                 &sha_map2,
+                &backoff2,
             );
         }));
         ord += 1;
@@ -690,6 +709,20 @@ fn ensure_case_row(
     Ok(row.case_id)
 }
 
+/// 从响应头读 `Retry-After`（秒或 HTTP-date 只取纯数字形态；其它形态
+/// 视为无——退避回落到指数分支）。头名大小写不敏感。
+fn retry_after_of(o: &SendOutcome) -> Option<Duration> {
+    let msg = o.parsed.as_ref()?.message.as_ref()?;
+    let raw = msg
+        .headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case("retry-after"))?
+        .value
+        .trim();
+    let secs: u64 = raw.parse().ok()?;
+    Some(Duration::from_secs(secs))
+}
+
 /// 发送任务收尾：终态落行 + exchange(source='fuzzer') + analyzer 派生列
 /// （同步面：无 await——baseline/sha 两锁无跨 await 持有）。
 #[allow(clippy::too_many_arguments)]
@@ -705,6 +738,7 @@ fn finalize_case(
     regexes: &[regex::Regex],
     baseline: &BaselineCell,
     sha_map: &ShaMap,
+    backoff: &backoff::BackoffGate,
 ) {
     match outcome {
         Ok(o) => {
@@ -717,6 +751,14 @@ fn finalize_case(
             // 2) 分类 + 命中（429/5xx 限流面——判据 9）。
             let error_code =
                 analyzer::classify_status(o.response_status.unwrap_or(0)).map(String::from);
+            // 2b) 服务侧限流信号 → 全 job 退避（Retry-After 优先，否则指数）；
+            //     正常响应则清零 streak（限流只是瞬态，不永久拖慢后续）。
+            let status = o.response_status.unwrap_or(0);
+            if status == 429 || (500..600).contains(&status) {
+                backoff.on_limited(retry_after_of(&o));
+            } else if backoff.streak() > 0 {
+                backoff.on_success();
+            }
             let response_sha = (!o.response_bytes.is_empty())
                 .then(|| wsw_message::cas::sha256_hex(&o.response_bytes));
             let hits = analyzer::match_hits(&o.response_bytes, &analyze.keywords, regexes);

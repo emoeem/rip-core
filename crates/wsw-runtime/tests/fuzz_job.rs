@@ -31,6 +31,8 @@ enum Behavior {
     Fixed(&'static str),
     /// 恒 429（限流分类面）。
     Status429,
+    /// 429 + `Retry-After: 1`（服务侧限流信号面；R8 退避闸入口）。
+    Status429RetryAfter,
     /// 不响应（超时面）。
     Silent,
 }
@@ -107,6 +109,7 @@ async fn spawn_target(behavior: Behavior) -> (u16, Received, tokio::task::JoinHa
                     Behavior::Status429 => {
                         "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n".to_string()
                     }
+                    Behavior::Status429RetryAfter => "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n".to_string(),
                     Behavior::Silent => {
                         // 不响应（读超时面）；保持连接静默 5s（对端 read
                         // 超时 400ms 先到——防 EOF 被判 Read 错）。
@@ -385,6 +388,75 @@ async fn rate_window_skip_budget() {
     assert_eq!(summary.responded, 1, "窗口帽 1");
     assert!(summary.skipped_budget >= 1, "超额 case SKIPPED_BUDGET 计数");
     assert_eq!(received.lock().unwrap().len() as u64, summary.responded);
+}
+
+#[tokio::test]
+async fn backoff_honors_retry_after_between_sends() {
+    // 靶机对每个请求回 429 + Retry-After: 1：第二条 case 必须先被退避闸
+    // 拦住 ~1s。判据用两次请求到达的间隔（真实墙钟），不是内部计数。
+    let (port, received, _t) = spawn_target(Behavior::Status429RetryAfter).await;
+    let store = mem_store();
+    let spec = echo_spec_json(
+        port,
+        &["b1", "b2"],
+        "cartesian",
+        serde_json::json!({
+            "max_requests": 10, "max_concurrency": 1,
+            "rate_window_ms": 0, "rate_max_requests": 0,
+            "min_request_interval_ms": 0, "max_duration_ms": 0,
+            "retry_backoff_base_ms": 50, "retry_backoff_max_ms": 2000
+        }),
+        serde_json::json!({}),
+    );
+    let job_id = create_job(&store, "wsw-ses-fz4-test", &spec);
+    let started = std::time::Instant::now();
+    let summary = run_job(
+        &store,
+        &job_id,
+        job_opts(&job_id, "wsw-ses-fz4-test", rules_for(port), port),
+    )
+    .await
+    .expect("run ok");
+    let elapsed = started.elapsed();
+    assert_eq!(summary.responded, 2, "两条都发出并拿到 429 响应");
+    assert!(
+        elapsed >= Duration::from_millis(1000),
+        "Retry-After: 1 必须把第二条推后 ≥1s，实测 {elapsed:?}"
+    );
+    assert_eq!(received.lock().unwrap().len(), 2);
+    // 429 分类不被退避改写（判据 9 面仍成立）。
+    let cases = store.list_cases_by_job(&job_id).unwrap();
+    assert!(cases
+        .iter()
+        .all(|c| c.error_code.as_deref() == Some("fuzz_rate_limited")));
+}
+
+#[tokio::test]
+async fn backoff_disabled_by_default_keeps_fast_path() {
+    // 不带 retry_backoff_max_ms（=0 关闭）：429 不产生任何等待。
+    let (port, _received, _t) = spawn_target(Behavior::Status429).await;
+    let store = mem_store();
+    let spec = echo_spec_json(
+        port,
+        &["d1", "d2", "d3"],
+        "cartesian",
+        budget_json(10, 1),
+        serde_json::json!({}),
+    );
+    let job_id = create_job(&store, "wsw-ses-fz4-test", &spec);
+    let started = std::time::Instant::now();
+    let summary = run_job(
+        &store,
+        &job_id,
+        job_opts(&job_id, "wsw-ses-fz4-test", rules_for(port), port),
+    )
+    .await
+    .expect("run ok");
+    assert_eq!(summary.responded, 3);
+    assert!(
+        started.elapsed() < Duration::from_millis(900),
+        "未开退避时不应有额外等待"
+    );
 }
 
 #[tokio::test]

@@ -120,6 +120,13 @@ pub struct FuzzBudget {
     /// job 最长运行毫秒（0 = 不限）。
     #[serde(default)]
     pub max_duration_ms: u64,
+    /// 退避基数毫秒（服务侧限流信号——429/5xx + Retry-After——后的首等待；
+    /// 0 = 退避关闭，PLAN :260 限流面的服务侧统一实现）。
+    #[serde(default)]
+    pub retry_backoff_base_ms: u64,
+    /// 退避上限毫秒（指数增长封顶；0 = 不封顶，仍受 retry_backoff_base_ms 开关约束）。
+    #[serde(default)]
+    pub retry_backoff_max_ms: u64,
 }
 
 fn default_max_concurrency() -> usize {

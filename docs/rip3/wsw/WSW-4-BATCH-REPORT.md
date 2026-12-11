@@ -304,3 +304,41 @@ grep -c 'name = "reqwest"' Cargo.lock                # 0
 bash apps/server/selftest_wsw4.sh                    # 真实靶机 34 断言 ALL GREEN
 ```
 预期：全部 exit 0；selftest 尾行 `SELFTEST_WSW4: ALL GREEN`。
+
+## J. 追补（2026-12-11）：服务侧退避闸（R8）
+
+D5 的四闸只覆盖「客户端节流」（总数/速率窗/间隔/时长），缺服务侧反压：
+靶机回 429/5xx 时整 job 仍按原速继续打，等于把限流信号当空气。本批补一层
+`fuzz/backoff.rs`。
+
+| 面 | 实现 |
+|---|---|
+| `BackoffGate` | `base_delay_ms` / `max_delay_ms` / `not_before: Mutex<Option<Instant>>` / `streak: AtomicU32` |
+| 信号来源 | `finalize_case` 里 `status == 429 || 5xx` → `on_limited(retry_after_of(&o))`；其它状态 → `on_success()` 清 streak |
+| Retry-After | 只取纯数字秒（`HeaderRecord.name.eq_ignore_ascii_case("retry-after")`）；HTTP-date 形态回落到指数分支 |
+| 指数 | 无 `Retry-After` 时 `base * 2^(streak-1)`，shift 封顶 16，结果 `.min(max_delay_ms)` |
+| 合并 | 并发在途的多个 429 取**最晚**的 `not_before`（只推后不提前） |
+| 挂点 | 派发循环第 5 闸：间隔闸之后、case 构建之前；等待期间 `wait_ready` 观察 cancel，取消即 break → CANCELLED |
+| 缺省 | `retry_backoff_max_ms = 0` = 关闭（旧行为逐字不变，`is_disabled()` 短路） |
+
+`FuzzBudget` 增两字段（`retry_backoff_base_ms` / `retry_backoff_max_ms`，均 `#[serde(default)]`），
+`to_row_fields()` 的 028 六列投影**不动**（新增字段不落 job 行，属运行期策略）。
+
+验证：
+
+```
+cargo test --offline -p wsw-runtime --lib backoff          # 5 passed
+cargo test --offline -p wsw-runtime --test fuzz_job        # 18 passed
+cargo clippy --offline -p wsw-runtime --all-targets        # 0 warning
+cargo fmt --all -- --check                                 # OK
+```
+
+两条新集成用例用真靶机（127.0.0.1:0 TcpListener）：
+
+- `backoff_honors_retry_after_between_sends`：靶机恒回 `429 + Retry-After: 1`，
+  断言整 job 墙钟 ≥1000ms（第一条 429 后第二条被推后）、两条 case 都是
+  `error_code=fuzz_rate_limited`（退避不改写分类，判据 9 仍成立）。
+- `backoff_disabled_by_default_keeps_fast_path`：不给退避字段，三条 429 case
+  墙钟 <900ms，钉住缺省零开销。
+
+未做：令牌桶（令牌速率整形）仍缺；R8 因此保持「部分」。
