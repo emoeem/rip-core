@@ -32,6 +32,7 @@ pub mod fold;
 pub mod intent;
 pub mod manifest;
 pub mod policy;
+pub mod profile;
 pub mod score;
 pub mod source;
 pub mod sources;

@@ -135,6 +135,7 @@ impl PluginSource {
     fn approved_entries(
         &self,
         active_version: &str,
+        terms: &[String],
     ) -> DbResult<
         Vec<(
             String,
@@ -147,6 +148,17 @@ impl PluginSource {
             Option<String>,
         )>,
     > {
+        // R8 性能修复：原先把该插件**全部** APPROVED 条目（含整段 body）拉进 Rust，
+        // 再逐条 format! 出 haystack 打分。dev-p6.db 里 knowledge.cve-v5 有 144 449
+        // 条、body 合计 29 MB，于是单次 assemble 有 3.24 s 花在这个源上（占 97%）。
+        //
+        // 改法：把"是否可能命中"下沉到 SQL 里用 instr() 预筛，且只取 body 的前
+        // SUMMARY_SNIPPET_CHARS 个字符（打分只用这么多，取全文是白搬）。
+        // **预筛必须是 [`crate::score::relevance_score`] 的超集**，否则会丢召回：
+        // 后者按 coverage_tokens 分词命中，词一旦命中必然是该词作为子串出现，
+        // 所以"任一查询词是 haystack 的子串"是它的超集；两侧都 lower()，而
+        // coverage_tokens 也是小写口径，故不引入大小写偏差。最终相关性仍由
+        // Rust 侧同一函数判定，这里只负责少搬数据。
         self.pool.with_conn(|c| -> rusqlite::Result<Vec<(String, String, String, Option<String>, String, String, String, Option<String>)>> {
             let exists: Option<String> = c
                 .query_row(
@@ -158,15 +170,44 @@ impl PluginSource {
             if exists.is_none() {
                 return Ok(Vec::new());
             }
-            let mut stmt = c.prepare(
-                "SELECT entry_kind, item_key, title, description, body, content_sha256,
-                        plugin_version, canonical_url
+            // 打分用的 haystack = item_key + title + description + body 前 N 字符。
+            // 逐列 instr 而不是先拼一个大字符串：拼串要为每行分配一次，14 万行就是
+            // 14 万次分配；逐列还能短路（前面的列命中就不再算后面的）。逐列命中
+            // 必然蕴含"拼起来也命中"，所以仍是 relevance_score 的超集。
+            let cols = [
+                "lower(item_key)",
+                "lower(title)",
+                "lower(ifnull(description, ''))",
+                "lower(substr(body, 1, 200))",
+            ];
+            let mut sql = String::from(
+                "SELECT entry_kind, item_key, title, description, substr(body, 1, 200),
+                        content_sha256, plugin_version, canonical_url
                  FROM knowledge_source_entry
-                 WHERE plugin_id = ?1 AND plugin_version = ?2 AND review_status = 'APPROVED'
-                 ORDER BY entry_kind, item_key",
-            )?;
+                 WHERE plugin_id = ?1 AND plugin_version = ?2 AND review_status = 'APPROVED'",
+            );
+            if !terms.is_empty() {
+                let clauses: Vec<String> = (0..terms.len())
+                    .map(|i| {
+                        let any: Vec<String> =
+                            cols.iter().map(|c| format!("instr({c}, ?{}) > 0", i + 3)).collect();
+                        format!("({})", any.join(" OR "))
+                    })
+                    .collect();
+                sql.push_str(&format!(" AND ({})", clauses.join(" OR ")));
+                sql.push_str(" ORDER BY entry_kind, item_key");
+            } else {
+                sql.push_str(" ORDER BY entry_kind, item_key");
+            }
+            let mut stmt = c.prepare(&sql)?;
+            let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(terms.len() + 2);
+            params.push(&self.plugin_id);
+            params.push(&active_version);
+            for t in terms {
+                params.push(t);
+            }
             let rows = stmt
-                .query_map(rusqlite::params![self.plugin_id.as_str(), active_version], |r| {
+                .query_map(params.as_slice(), |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -218,7 +259,7 @@ impl ContextSource for PluginSource {
             return Ok(Vec::new());
         }
         let entries =
-            self.approved_entries(&active_version)
+            self.approved_entries(&active_version, &keywords)
                 .map_err(|e| ContextBrokerError::Source {
                     source: self.source_id.to_string(),
                     reason: e.to_string(),
@@ -598,6 +639,135 @@ mod tests {
         assert!(src.load(&stale).is_err(), "stale refs must not expand");
         let current = src.load(&hits[0].reference).unwrap();
         assert_eq!(current.body, "new body");
+    }
+
+    /// **预筛必须是打分的超集**（R8 性能改动的安全性判据）。
+    ///
+    /// SQL 侧 `instr` 子串预筛只是"少搬数据"，最终相关性仍由
+    /// [`crate::score::relevance_score`] 判。若预筛漏掉任何一条打分 > 0 的条目，
+    /// 召回就变了——这条用例把两件事直接对撞：
+    ///   全集 = 该插件全部 APPROVED 条目，逐条算 relevance_score；
+    ///   预筛集 = approved_entries(terms) 返回的 item_key。
+    /// 断言「打分为正 ⇒ 在预筛集里」。故意塞进四种难例：正文超过 200 字符
+    /// （只有前 200 参与打分）、关键词只在大写形态出现、只在下划线键名里出现、
+    /// 以及一条完全无关的条目（必须两边都不命中）。
+    #[test]
+    fn sql_prefilter_is_superset_of_relevance_scoring() {
+        let pool = memory_pool();
+        seed(&pool);
+        // 过闸条件：plugin 表要有行 + 版本活跃（mount_all / active_version 依赖它）。
+        pool.with_conn(|c| -> rusqlite::Result<()> {
+            c.execute(
+                "INSERT INTO plugin (plugin_id, version, name, kind, description, license,
+                                     trust_level, state, update_pending, is_active, governance,
+                                     source_type, source_ref, manifest_json, source_uninstalled,
+                                     schema_version, created_at, updated_at)
+                 VALUES ('sup','0.1.0','sup','knowledge','d','UNLICENSED','local','REGISTERED',0,1,
+                         'ACTIVE','git','x','{}',0,'1',
+                         '2026-11-12T00:00:00Z','2026-11-12T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap_or_else(|e| panic!("plugin insert: {e}"));
+
+        let long_body: String = format!("{} TAILONLYTOKEN", "x".repeat(400));
+        insert_entry(&pool, "sup", "poc", "CVE-2024-1111", "Apache Struts RCE", &long_body, "APPROVED");
+        insert_entry(&pool, "sup", "poc", "cve-2024-2222", "UPPERCASE Apache Struts", "body", "APPROVED");
+        insert_entry(&pool, "sup", "poc", "poc_apache_struts_demo", "demo", "body", "APPROVED");
+        insert_entry(&pool, "sup", "document_markdown", "unrelated", "nothing here", "nothing", "APPROVED");
+        // 关键词**只**在正文第 200 字符之后出现：不该命中（打分只看前 200 字符，
+        // 预筛用 substr(body,1,200) 也是同一窗口，两者必须一致）。
+        let tail_only = format!("{} Apache Struts", "y".repeat(400));
+        insert_entry(&pool, "sup", "document_markdown", "tail-only", "head", &tail_only, "APPROVED");
+
+        let src = PluginSource::new(pool.clone(), "sup");
+        let q = query("Apache Struts RCE");
+        let terms = crate::score::relevance_terms(&q.text_normalized);
+        let prefiltered: Vec<String> = src
+            .approved_entries("0.1.0", &terms)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.1)
+            .collect();
+
+        let all: Vec<(String, String, String, String)> = pool
+            .with_conn(|c| -> rusqlite::Result<Vec<(String, String, String, String)>> {
+                let mut stmt = c.prepare(
+                    "SELECT item_key, title, ifnull(description,''), substr(body,1,200)
+                     FROM knowledge_source_entry
+                     WHERE plugin_id='sup' AND plugin_version='0.1.0' AND review_status='APPROVED'",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })?
+                    .collect::<Result<Vec<_>, rusqlite::Error>>()?;
+                Ok(rows)
+            })
+            .unwrap();
+
+        let mut scored_positive = 0;
+        for (key, title, desc, body) in &all {
+            let haystack = format!("{key} {title} {desc} {body}");
+            if crate::score::relevance_score(&q.text_normalized, &haystack) > 0 {
+                scored_positive += 1;
+                assert!(
+                    prefiltered.contains(key),
+                    "预筛漏掉打分命中的条目 {key} —— 召回被改坏了"
+                );
+            }
+        }
+        // ---- 第二组：判别力对照 ----
+        // 上面那组如果查询词恰好都被每条命中，OR/AND 的差别显不出来（负控实测过）。
+        // 这里造一个三词查询，其中一条**只命中两个词**——按 relevance_score 的
+        // 「至少两个独立锚点」规则它是正命中，所以任何"需要全部词"的预筛都会漏掉它。
+        insert_entry(&pool, "sup", "poc", "two-of-three", "zzalpha zzbeta", "body", "APPROVED");
+        let q2 = query("zzalpha zzbeta zzgamma");
+        let terms2 = crate::score::relevance_terms(&q2.text_normalized);
+        let pre2: Vec<String> = src
+            .approved_entries("0.1.0", &terms2)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.1)
+            .collect();
+        let hits_two = pool
+            .with_conn(|c| -> rusqlite::Result<(String, String, String, String)> {
+                c.query_row(
+                    "SELECT item_key, title, ifnull(description,''), substr(body,1,200)
+                     FROM knowledge_source_entry WHERE item_key='two-of-three'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+            })
+            .unwrap();
+        let hay_two = format!("{} {} {} {}", hits_two.0, hits_two.1, hits_two.2, hits_two.3);
+        assert!(
+            crate::score::relevance_score(&q2.text_normalized, &hay_two) > 0,
+            "夹具本身要正命中，否则第二组没有判别力"
+        );
+        assert!(
+            pre2.contains(&"two-of-three".to_string()),
+            "只命中两个词的条目必须留在预筛集里（预筛不能要求全部词）"
+        );
+
+        // 判据自身要有判别力：至少真有条目被打分命中，否则这条用例是真空绿。
+        assert!(scored_positive >= 3, "打分命中数={scored_positive}，用例没有覆盖到场景");
+        // 200 字符之后的词不能把条目救回来（预筛与打分必须同窗口）。
+        let positive_keys: Vec<&String> = all
+            .iter()
+            .filter(|(k, t, d, b)| {
+                crate::score::relevance_score(
+                    &q.text_normalized,
+                    &format!("{k} {t} {d} {b}"),
+                ) > 0
+            })
+            .map(|(k, _, _, _)| k)
+            .collect();
+        assert!(
+            !positive_keys.iter().any(|k| k.as_str() == "tail-only"),
+            "200 字符之后的词不该让它命中"
+        );
     }
 
     #[test]

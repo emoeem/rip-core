@@ -161,7 +161,11 @@ impl<M: ContextManifestStore> Broker<M> {
                 reason: "must be a non-empty string".to_string(),
             });
         }
+        let __t_classify = std::time::Instant::now();
         let intent = classify(&req.text, &self.intent_config);
+        if crate::profile::enabled() {
+            crate::profile::record(crate::profile::Phase::Classify, __t_classify.elapsed());
+        }
         if let Some(audit) = &self.audit {
             emit_intent_event(
                 audit,
@@ -171,7 +175,11 @@ impl<M: ContextManifestStore> Broker<M> {
                 &req.actor,
             );
         }
+        let __t_alloc = std::time::Instant::now();
         let alloc = self.policy.allocate()?;
+        if crate::profile::enabled() {
+            crate::profile::record(crate::profile::Phase::Alloc, __t_alloc.elapsed());
+        }
 
         // ---- 候选收集与打分（源错误降级 warning）----
         let mut warnings: Vec<String> = Vec::new();
@@ -180,8 +188,16 @@ impl<M: ContextManifestStore> Broker<M> {
         let mut scored: Vec<ScoredCandidate> = Vec::new();
         // 查询词表只算一次（原逐候选 relevance_terms 全量重算的装配面热点）。
         let query_terms = crate::score::relevance_terms(&intent.query.text_normalized);
+        let __t_cand = std::time::Instant::now();
+        let __t_score = std::cell::Cell::new(std::time::Duration::ZERO);
         for source in &self.sources {
-            match source.candidates_for_task(&intent.query, &req.task_id, SOURCE_CANDIDATE_CAP) {
+            let __t_src = std::time::Instant::now();
+            let __src_outcome =
+                source.candidates_for_task(&intent.query, &req.task_id, SOURCE_CANDIDATE_CAP);
+            if crate::profile::enabled() {
+                crate::profile::record_source(source.id(), __t_src.elapsed());
+            }
+            match __src_outcome {
                 Ok(candidates) => {
                     for candidate in candidates {
                         let metrics = crate::score::CandidateMetrics {
@@ -191,6 +207,7 @@ impl<M: ContextManifestStore> Broker<M> {
                             past_success: None,
                             governance: candidate.governance.clone(),
                         };
+                        let __t_one = std::time::Instant::now();
                         let result = score_candidate_with_keywords(
                             &candidate,
                             &intent,
@@ -198,6 +215,7 @@ impl<M: ContextManifestStore> Broker<M> {
                             &ScoreWeights::default(),
                             &query_terms,
                         );
+                        __t_score.set(__t_score.get() + __t_one.elapsed());
                         if result.veto_reason.is_some() {
                             warnings.push(format!(
                                 "veto:{}:{}",
@@ -234,6 +252,16 @@ impl<M: ContextManifestStore> Broker<M> {
                 Err(e) => warnings.push(format!("source:{} unavailable: {e}", source.id())),
             }
         }
+        if crate::profile::enabled() {
+            let __score = __t_score.get();
+            // 候选段 = 全部 source 扫描 + 打分。两者拆开记：扫描是 I/O/SQL 面，
+            // 打分是纯 CPU 面，优化手段完全不同，混在一起等于没拆。
+            crate::profile::record(
+                crate::profile::Phase::Candidates,
+                __t_cand.elapsed().saturating_sub(__score),
+            );
+            crate::profile::record(crate::profile::Phase::Score, __score);
+        }
         if irrelevant_count > 0 {
             warnings.push(format!(
                 "irrelevant candidates filtered: {irrelevant_count}; examples: {}",
@@ -242,6 +270,7 @@ impl<M: ContextManifestStore> Broker<M> {
         }
 
         // 分桶排序：由策略给出全序（默认 relevance 降序，同分按 item_id 稳定序）。
+        let __t_sort = std::time::Instant::now();
         scored.sort_by(|a, b| {
             crate::strategy::compare(
                 strategy,
@@ -260,6 +289,10 @@ impl<M: ContextManifestStore> Broker<M> {
             )
         });
 
+        if crate::profile::enabled() {
+            crate::profile::record(crate::profile::Phase::Sort, __t_sort.elapsed());
+        }
+        let __t_install = std::time::Instant::now();
         let mut installed: Vec<InstalledItem> = Vec::new();
         let mut evicted: Vec<EvictionRecord> = Vec::new();
         let mut seen_content_hash: std::collections::HashSet<String> =
@@ -582,6 +615,10 @@ impl<M: ContextManifestStore> Broker<M> {
                 correlation_id: req.correlation_id.clone(),
             },
         };
+        if crate::profile::enabled() {
+            crate::profile::record(crate::profile::Phase::Install, __t_install.elapsed());
+        }
+        let __t_persist = std::time::Instant::now();
         // Budget the model-facing projection, not the full audit envelope.
         // Eviction records, warnings and audit metadata are returned to operators
         // but are not sent to the Planner; counting them as prompt tokens made
@@ -693,6 +730,9 @@ impl<M: ContextManifestStore> Broker<M> {
         // 装配期溢出候选不写 EVICTED 事件：ref_log 事件只指向已装条目
         // （复合外键），溢出记录在 budget_report.evicted 与 totals_json
         // 快照中；EVICTED 事件留给运行期对已装 L3 展开的收回（P4-5 起使用）。
+        if crate::profile::enabled() {
+            crate::profile::record(crate::profile::Phase::Persist, __t_persist.elapsed());
+        }
         Ok(context)
     }
 

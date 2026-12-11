@@ -41,7 +41,7 @@ fn usage_text() -> &'static str {
      \x20 expand --manifest-id <id> --item-id <id> [--db <path>]\n\
      \x20 manifest-show --manifest-id <id> [--db <path>]\n\
      \x20 cache-stats [--data-dir <dir>]\n\
-     \x20 load --count <n> --concurrency <c> [--task-id <prefix>] [--text <text>] [--db <path>]\n\
+     \x20 load --count <n> --concurrency <c> [--task-id <prefix>] [--text <text>] [--db <path>] [--profile]\n\
      \x20 cache-attrib [--data-dir <dir>] [--policy-version <v>]  (缓存失效静态归因 JSON, CB-1)\n\
      \n\
      help: rp-context --help（stdout, exit 0）"
@@ -71,6 +71,7 @@ struct Flags {
     /// load 子命令：请求数与并发（R8/D2 容量面）。
     load_count: usize,
     load_concurrency: usize,
+    profile: bool,
 }
 
 fn parse_flags(args: &[String]) -> Flags {
@@ -98,6 +99,7 @@ fn parse_flags(args: &[String]) -> Flags {
         ],
         load_count: 50,
         load_concurrency: 4,
+        profile: false,
     };
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
@@ -115,6 +117,10 @@ fn parse_flags(args: &[String]) -> Flags {
             "--data-dir" => flags.data_dir = Some(PathBuf::from(value(&mut iter))),
             "--policy-version" => flags.policy_version = value(&mut iter),
             "--rulepack-dir" => flags.rulepack_dir = PathBuf::from(value(&mut iter)),
+            "--profile" => {
+                flags.profile = true;
+                continue;
+            }
             "--count" => flags.load_count = value(&mut iter).parse().unwrap_or(50),
             "--concurrency" => flags.load_concurrency = value(&mut iter).parse().unwrap_or(4),
             "--manifest-dirs" => {
@@ -369,6 +375,12 @@ fn run() -> i32 {
             let text = flags.text.clone();
             let latencies: std::sync::Mutex<Vec<u128>> = std::sync::Mutex::new(Vec::new());
             let errors = std::sync::atomic::AtomicUsize::new(0);
+            // R8：--profile 时清零累加器并打开分相位计时（默认关，装配热路径只多一次
+            // Relaxed 读）。计时只累加，不参与任何判定，也不进 AssembleRequest。
+            if flags.profile {
+                context_broker::profile::reset();
+                context_broker::profile::set_enabled(true);
+            }
             let started = std::time::Instant::now();
             std::thread::scope(|scope| {
                 for worker in 0..concurrency {
@@ -408,6 +420,48 @@ fn run() -> i32 {
                 values[rank] as f64 / 1000.0
             };
             let error_count = errors.load(std::sync::atomic::Ordering::Relaxed);
+            let phases: Vec<serde_json::Value> = if flags.profile {
+                context_broker::profile::set_enabled(false);
+                let mut rows: Vec<serde_json::Value> = context_broker::profile::snapshot()
+                    .into_iter()
+                    .map(|s| {
+                        let total = s.total_ms as f64;
+                        serde_json::json!({
+                            "phase": s.phase.name(),
+                            "total_ms": s.total_ms,
+                            "per_call_ms": if count == 0 { 0.0 } else { total / count as f64 },
+                            // 占比以**被计到的总耗时**为分母，而不是墙钟：墙钟还含线程调度
+                            // 与测试框架开销，混进来会让"未计到"那段说不清。
+                            "share": if context_broker::profile::total_ms() == 0 {
+                                0.0
+                            } else {
+                                total / context_broker::profile::total_ms() as f64
+                            },
+                        })
+                    })
+                    .collect();
+                let sources: Vec<serde_json::Value> = context_broker::profile::snapshot_sources()
+                    .into_iter()
+                    .map(|(id, ms, calls)| {
+                        serde_json::json!({
+                            "source": id,
+                            "total_ms": ms,
+                            "calls": calls,
+                            "per_call_ms": if calls == 0 { 0.0 } else { ms as f64 / calls as f64 },
+                        })
+                    })
+                    .collect();
+                rows.push(serde_json::json!({
+                    "phase": "accounted_total",
+                    "total_ms": context_broker::profile::total_ms(),
+                    "per_call_ms": if count == 0 { 0.0 } else { context_broker::profile::total_ms() as f64 / count as f64 },
+                    "share": 1.0,
+                }));
+                rows.push(serde_json::json!({ "phase": "sources", "detail": sources }));
+                rows
+            } else {
+                Vec::new()
+            };
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
@@ -421,6 +475,7 @@ fn run() -> i32 {
                     "max_ms": values.last().map(|v| *v as f64 / 1000.0).unwrap_or(0.0),
                     "errors": error_count,
                     "error_rate": error_count as f64 / count as f64,
+                    "profile": phases,
                 }))
                 .unwrap_or_default()
             );
