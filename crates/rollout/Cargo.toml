@@ -1,0 +1,15 @@
+[package]
+name = "rollout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "RIP 灰度发布闸门（E10 R11）：探活 → 判定 promote/rollback/abort → 留一条可复核的记录"
+publish = false
+
+[[bin]]
+name = "rp-rollout"
+path = "src/bin/rp-rollout.rs"
+
+[dependencies]
+serde_json = "1.0"

@@ -33,6 +33,7 @@ members = [
     "crates/knowledge-contracts",
     "crates/api-inventory",
     "crates/observability",
+    "crates/rollout",
     "crates/registry-plane",
     "crates/memory-plane",
     "tests",

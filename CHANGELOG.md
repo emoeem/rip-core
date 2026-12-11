@@ -30,6 +30,14 @@
   - `observability`（bin `rp-metrics`）：把 perf 账本 / `PERF-PERCENTILES.md` /
     `SOAK-EVIDENCE.md` 渲染成 Prometheus textfile（14 条样本 + `rip_perf_regression`
     判据），写文件走 `.tmp`+rename；`METRICS-AND-ALERTS.md` §5 给 cron 与 4 条规则。
+  - `rollout`（bin `rp-rollout`）：灰度/回滚判据——`decide(old,new)` 四态决策表
+    （promote/rollback/advance/abort，`abort` 必须人工）+ 零依赖 TCP 探活，
+    退出码 0/3/4 供编排直取；`scripts/rollout_drill.sh` 真起两个实例跑五个局面
+    6/6 PASS，CI `rust` job 直跑。
+  - `containerfiles/systemd/rp-server.service` + `scripts/check_systemd_unit.sh`：
+    服务单元与最小权限矩阵，28/28 断言（真 `systemd-analyze verify` +
+    `security --offline` 打分 1.5 OK），`docs/operations/SYSTEMD-DEPLOY.md` 给
+    权限表与部署/回滚步骤。
   - 两个基准（`assemble_bench` / `multi_runner_failover`）支持 `BENCH_ITERS` 与
     `PERCENTILE` 行；`scripts/perf_percentiles.sh` 落 `PERF-PERCENTILES.md`。
   - `soak_dispatch_latency` + `scripts/soak_dispatch.sh`：10 万次派发零报错、

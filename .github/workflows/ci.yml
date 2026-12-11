@@ -174,6 +174,14 @@ jobs:
           cargo fmt --manifest-path crates/report-contract/Cargo.toml -- --check
           cargo fmt --manifest-path crates/runner-contracts/Cargo.toml -- --check
 
+      - name: 灰度/回滚演练（E10 R11：决策表穷举 + 真实例五局面）
+        run: |
+          set -e
+          cargo test --offline -p rollout
+          # 起两个真 rp_server、制造五个局面、断言四条退出码 + 记录形状。
+          # 跑不通就是判据或探活坏了——这正是这条闸门要拦的东西。
+          bash scripts/rollout_drill.sh 7894 7895
+
       - name: 独立通用算法、状态机与 Runner contract package 检查
         run: |
           cargo test --offline --manifest-path crates/retrieval-fusion/Cargo.toml
