@@ -14,6 +14,7 @@ pub fn valid_key_hash(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Backup {
         db: PathBuf,
@@ -39,6 +40,12 @@ pub enum Mode {
         db: PathBuf,
         archive_out: PathBuf,
         policies: Option<PathBuf>,
+    },
+    /// 迁移执行（D1 升级步骤）：跑 migrations 目录里的 NNN_*.sql。
+    Migrate {
+        db: PathBuf,
+        dir: Option<PathBuf>,
+        check: bool,
     },
     // MA-1（D6）caller/key 管理面五子命令。
     CallerAdd {
@@ -131,6 +138,13 @@ help: rp-admin --help（stdout, exit 0）"
 
 pub fn parse_args() -> Result<Mode, String> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    parse_from(argv)
+}
+
+/// 参数解析的可测入口：`parse_args()` 只是"从 env::args 取一份再交给这里"。
+/// 拆出来是为了让 migrate 面（以及后续子命令）能在单测里断言 flag 形状，
+/// 不必真的起一个进程。
+pub fn parse_from(argv: Vec<String>) -> Result<Mode, String> {
     if argv.iter().any(|a| a == "--help" || a == "-h") {
         println!("{}", usage());
         std::process::exit(0);
@@ -146,6 +160,7 @@ pub fn parse_args() -> Result<Mode, String> {
             | "restore"
             | "verify-archive"
             | "drill-backup"
+            | "migrate"
             | "reten-archive"
             | "caller-add"
             | "caller-list"
@@ -159,7 +174,7 @@ pub fn parse_args() -> Result<Mode, String> {
             | "caller-revoke"
     ) {
         return Err(format!(
-            "unknown mode {mode}: expected backup|restore|verify-archive|drill-backup|reten-archive|caller-add|caller-list|key-gen|key-list|key-revoke|key-rotate|budget-set|budget-show|budget-clear|caller-revoke"
+            "unknown mode {mode}: expected backup|restore|verify-archive|drill-backup|migrate|reten-archive|caller-add|caller-list|key-gen|key-list|key-revoke|key-rotate|budget-set|budget-show|budget-clear|caller-revoke"
         ));
     }
     let mut db: Option<PathBuf> = None;
@@ -179,6 +194,9 @@ pub fn parse_args() -> Result<Mode, String> {
     let mut grace_hours: Option<u64> = None;
     let mut work: Option<PathBuf> = None;
     let mut keep = false;
+    // migrate 面（D1）：--dir 指定迁移目录，--check 只报待执行不落盘。
+    let mut dir: Option<PathBuf> = None;
+    let mut check = false;
     // MA-2 budget 面参数（缺省 0 = 并行关/帽不限/沿用 LoopConfig，D2）。
     let mut max_parallel_subtasks: Option<usize> = None;
     let mut max_concurrent_runs: Option<usize> = None;
@@ -191,6 +209,7 @@ pub fn parse_args() -> Result<Mode, String> {
             .cloned()
             .ok_or_else(|| format!("{flag} requires a value"))
     };
+    // argv[0] 是 mode，flag 从 1 开始（parse_args 已 skip 掉程序名）。
     let mut i = 1;
     while i < argv.len() {
         match argv[i].as_str() {
@@ -234,6 +253,8 @@ pub fn parse_args() -> Result<Mode, String> {
                 grace_hours = Some(hours);
             }
             "--work" => work = Some(PathBuf::from(need_value(&argv, &mut i, "--work")?)),
+            "--dir" => dir = Some(PathBuf::from(need_value(&argv, &mut i, "--dir")?)),
+            "--check" => check = true,
             "--keep" => keep = true,
             "--max-parallel-subtasks" => {
                 let value = need_value(&argv, &mut i, "--max-parallel-subtasks")?;
@@ -299,6 +320,10 @@ pub fn parse_args() -> Result<Mode, String> {
                 out,
                 keep,
             })
+        }
+        "migrate" => {
+            let db = db.ok_or("migrate requires --db")?;
+            Ok(Mode::Migrate { db, dir, check })
         }
         "caller-add" => {
             let db = db.ok_or("caller-add requires --db")?;
@@ -411,5 +436,55 @@ pub fn parse_args() -> Result<Mode, String> {
                 policies,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod migrate_cli_tests {
+    use super::*;
+
+    /// `parse_from` 收的是**去掉 argv[0] 之后**的参数（`parse_args` 已经 skip(1)）。
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn migrate_flag_shape_is_parsed() {
+        let argv = args(&[
+            "migrate",
+            "--db",
+            "/tmp/x.db",
+            "--dir",
+            "migrations",
+            "--check",
+        ]);
+        match parse_from(argv.clone()).expect("parse") {
+            Mode::Migrate { db, dir, check } => {
+                assert_eq!(db.to_string_lossy(), "/tmp/x.db");
+                assert_eq!(dir.expect("dir").to_string_lossy(), "migrations");
+                assert!(check, "--check 必须落到 check=true");
+            }
+            other => panic!("want Migrate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn migrate_defaults_are_apply_mode_without_dir() {
+        // 不给 --dir / --check 时必须仍是「执行」而不是「检查」——这一条防的是
+        // 「默认变成 dry-run 导致 CI 里升级其实没跑」这类静默失效。
+        let argv = args(&["migrate", "--db", "/tmp/x.db"]);
+        match parse_from(argv.clone()).expect("parse") {
+            Mode::Migrate { dir, check, .. } => {
+                assert!(dir.is_none());
+                assert!(!check);
+            }
+            other => panic!("want Migrate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn migrate_requires_db() {
+        let argv = args(&["migrate", "--check"]);
+        assert!(parse_from(argv).is_err());
     }
 }

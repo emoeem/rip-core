@@ -7,6 +7,7 @@
 //! rp-admin verify-archive --archive ARCHIVE.tar
 //! rp-admin reten-archive  --db PATH --archive-out ARCHIVE.db [--policies-json FILE]
 //! rp-admin drill-backup   --db PATH [--work DIR] [--out JSON] [--keep]
+//! rp-admin migrate        --db PATH [--dir DIR] [--check]
 //! rp-admin caller-add     --db PATH --name NAME --level T0|T1|T2 [--caller-id ID]
 //! rp-admin caller-list    --db PATH [--include-revoked]
 //! rp-admin key-gen        --db PATH --caller-id ID [--label LABEL]
@@ -132,6 +133,53 @@ fn run(mode: Mode) -> Result<(), String> {
                     .map_err(|e| format!("write {}: {e}", path.display()))?;
             }
             println!("{json}");
+        }
+        Mode::Migrate { db, dir, check } => {
+            let dir = dir.unwrap_or_else(|| PathBuf::from("migrations"));
+            let pool = database::Pool::open(database::PoolConfig::writable_file(&db))
+                .map_err(|e| format!("open db: {e}"))?;
+            let discovered = database::migrate::discover_migrations(&dir)
+                .map_err(|e| format!("discover {}: {e}", dir.display()))?;
+            let current: i64 = pool
+                .with_conn(|c| c.query_row("PRAGMA user_version", [], |r| r.get(0)))
+                .map_err(|e| format!("read user_version: {e}"))?;
+            let pending: Vec<_> = discovered
+                .iter()
+                .filter(|m| m.version > current)
+                .map(|m| m.version)
+                .collect();
+            if check {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "mode": "check",
+                        "db": db.display().to_string(),
+                        "dir": dir.display().to_string(),
+                        "user_version": current,
+                        "pending": pending,
+                        "up_to_date": pending.is_empty(),
+                    }))
+                    .map_err(|e| e.to_string())?
+                );
+                return Ok(());
+            }
+            let applied =
+                database::migrate::migrate(&pool, &dir).map_err(|e| format!("migrate: {e}"))?;
+            let after: i64 = pool
+                .with_conn(|c| c.query_row("PRAGMA user_version", [], |r| r.get(0)))
+                .map_err(|e| format!("read user_version: {e}"))?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "mode": "apply",
+                    "db": db.display().to_string(),
+                    "dir": dir.display().to_string(),
+                    "user_version_before": current,
+                    "user_version_after": after,
+                    "applied": applied.iter().map(|m| m.version).collect::<Vec<_>>(),
+                }))
+                .map_err(|e| e.to_string())?
+            );
         }
         Mode::RetenArchive {
             db,

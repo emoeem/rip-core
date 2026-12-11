@@ -30,6 +30,9 @@
   - `observability`（bin `rp-metrics`）：把 perf 账本 / `PERF-PERCENTILES.md` /
     `SOAK-EVIDENCE.md` 渲染成 Prometheus textfile（14 条样本 + `rip_perf_regression`
     判据），写文件走 `.tmp`+rename；`METRICS-AND-ALERTS.md` §5 给 cron 与 4 条规则。
+  - `rp-admin migrate`：迁移执行入口（`--dir` 指目录、`--check` 只报待执行），
+    `scripts/upgrade_rollback_drill.sh` 用真迁移文件把 v41→v42→恢复走一遍，
+    11/11 PASS；`docs/operations/UPGRADE-ROLLBACK-DRILL.md`。
   - `rollout`（bin `rp-rollout`）：灰度/回滚判据——`decide(old,new)` 四态决策表
     （promote/rollback/advance/abort，`abort` 必须人工）+ 零依赖 TCP 探活，
     退出码 0/3/4 供编排直取；`scripts/rollout_drill.sh` 真起两个实例跑五个局面
