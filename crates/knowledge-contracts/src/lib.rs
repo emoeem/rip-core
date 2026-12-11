@@ -32,6 +32,8 @@ pub mod knowledge_store;
 pub mod knowledge_store_v2;
 pub mod memory;
 pub mod retrieval;
+pub mod retrieval_v2;
+pub mod store_conformance;
 pub mod version;
 
 pub use error::ContractError;

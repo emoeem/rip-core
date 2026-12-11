@@ -21,6 +21,7 @@
 #![deny(missing_docs)]
 
 pub mod contract_adapter;
+pub mod contract_adapter_v2;
 pub mod error;
 pub mod index;
 pub mod model;
