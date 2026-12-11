@@ -365,10 +365,7 @@ fn run() -> i32 {
             let broker = build_broker(&flags);
             let count = flags.load_count.max(1);
             let concurrency = flags.load_concurrency.clamp(1, 64).min(count);
-            let prefix = flags
-                .task_id
-                .clone()
-                .unwrap_or_else(|| "load".to_string());
+            let prefix = flags.task_id.clone().unwrap_or_else(|| "load".to_string());
             let text = flags.text.clone();
             let latencies: std::sync::Mutex<Vec<u128>> = std::sync::Mutex::new(Vec::new());
             let errors = std::sync::atomic::AtomicUsize::new(0);
@@ -391,10 +388,7 @@ fn run() -> i32 {
                                 trace_id: None,
                                 actor: "rp-context-load".to_string(),
                             });
-                            latencies
-                                .lock()
-                                .unwrap()
-                                .push(began.elapsed().as_micros());
+                            latencies.lock().unwrap().push(began.elapsed().as_micros());
                             if outcome.is_err() {
                                 errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             }
