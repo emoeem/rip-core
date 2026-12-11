@@ -27,6 +27,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  platform-guard:
+    name: 平台支持面守面（声明 ubuntu-latest + x86_64）
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: 断言 runner 与声明一致（漂移必须显式改声明，不许静默支持）
+        run: |
+          set -e
+          echo "runner=${RUNNER_OS}/${RUNNER_ARCH} uname=$(uname -s)/$(uname -m)"
+          # 声明在 docs/phase10/SUPPORT-AND-UNSUPPORTED.md「CI 平台支持面」。
+          # 这条断言的目的不是"永远为真"，而是：一旦有人换了 runner（macOS/arm64/
+          # windows），CI 立刻红并指向声明文档，而不是靠"碰巧通过"形成隐式支持。
+          if [ "${RUNNER_OS}" != "Linux" ]; then
+            echo "::error::声明只支持 Linux runner；新增平台请先改 docs/phase10/SUPPORT-AND-UNSUPPORTED.md 的 CI 平台支持面"
+            exit 1
+          fi
+          if [ "${RUNNER_ARCH}" != "X64" ]; then
+            echo "::error::声明只支持 x86_64 runner；新增架构请先改声明并补该架构的实跑证据"
+            exit 1
+          fi
+          test "$(uname -m)" = "x86_64"
+
   postgres:
     name: PostgreSQL migrations and Phase 7 integration
     runs-on: ubuntu-latest

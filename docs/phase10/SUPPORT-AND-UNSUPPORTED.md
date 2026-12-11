@@ -17,7 +17,7 @@
 | Python | 3.14.10（脚本一律 `python3 -I`，纯标准库） | `python3 --version` |
 | Node | v24.22.3（仅 `web/` 与 `workers/` 侧的既有资产需要） | `node --version` |
 | SQLite | 由 `rusqlite` 内嵌编译（系统库版本不参与） | `crates/database/src/lib.rs` |
-| CI | GitHub Actions，9 个 job 全部 `runs-on: ubuntu-latest`（新增 `remote-consumer`：远程 Git revision 消费者） | `.github/workflows/ci.yml` |
+| CI | GitHub Actions，10 个 job 全部 `runs-on: ubuntu-latest`（含 `remote-consumer` 与 `platform-guard`） | `.github/workflows/ci.yml` |
 
 **本机没有验证过**（因此不能声称支持）：
 
@@ -26,13 +26,28 @@
 - **任何非 Linux 宿主**：macOS / Windows 未跑过。代码里没有 `#[cfg(windows)]` 分支，
   但也没有人验证过 `rusqlite` 的 bundled 编译在 MSVC 下是否成立。
 - **musl 静态目标**：未构建、未测试。
-- **PostgreSQL 路径**：`pg_isready` 在本机无响应且 `RP_TEST_PG_DSN` 未设置，全部 PG
-  用例（`*_pg.rs` / `phase7_maintenance.rs` 等）**从未在本轮验证**。
+- **PostgreSQL 路径（本机）**：`pg_isready` 在本机无响应且 `RP_TEST_PG_DSN` 未设置，
+  本机跑不了。**但 CI 的 `postgres` job 是真的在跑**（`RP_REQUIRE_PG_TESTS=1`，run
+  48737718885 / 48741250571 均 success）——所以 PG 是「CI 上验证过、本机不可复现」，
+  不是「从未验证」。这条区别很重要：本机自测给出的 PG 结论一律作废，以 CI 为准。
 - **Podman 隔离路径**：`podman info` 直接崩在
   `Failed to obtain podman configuration: set sticky bit on: chmod /run/user/1000/libpod: read-only file system`，
   因此 `podman_host` / `podman_vm` 两种隔离档位在本机**不可执行**，相关用例只能靠代码审阅。
 - **网络面**：本机离线。任何需要真实外网（advisory DB 刷新、远程 Git revision consumer、
   npm 审计端点、Playwright 远程资源）的验证都没有做。
+
+## 1.1 CI 平台支持面（R12：把隐式支持变成声明 + 守面）
+
+| 维度 | 声明值 | 守面方式 |
+| --- | --- | --- |
+| Runner OS | `ubuntu-latest`（Linux） | `platform-guard` job 断言 `RUNNER_OS == Linux`，不等则红并指向本节 |
+| Runner 架构 | `x86_64`（`RUNNER_ARCH == X64`） | 同上，断言 `RUNNER_ARCH == X64` 且 `uname -m == x86_64` |
+| 工具链 | Rust 1.99.1（`dtolnay/rust-toolchain@1.99.1`） | 每个 Rust job 显式钉版本，不用 `stable` |
+| Matrix | **没有** matrix（单平台单架构） | 无 matrix 即无隐式承诺；要加平台必须先改本节 + 补该平台实跑证据 |
+
+为什么要一个只做断言的 job：没有它，「支持什么平台」就只存在于 `runs-on` 的字面里，
+换 runner 是静默的（CI 全绿、支持面悄悄变了）。有了它，换平台那次提交必然红，
+并把人引到本节——**声明的变化必须是一次显式的提交**，不能是 `runs-on` 的副作用。
 
 ## 2. 「不支持」声明（明确不做，不是没做完）
 

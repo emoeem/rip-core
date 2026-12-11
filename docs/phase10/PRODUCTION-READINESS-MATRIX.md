@@ -73,7 +73,7 @@ $ git status --short
 | R9 | 故障恢复（进程崩溃、任务不丢、可续跑） | 部分 | **做了的**：`multi_runner_failover` 4 passed（双 Runner 故障转移、WAITING 恢复不丢任务）；**真崩溃演练**：`scripts/tests/test_workflow_crash_resume.sh` → PASS，setsid 起 run 后 `kill -9` 整个进程组，再 `rp-workflow resume`：run 终态 `succeeded`、台账 `n1=1 n2=2 n3=1`（已完成节点不重跑、被杀节点重跑一次 attempt=2、后续节点一次）、节点行 `n1=succeeded|1` `n2=succeeded|2`；`run_tool_e2e` 的 cancel/恢复语义用例仍在（`mcp-server`）**没做的**：崩溃点在「节点执行中」已覆盖，「写库中途」与「多 Runner 同时争抢同一 run」没有独立演练 | 续跑语义有真 SIGKILL 证据，不再是「代码看着有」 | 后续补「写完一半被杀的续跑」与双 Runner 争抢 |
 | R10 | 灾备（异地、演练、RTO 实测） | 部分 | 策略与 RPO/RTO 表在 `docs/operations/OFFSITE-BACKUP-POLICY.md`；本地链路 9 项判据实跑 PASS（见 D3 行，`selftest_offsite_backup.sh` 本地 vault 模式） | 异地未演练（脚本要 `[OFFSITE_HOST:PATH]`）；RTO 未实测 | 需远端主机（E9/D3） |
 | R11 | 发布管理（CHANGELOG/灰度/兼容矩阵） | 部分 | **做了的**：`CHANGELOG.md`（Keep a Changelog + SemVer，含 Unreleased 本批条目）；`docs/api/API-COMPATIBILITY-POLICY.md` 给出「crate × 消费者 × 承诺强度」矩阵与升级门槛；`rp-api snapshot --check` 进 CI 作发布前硬拦 | **缺**：无灰度/分批发布机制（部署是整机替换，见 R1 的单机形态）；无「发布 checklist」与回滚剧本的机读校验（回滚剧本在 `docs/operations/`，靠人照做） | 需部署面支持多实例（R1/R12） |
-| R12 | 平台支持（OS/架构矩阵与声明） | 未做 | `.github/workflows/ci.yml`（354 行）8 个 job **全部** `runs-on: ubuntu-latest`；`INSTALL.md` 只写 Linux 实测；无 Windows/macOS 用例、无 aarch64 记录、无「不支持」声明 | 只隐式支持 ubuntu-latest + x86_64，且没声明 | 写平台支持矩阵，未验证平台明确标「不支持」 |
+| R12 | 平台支持面（OS/架构/matrix 声明） | 已做 | `docs/phase10/SUPPORT-AND-UNSUPPORTED.md` §1.1 声明 runner OS=ubuntu-latest、架构=x86_64、工具链 1.99.1、**无 matrix**；新增 CI job `platform-guard`（断言 `RUNNER_OS==Linux` / `RUNNER_ARCH==X64` / `uname -m==x86_64`），换平台必红并指向声明；§1「本机没有验证过」逐条列 aarch64/armv7/riscv64/macOS/Windows/musl 并说明原因 | 声明本身不产生能力：非 x86_64 与非 Linux 仍是「未验证」而非「支持」；PG 一节已改为「CI 验证过、本机不可复现」，本机 PG 结论作废 | 需要真机或 CI matrix 才能扩（扩前先改声明） |
 
 ---
 
