@@ -19,11 +19,13 @@ use api_inventory::{build, check, collect, render_json, render_markdown, render_
 
 const USAGE: &str = "\
 usage: rp-api inventory [--json PATH] [--markdown PATH] [--root DIR]
+       rp-api inventory [--json PATH] [--markdown PATH] [--require-license]
        rp-api snapshot  [--write PATH | --check PATH] [--all] [--root DIR]
 
 inventory  逐 crate 公共面清单（public items / features / 依赖 / MSRV / stability）
 snapshot   公共 API 签名基线：把每个 pub 声明折成一行后比对
            --write 写基线；--check 比对（漂移 exit 1）；--all 覆盖全仓 crate
+--require-license inventory 时缺 license 的 crate 即红（A3 门禁）
 --root DIR 仓库根（缺省为当前目录向上找带 [workspace] 的 Cargo.toml）
 
 exit: ok=0, 漂移=1, 基线缺失/参数错误=2
@@ -69,6 +71,7 @@ fn main() -> ExitCode {
     let mut write: Option<String> = None;
     let mut check_path: Option<String> = None;
     let mut all = false;
+    let mut require_license = false;
     let mut idx = 1;
     while idx < args.len() {
         match args[idx].as_str() {
@@ -93,6 +96,7 @@ fn main() -> ExitCode {
                 check_path = args.get(idx).cloned();
             }
             "--all" => all = true,
+            "--require-license" => require_license = true,
             other => {
                 eprintln!("error: unknown argument {other:?}");
                 eprint!("{USAGE}");
@@ -130,6 +134,25 @@ fn main() -> ExitCode {
             }
             if json_out.is_none() && md_out.is_none() {
                 print!("{}", render_table(&inv));
+            }
+            if require_license {
+                // A3：许可证是**门禁**，不是清单里一列装饰。缺 license 的 crate 会让
+                // 「这是内部专有」这句话无法被机器核对，所以直接红。
+                let missing: Vec<&str> = inv
+                    .crates
+                    .iter()
+                    .filter(|c| c.license.as_deref().map(str::trim).unwrap_or("").is_empty())
+                    .map(|c| c.name.as_str())
+                    .collect();
+                if !missing.is_empty() {
+                    eprintln!(
+                        "error: {} 个 crate 没有 license 声明（{}）",
+                        missing.len(),
+                        missing.join(", ")
+                    );
+                    return ExitCode::from(1);
+                }
+                println!("license 声明齐备（{} 个 crate）", inv.crates.len());
             }
             ExitCode::SUCCESS
         }

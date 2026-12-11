@@ -1,0 +1,8 @@
+版权所有（C）RIP core team。保留所有权利。
+
+本仓库为内部专有代码，未授予任何使用、复制、修改或分发许可。
+Cargo manifest 中的 `license = "UNLICENSED"` 即对此的机器可读表达
+（SPDX 没有「未授权」的正面标识，`UNLICENSED` 是通行写法）。
+
+若权利人决定以开源许可发布，请把 `[workspace.package] license` 改成具体
+SPDX 标识并替换本文件正文——不要只改其中一边。

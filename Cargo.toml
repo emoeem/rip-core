@@ -45,6 +45,10 @@ version = "0.2.0"
 edition = "2021"
 rust-version = "1.99"
 authors = ["RIP core team"]
+# A3：许可证是**声明**，不是默认值。`UNLICENSED` 表示「未授予任何许可」（内部专有），
+# 这是仓库现状的如实描述；要开源时由权利人改成具体 SPDX 标识（如 MIT/Apache-2.0），
+# 不允许因为「填一个看起来正常的」而让 inventory 的 license 列好看。
+license = "UNLICENSED"
 
 [workspace.dependencies]
 # URL 解析安全修复线（RUSTSEC-2026-0592：nested blob origin stack overflow）。

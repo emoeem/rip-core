@@ -273,6 +273,9 @@ jobs:
           cargo run --offline -q -p api-inventory --bin rp-api -- snapshot --check docs/api/public-api-baseline.txt
           cargo run --offline -q -p api-inventory --bin rp-api -- inventory --json /tmp/api-inventory.json --markdown /tmp/API-INVENTORY.md
           test -s /tmp/api-inventory.json
+          # A3 门禁：许可证是声明不是装饰。缺 license 的 crate 直接红，
+          # 免得「内部专有」这句话永远无法被机器核对。
+          cargo run --offline -q -p api-inventory --bin rp-api -- inventory --require-license | tail -1
 
       - name: 指标导出回归（E10 R6：三份证据 → Prometheus textfile，含回归判据样本）
         run: |

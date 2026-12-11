@@ -30,6 +30,9 @@
   - `observability`（bin `rp-metrics`）：把 perf 账本 / `PERF-PERCENTILES.md` /
     `SOAK-EVIDENCE.md` 渲染成 Prometheus textfile（14 条样本 + `rip_perf_regression`
     判据），写文件走 `.tmp`+rename；`METRICS-AND-ALERTS.md` §5 给 cron 与 4 条规则。
+  - A3 契约面：根 `[workspace.package] license = "UNLICENSED"` + `LICENSE` 正文，
+    `rp-api inventory` 支持缺省继承 + `--require-license` 门禁（缺一个就红），
+    `API-INVENTORY.md`/`api-inventory.json` 入库，新增 `docs/api/CONTRACT-MATRIX.md`。
   - `rp-admin migrate`：迁移执行入口（`--dir` 指目录、`--check` 只报待执行），
     `scripts/upgrade_rollback_drill.sh` 用真迁移文件把 v41→v42→恢复走一遍，
     11/11 PASS；`docs/operations/UPGRADE-ROLLBACK-DRILL.md`。
