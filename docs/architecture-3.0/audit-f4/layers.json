@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "F4 分层数据（唯一权威）。layer/owner 取自 F1 01-module-inventory.md:15-43；sameLayerContract 逐条对应 04-dependency-graph.md:15-43 的实测同层边。改这张表等于改架构契约，必须走评审。 2026-12-11: 补登四个 workspace 外独立发布包（report-contract / retrieval-fusion / runner-contracts / tool-state-machine）到 L0，命名检查此前报 R-CRATE-UNKNOWN 致门禁4 红；四包零内部依赖，不引入新的跨层边。",
+  "note": "F4 分层数据（唯一权威）。layer/owner 取自 F1 01-module-inventory.md:15-43；sameLayerContract 逐条对应 04-dependency-graph.md:15-43 的实测同层边。改这张表等于改架构契约，必须走评审。 2026-12-11: 补登四个 workspace 外独立发布包（report-contract / retrieval-fusion / runner-contracts / tool-state-machine）到 L0，命名检查此前报 R-CRATE-UNKNOWN 致门禁4 红；四包零内部依赖，不引入新的跨层边。 2026-12-11(C3): 补登 api-inventory（L0，零内部依赖，公共 API 工具；命名检查此前报 R-CRATE-UNKNOWN 致门禁4 红）。",
   "layerNames": {
     "0": "L0 Foundation",
     "1": "L1 Knowledge Plane",
@@ -193,6 +193,11 @@
       "layer": 2,
       "owner": "core",
       "role": "记忆三层（Runtime/Documents/Space），P11"
+    },
+    "api-inventory": {
+      "layer": 0,
+      "owner": "core",
+      "role": "公共 API 面工具（inventory/snapshot，bin rp-api）：零内部依赖，仅读 Cargo.toml 与 src"
     }
   },
   "pythonModules": {

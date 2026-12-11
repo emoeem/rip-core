@@ -47,6 +47,8 @@ E8 要把「独立发布的包」和「仓库内实验 crate」区分开，但�
 
 **已知限制**（写在 `crates/api-inventory/src/lib.rs` 与本 ADR，避免过度信任）：词法快照看不见宏展开、类型别名解析与 `#[doc(hidden)]` 语义；它是「有人动了已发布包的公共面」的绊线，不是 rustdoc JSON 的替代。升级路径：装上 `cargo-public-api` 后用同一基线路径替换实现，ADR 不需重写。
 
+**一个必须记住的坑（2026-12-11 实测）**：`serde_json` 的 `preserve_order` 是 cargo **feature unification 的全局开关**——任何 crate 打开它，整个 workspace 的 `serde_json::Map` 都会从 `BTreeMap` 变成 `IndexMap`，canonical JSON 的键序随之改变。代价是 `crates/registry-plane` 的 `contract::tests::sample_model_provider_passes_and_hash_recomputes` 直接失败（`content_hash 不可复算：manifest 写 0db5f5c6…，实算 5b69f667…`），而单独跑该 crate 是绿的——只有 `cargo test --workspace`（含新加入的 crate）才复现。`crates/api-inventory` 因此**不启用**该 feature，嵌套映射一律 `BTreeMap` 保确定性排序。
+
 ### 4. 弃用周期
 
 - stable 之后：先标记 `#[deprecated]` 并至少保留一个 minor 版本，再在下一个 major 删除；

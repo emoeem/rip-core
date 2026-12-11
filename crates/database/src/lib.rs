@@ -10,6 +10,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+#[allow(missing_docs)] // 命令行参数面：模式变体与字段名即文档，逐条 doc 反而噪声
+pub mod admin_cli;
 pub mod backup;
 pub mod error;
 pub mod hash;

@@ -331,8 +331,7 @@ def _load_auth_token() -> str | None:
             mode = os.stat(token_file).st_mode & 0o777
             if mode & 0o077:
                 print(
-                    f"[rp-server] 警告：令牌文件权限 {oct(mode)} 过宽，应为 600：{token_file}",
-                    file=sys.stderr,
+                    f"[rp-server] 警告：令牌文件权限 {oct(mode)} 过宽，应为 600：{token_file}", file=sys.stderr,
                 )
             with open(token_file, encoding="utf-8") as fh:
                 token = fh.read().strip()
@@ -358,8 +357,7 @@ def _load_caller_keys() -> dict | None:
     （§7 回滚口径）。映射仅作加载面健康探针；鉴权判定一律走
     _resolve_caller_key 的每请求直查（无缓存，吊销即时生效，D4/判据 5）。"""
     if not os.path.isfile(DB_PATH):
-        print(f"[rp-server] 多 key 加载面跳过（库不存在，legacy 单令牌模式）：{DB_PATH}",
-              file=sys.stderr)
+        print(f"[rp-server] 多 key 加载面跳过（库不存在，legacy 单令牌模式）：{DB_PATH}", file=sys.stderr)
         return None
     try:
         conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
@@ -370,14 +368,12 @@ def _load_caller_keys() -> dict | None:
                 " FROM api_key AS ak JOIN caller AS c ON c.caller_id = ak.caller_id"
                 " WHERE ak.revoked_at IS NULL AND c.revoked_at IS NULL"
                 # R5：到期 key 不进加载面（042 expires_at；NULL = 长期有效）。
-                " AND (ak.expires_at IS NULL"
-                " OR ak.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+                " AND (ak.expires_at IS NULL OR ak.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
             ).fetchall()
         finally:
             conn.close()
     except sqlite3.Error as exc:
-        print(f"[rp-server] 多 key 加载面失败，降级 legacy-only（026 两表缺失或不可读）：{exc}",
-              file=sys.stderr)
+        print(f"[rp-server] 多 key 加载面失败，降级 legacy-only（026 两表缺失或不可读）：{exc}", file=sys.stderr)
         return None
     return {
         row[0]: {"caller_id": row[1], "display_name": row[2], "permission_level": row[3]}
@@ -411,16 +407,14 @@ def _resolve_caller_key(supplied: str) -> str | None:
                 " FROM api_key AS ak JOIN caller AS c ON c.caller_id = ak.caller_id"
                 " WHERE ak.key_hash = ? AND ak.revoked_at IS NULL AND c.revoked_at IS NULL"
                 # R5：过期 key 每请求直查即失效（无缓存，宽限期一到立刻生效）。
-                " AND (ak.expires_at IS NULL"
-                " OR ak.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+                " AND (ak.expires_at IS NULL OR ak.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
                 (key_hash,),
             ).fetchone()
         finally:
             conn.close()
     except sqlite3.Error as exc:
         if not _caller_key_warned:
-            print(f"[rp-server] 多 key 直查失败（降级 legacy-only，告警仅一次）：{exc}",
-                  file=sys.stderr)
+            print(f"[rp-server] 多 key 直查失败（降级 legacy-only，告警仅一次）：{exc}", file=sys.stderr)
             _caller_key_warned = True
         return None
     if row is None:

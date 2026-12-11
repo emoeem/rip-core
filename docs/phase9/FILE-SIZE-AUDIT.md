@@ -107,6 +107,23 @@
 - **结构线索**：46 个函数，**0 个 `#[cfg(test)]` 模块**——这是 error 名单里唯一「大且完全无内联测试」的核心派发文件；方法名到 handler 的分派、参数校验、错误映射混在一处。
 - **为什么第三拆（且必须先补测试）**：它是所有 MCP 请求的必经路径，改动爆炸半径最大；当前没有内联测试做安全网，直接拆等于盲改。正确顺序是先补一组「方法名 → 期望 handler/错误码」的特征测试（可复用 `tools/list` 快照），再按 handler 族拆模块。`agent_loop.rs`（2393）与 `native_rust.rs`（1990）排在其后：前者有 1 个测试模块、行为耦合调用点多；后者与 `podman_host.rs` / `python_worker.rs` 已有统一终态构造器（E1.3），拆分窗口更好。
 
+## 4.1 2026-12-11 已做的三次拆分（棘轮恢复「只降不升」）
+
+| 文件 | 拆分前 | 拆分后 | 拆法 |
+| --- | --- | --- | --- |
+| `crates/database/src/bin/rp-admin.rs` | 1663 | 1258 | CLI 面（`Mode`+`usage`+`parse_args`+`valid_key_hash`）拆到 `crates/database/src/admin_cli.rs`（415 行，`#[allow(missing_docs)]`）；bin 只留「模式 → 动作」分发 |
+| `crates/tool-engine/src/adapter/native_rust.rs` | 2098 | 1885 | 两个测试模块拆成子模块文件：`native_rust/nofile_tests.rs`、`native_rust/mixed_token_tests.rs`（`#[path]` 声明，`super::*` 仍指向原模块，私有构造面照旧可见） |
+| `apps/server/rp_server.py` | 9936 | 9932 | 把 4 处「`print(...)` + `file=sys.stderr)`」类续行合并成单行（≤100 列） |
+| `docs/SESSION-HANDOFF.md` | 1509 | 1493 | C3/B6/R9 细节拆到 `docs/phase10/SAFETY-DRILLS-2026-12-11.md`，handoff 只留摘要 |
+
+拆分后 `python3 scripts/file_size_audit.py --check --ratchet docs/phase9/file-size-ratchet.json` →
+`file size check OK: 2319 files scanned, 66 warn, 23 error-level, none over policy`。
+
+**顺带发现的一个跨 crate 陷阱**（记在 ADR-002）：`serde_json` 的 `preserve_order` 是 cargo
+feature unification 的全局开关，任何 crate 打开它都会改全仓 `Map` 的键序——`crates/api-inventory`
+第一版开了它，`cargo test --workspace` 里 `registry-plane` 的 content_hash 复算直接失败；
+现在该 crate 不启用它。
+
 ## 5. 棘轮（只许降不许升）
 
 - 基线文件：`docs/phase9/file-size-ratchet.json`，记录当前 23 个 error 级文件的行数（`{"generated","warn","error","files":{path: lines}}`）。
