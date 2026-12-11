@@ -125,19 +125,30 @@ fn dev_b1_copy_applies_migration_023_without_touching_source_database() {
     let source_copy_version: i64 = pool
         .with_conn(|conn| conn.query_row("PRAGMA user_version", [], |row| row.get(0)))
         .expect("read copied DB version before migration");
+    // 链尾从 migrations/ 目录实际最大编号推导（与 database 常量互相核对），不写字面量。
+    let chain_tail: i64 = database::discover_migrations(&migrations_dir())
+        .expect("scan migrations dir")
+        .last()
+        .expect("migrations dir must not be empty")
+        .version;
+    assert_eq!(
+        chain_tail,
+        database::LATEST_MIGRATION_VERSION,
+        "database::LATEST_MIGRATION_VERSION 与 migrations/ 链尾漂移"
+    );
     // dev-b1.db 为 gitignored 开发副本：033 落地后本地遗留旧态，CI 测试二进制并行
     // 时序下也可能读到重建前状态——副本先幂等迁到当前链头再断言（migrate 只写副本；
-    // 023..036 建表全 IF NOT EXISTS、登记行全 INSERT OR IGNORE，回放安全）。
+    // 023.. 建表全 IF NOT EXISTS、登记行全 INSERT OR IGNORE，回放安全）。
     // 源文件零写入由 sha256 前后比对断言承载。
-    if source_copy_version < 36 {
+    if source_copy_version < chain_tail {
         migrate(&pool, &migrations_dir()).expect("bring disposable dev-b1 copy to chain tail");
     }
     let source_copy_version: i64 = pool
         .with_conn(|conn| conn.query_row("PRAGMA user_version", [], |row| row.get(0)))
         .expect("read copied DB version after bring-up");
     assert_eq!(
-        source_copy_version, 36,
-        "disposable copy must reach current chain tail 036 before the rewind simulation"
+        source_copy_version, chain_tail,
+        "disposable copy must reach current chain tail before the rewind simulation"
     );
     let existing_table: i64 = pool
         .with_conn(|conn| {
@@ -174,8 +185,8 @@ fn dev_b1_copy_applies_migration_023_without_touching_source_database() {
         .with_conn(|conn| conn.query_row("PRAGMA user_version", [], |row| row.get(0)))
         .expect("read copied DB version");
     assert_eq!(
-        version, 36,
-        "development copy must reach current chain tail 036 (023 re-applied after rollback)"
+        version, chain_tail,
+        "development copy must reach current chain tail (023 re-applied after rollback)"
     );
     pool.with_conn(|conn| -> Result<(), database::DbError> {
         let table_count: i64 = conn.query_row(
@@ -187,7 +198,7 @@ fn dev_b1_copy_applies_migration_023_without_touching_source_database() {
         Ok(())
     })
     .expect("verify migrated table");
-    assert_eq!(version, 36);
+    assert_eq!(version, chain_tail);
     drop(pool);
 
     let source_sha_after = sha256_hex(&fs::read(&source).expect("re-read source DB read-only"));

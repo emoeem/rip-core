@@ -1,6 +1,6 @@
 //! 025 exchange 落库链路集成测试（WSW-3-TASK §四.2 断言矩阵 S2/S3 面）：
 //!
-//! - 链尾水位断言（assert_watermark 方法 + user_version 直查，KSE review history 迁移后链尾 033）；
+//! - 链尾水位断言（assert_watermark 方法 + user_version 直查，链尾由 migrations/ 目录实际最大编号推导）；
 //! - 单行纪律：同请求+响应落一行；响应中断 → 响应体 NULL + parse_status
 //!   ='partial'（W3-D1/D2.1）；
 //! - 批量落行（insert_exchanges 单事务 + salvage 计数）；
@@ -83,6 +83,23 @@ fn minimal_row(exchange_id: &str, seq: i64) -> ExchangeRow {
     }
 }
 
+/// `migrations/` 目录实际最大编号（链尾）。纯 std 扫描，避免测试侧写死链尾字面量；
+/// 与 `database::LATEST_MIGRATION_VERSION` 同源（该常量有单测核对目录）。
+fn chain_tail() -> i64 {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    std::fs::read_dir(dir)
+        .expect("scan migrations dir")
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            let name = p.file_name()?.to_str()?.to_string();
+            let stem = name.strip_suffix(".sql")?;
+            let (num, _) = stem.split_once('_')?;
+            num.parse::<i64>().ok()
+        })
+        .max()
+        .expect("migrations dir must not be empty")
+}
+
 #[test]
 fn watermark_and_tables() {
     let s = mem_store();
@@ -90,7 +107,11 @@ fn watermark_and_tables() {
     let uv: i64 = s
         .with_conn(|c| c.query_row("PRAGMA user_version", [], |r| r.get(0)))
         .unwrap();
-    assert_eq!(uv, 36, "036 chain head");
+    assert_eq!(
+        uv,
+        chain_tail(),
+        "chain head must equal migrations/ max version"
+    );
     for table in [
         "wsw_exchange",
         "wsw_repeater_tab",

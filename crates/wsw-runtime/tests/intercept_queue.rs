@@ -38,15 +38,33 @@ fn mem_store() -> PersistStore {
     s
 }
 
+/// `migrations/` 目录实际最大编号（链尾）。纯 std 扫描，避免测试侧写死链尾字面量；
+/// 与 `database::LATEST_MIGRATION_VERSION` 同源（该常量有单测核对目录）。
+fn chain_tail() -> i64 {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
+    std::fs::read_dir(dir)
+        .expect("scan migrations dir")
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            let name = p.file_name()?.to_str()?.to_string();
+            let stem = name.strip_suffix(".sql")?;
+            let (num, _) = stem.split_once('_')?;
+            num.parse::<i64>().ok()
+        })
+        .max()
+        .expect("migrations dir must not be empty")
+}
+
 #[test]
-fn user_version_is_24_after_migrations() {
+fn user_version_matches_chain_tail() {
     let s = mem_store();
     let v = s
         .with_conn(|conn| conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)))
         .expect("user_version");
     assert_eq!(
-        v, 36,
-        "036 chain head (registry audit hooks; prior migrations applied)"
+        v,
+        chain_tail(),
+        "user_version must equal migrations/ max version (chain head)"
     );
     // 三表齐备（024 纯新增）。
     for table in ["wsw_listener", "wsw_session", "wsw_intercept"] {

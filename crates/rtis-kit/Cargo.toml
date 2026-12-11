@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
+# 私有工作区 crate（与其余 30 个 crate 同款）：不发布 crates.io，
+# cargo-deny private.ignore 依赖该标记把自有 crate 排除出许可证审计面。
+publish = false
 description = "RTIS 工具箱：POC 知识库读写、skill 索引、任务编排、ERI Resolve 网关、curation。原 integrations/rtis 下 Python 的 Rust 等价实现"
 
 [dependencies]

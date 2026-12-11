@@ -255,7 +255,9 @@ impl<'a> RunnerOrchestrator<'a> {
                         retryable: true,
                         detail_ref: None,
                     }),
-                    summary: Some("artifact batch registration failed; batch rolled back".to_string()),
+                    summary: Some(
+                        "artifact batch registration failed; batch rolled back".to_string(),
+                    ),
                     artifacts: Vec::new(),
                     truncated: false,
                     cached: false,
@@ -323,24 +325,24 @@ impl<'a> RunnerOrchestrator<'a> {
             } => {
                 let summary = format!("{category}: {message}");
                 self.terminalize(
-                ToolRunStatus::Failed,
-                TerminalParts {
-                    environment: Some(parts_environment.clone()),
-                    result: None,
-                    error: Some(crate::envelope::EnvelopeError {
-                        category,
-                        code,
-                        message,
-                        retryable,
-                        detail_ref: None,
-                    }),
-                    summary: Some(summary),
-                    artifacts,
-                    truncated: false,
-                    cached: false,
-                    runtime_type,
-                    runtime_node_id,
-                }
+                    ToolRunStatus::Failed,
+                    TerminalParts {
+                        environment: Some(parts_environment.clone()),
+                        result: None,
+                        error: Some(crate::envelope::EnvelopeError {
+                            category,
+                            code,
+                            message,
+                            retryable,
+                            detail_ref: None,
+                        }),
+                        summary: Some(summary),
+                        artifacts,
+                        truncated: false,
+                        cached: false,
+                        runtime_type,
+                        runtime_node_id,
+                    },
                 )
             }
             RunnerOutcome::TimedOut { message } => self.terminalize(

@@ -142,7 +142,7 @@ fn mem_store() -> PersistStore {
             .as_path(),
     )
     .expect("migrations");
-    s.assert_watermark().expect("watermark 31");
+    s.assert_watermark().expect("watermark at chain tail");
     s
 }
 

@@ -310,6 +310,12 @@ jobs:
         uses: taiki-e/install-action@cargo-audit
       - name: Cargo dependency advisory scan
         run: cargo audit
+      # E9.2 依赖治理基线：deny.toml 三段可解析、licenses allowlist 是 SPDX 形式、
+      # 自有 crate 都标了 publish = false、cargo tree --duplicates 可解析。
+      # 只跑策略回归，不跑 cargo deny（advisories 需联网刷新 DB，CI 里由上面的
+      # cargo audit 承担；许可证/重复依赖的人工裁决见 docs/phase9/DEPENDENCY-GOVERNANCE.md）。
+      - name: Dependency policy regression
+        run: python3 scripts/tests/test_dependency_policy.py
 
   performance-smoke:
     name: SQLite performance smoke

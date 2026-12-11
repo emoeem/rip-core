@@ -32,3 +32,31 @@ pub use retention::{
 
 /// 重导出 rusqlite：下游 engine 只依赖本 crate，不直接声明 rusqlite。
 pub use rusqlite;
+
+/// 当前迁移链尾（`migrations/NNN_*.sql` 的最大版本号）。
+///
+/// 加新迁移时只改这一处：测试与运行期的链尾断言一律引用本常量，不再写字面量。
+/// `chain_tail_matches_migrations_dir` 单测会扫真实 `migrations/` 目录核对，
+/// 加了迁移忘记改这里会立刻失败。
+pub const LATEST_MIGRATION_VERSION: i64 = 37;
+
+#[cfg(test)]
+mod chain_tail_tests {
+    use super::*;
+    use std::path::Path;
+
+    /// 常量必须等于 `migrations/` 里实际存在的最大版本号（链尾守卫）。
+    #[test]
+    fn chain_tail_matches_migrations_dir() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations"));
+        let migrations = discover_migrations(dir).expect("scan migrations dir");
+        let max = migrations
+            .last()
+            .map(|m| m.version)
+            .expect("migrations dir must not be empty");
+        assert_eq!(
+            LATEST_MIGRATION_VERSION, max,
+            "LATEST_MIGRATION_VERSION drifted from migrations/ chain tail"
+        );
+    }
+}

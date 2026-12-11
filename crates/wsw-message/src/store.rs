@@ -199,9 +199,12 @@ mod tests {
 
         pool.with_conn(|conn| -> Result<(), database::DbError> {
             let level: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            // 链尾从单一真源取（crates/database/src/lib.rs 的
+            // LATEST_MIGRATION_VERSION），新增迁移只需改那一处；
+            // 常量与 migrations/ 目录最大编号由 database 的链尾守卫单测互校。
             assert_eq!(
-                level, 36,
-                "内存库迁移水位 36（036_registry_audit_hooks 当前链尾）"
+                level, database::LATEST_MIGRATION_VERSION,
+                "内存库迁移水位必须等于当前链尾（database::LATEST_MIGRATION_VERSION）"
             );
             let sha = "ab".to_string() + &"0".repeat(62);
             register_body_blob(conn, &row(&sha)).expect("登记");

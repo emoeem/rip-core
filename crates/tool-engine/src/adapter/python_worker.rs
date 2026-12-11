@@ -28,8 +28,7 @@ use crate::venv::{self, VenvConfig, VenvIdentity, VenvProbeFailure};
 use crate::{DriveOutcome, Engine, EngineError, TerminalParts};
 use domain::ToolRunStatus;
 use runner_contracts::{
-    RunControl, RunnerBudget, RunnerContext, RunnerFailure, RunnerOutcome,
-    RunnerRequest, RunnerV2,
+    RunControl, RunnerBudget, RunnerContext, RunnerFailure, RunnerOutcome, RunnerRequest, RunnerV2,
 };
 
 /// worker 进程配置（Manifest runtime 块的运行面投影；登记侧持久化属 P1-7）。

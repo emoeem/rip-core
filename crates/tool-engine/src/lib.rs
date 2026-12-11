@@ -36,8 +36,8 @@ pub use runner::{
 
 use std::time::Instant;
 
-use database::{DbError, Pool};
 use database::rusqlite::OptionalExtension;
+use database::{DbError, Pool};
 use domain::ToolRunStatus;
 use serde_json::{json, Value};
 use tool_registry::Registry;
@@ -685,7 +685,8 @@ impl Engine {
     }
 
     /// 协作式取消请求（D-TC-04）：仅 RUNNING 与 WAITING_FOR_RUNNER 可发起；
-    /// 记录 cancel_requested_at，返回是否受理。
+    /// 记录 cancel_requested_at，返回是否受理。run 行不存在 = `NotFound`
+    /// （与 RUNNING/WAITING 之外的「不受理」区分：后者返回 `Ok(false)`）。
     pub fn request_cancel(&self, run_id: &str) -> Result<bool, EngineError> {
         // Keep the state predicate in the UPDATE itself. A read-then-write
         // sequence could otherwise accept cancellation after terminalization.
@@ -705,7 +706,27 @@ impl Engine {
                 )
             })
             .map_err(EngineError::from)?;
-        Ok(updated == 1)
+        if updated == 1 {
+            return Ok(true);
+        }
+        // 零行有两种语义：行不存在（envelope 面必须报 NotFound，不能静默
+        // 归入「不受理」）与行在场但状态不在受理集合（QUEUED / 终态 →
+        // accepted=false）。存在性用独立读区分；即便此间行被并发删除/重建，
+        // 取消语义仍然只会是「没受理」或「没这行」二者之一。
+        let exists: bool = self
+            .pool
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tool_run WHERE run_id = ?1)",
+                    [run_id],
+                    |r| r.get(0),
+                )
+            })
+            .map_err(EngineError::from)?;
+        if !exists {
+            return Err(EngineError::NotFound(run_id.to_string()));
+        }
+        Ok(false)
     }
 
     /// Atomically commit one terminal state, resolving completion/cancellation races.
@@ -1314,9 +1335,7 @@ impl Engine {
                     .environment
                     .as_ref()
                     .and_then(|env| env.worker_protocol_version.clone())
-                    .or_else(|| {
-                        (parts.runtime_type == "python_worker").then(|| "1".to_string())
-                    }),
+                    .or_else(|| (parts.runtime_type == "python_worker").then(|| "1".to_string())),
                 host_fingerprint_hash: parts
                     .environment
                     .as_ref()

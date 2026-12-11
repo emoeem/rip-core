@@ -13,8 +13,8 @@
 use database::{migrate, DbPath, Pool, PoolConfig};
 use domain::ToolRunStatus;
 use runner_contracts::{
-    RunControl, RunnerArtifact, RunnerBudget, RunnerContext, RunnerEnvironment,
-    RunnerFailure, RunnerOutcome, RunnerProgress, RunnerRequest, RunnerV2,
+    RunControl, RunnerArtifact, RunnerBudget, RunnerContext, RunnerEnvironment, RunnerFailure,
+    RunnerOutcome, RunnerProgress, RunnerRequest, RunnerV2,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -273,12 +273,7 @@ fn success_commits_single_terminal_state_and_environment() {
     let request = request(&engine, "rn-conf-success");
     let runner = ScriptedRunner::new(succeeded());
     let out = engine
-        .run_runner(
-            "rn-conf-success",
-            &runner,
-            &request,
-            "fallback-rt",
-        )
+        .run_runner("rn-conf-success", &runner, &request, "fallback-rt")
         .unwrap();
     assert_eq!(out.envelope.status, ToolRunStatus::Succeeded);
     assert_eq!(out.envelope.result.as_ref().unwrap()["ok"], json!(true));
@@ -386,7 +381,10 @@ fn cancel_completion_race_keeps_cancelled_and_drops_success_payload() {
         .run_runner("rn-conf-race", &runner, &request, "native_rust")
         .unwrap();
     assert_eq!(out.envelope.status, ToolRunStatus::Cancelled);
-    assert!(out.envelope.result.is_none(), "cancelled run must not keep a success payload");
+    assert!(
+        out.envelope.result.is_none(),
+        "cancelled run must not keep a success payload"
+    );
     assert_eq!(out.envelope.error.as_ref().unwrap().category, "CANCELLED");
     assert_eq!(status(&engine, "rn-conf-race"), "CANCELLED");
 }
@@ -401,12 +399,7 @@ fn terminal_replay_is_rejected_without_a_second_terminal_state() {
         .run_runner("rn-conf-replay", &first, &request, "native_rust")
         .unwrap();
     let second = ScriptedRunner::new(succeeded());
-    let replay = engine.run_runner(
-        "rn-conf-replay",
-        &second,
-        &request,
-        "native_rust",
-    );
+    let replay = engine.run_runner("rn-conf-replay", &second, &request, "native_rust");
     assert!(replay.is_err(), "a terminal run must not be driven twice");
     assert_eq!(status(&engine, "rn-conf-replay"), "SUCCEEDED");
 }
@@ -512,7 +505,12 @@ fn progress_is_persisted_with_monotonic_sequence_and_never_terminalizes() {
         progress_rows(&engine, "rn-conf-progress"),
         vec![(1, "prepare".to_string()), (2, "execute".to_string())]
     );
-    assert!(runner.progress_results.lock().unwrap().iter().all(Result::is_ok));
+    assert!(runner
+        .progress_results
+        .lock()
+        .unwrap()
+        .iter()
+        .all(Result::is_ok));
 }
 
 #[test]
@@ -534,12 +532,7 @@ fn progress_rate_limit_rejects_oversampled_events() {
         },
     ];
     engine
-        .run_runner(
-            "rn-conf-ratelimit",
-            &runner,
-            &request,
-            "native_rust",
-        )
+        .run_runner("rn-conf-ratelimit", &runner, &request, "native_rust")
         .unwrap();
     let results = runner.progress_results.lock().unwrap().clone();
     assert!(results[0].is_ok(), "first event must be accepted");

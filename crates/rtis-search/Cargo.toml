@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
+# 私有工作区 crate（与其余 30 个 crate 同款）：不发布 crates.io，
+# cargo-deny private.ignore 依赖该标记把自有 crate 排除出许可证审计面。
+publish = false
 description = "RTIS 知识层检索：jieba 分词 + SQLite FTS5 bm25 相关性，取代 rtis-bridge.js 的手写打分与 rt.py 的 LIKE 扫表"
 
 [dependencies]

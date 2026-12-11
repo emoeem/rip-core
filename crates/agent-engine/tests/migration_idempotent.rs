@@ -69,13 +69,22 @@ fn migrations_copy_is_idempotent_with_no_schema_diff() {
     // 027 为 MA-2 caller 归属四列 + caller_budget 配置表，028 为 WSW-4 fuzz 两表，
     // 031 为 Projects/Research Assets，032 为 Nuclei 模板知识类型，033 为 KSE review history，
     // 034 为来源级数据权利决策（V1 knowledge_source_rights）。
+    // 链尾从 migrations/ 实际最大编号推导（与 database 导出常量互相核对），不写字面量；
+    // 加新迁移只需改 database::LATEST_MIGRATION_VERSION 一处。
+    let chain_tail: i64 = database::discover_migrations(&src)
+        .unwrap()
+        .last()
+        .expect("migrations dir must not be empty")
+        .version;
+    assert_eq!(
+        chain_tail,
+        database::LATEST_MIGRATION_VERSION,
+        "database::LATEST_MIGRATION_VERSION 与 migrations/ 链尾漂移"
+    );
     assert_eq!(
         applied_first,
-        vec![
-            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36
-        ],
-        "all migrations must apply once"
+        (1..=chain_tail).collect::<Vec<_>>(),
+        "all migrations 001..{chain_tail} must apply once"
     );
 
     let second = database::migrate(&pool, &tmp).unwrap();
@@ -89,7 +98,7 @@ fn migrations_copy_is_idempotent_with_no_schema_diff() {
     let user_version: i64 = pool
         .with_conn(|c| c.query_row("PRAGMA user_version", [], |r| r.get(0)))
         .unwrap();
-    assert_eq!(user_version, 36);
+    assert_eq!(user_version, chain_tail);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

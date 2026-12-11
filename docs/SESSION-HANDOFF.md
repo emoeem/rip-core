@@ -1323,3 +1323,37 @@ cd /media/emo/code/pensting/rip-core && git push origin main
 ```
 
 （若 ssh 配置属主仍是问题：`sudo chown root:root /etc/ssh/ssh_config.d/*.conf`）
+
+### E9.2 依赖治理基线（2026-12-11）
+
+全文：`docs/phase9/DEPENDENCY-GOVERNANCE.md`。本批只做治理基线，**零 crate 版本变更**、零 vendor 变更、未联网。
+
+配置清单：Rust 侧已有 `deny.toml`（本批新增 `[bans] multiple-versions = "warn"`，advisories 增 fxhash `RUSTSEC-2025-0057` 一条带理由/复查日期的 ignore）与 `.cargo/config.toml`（vendored-sources → `vendor/`）；`crates/rtis-kit`、`crates/rtis-search` 补 `publish = false`（原本漏标，`[licenses].private.ignore` 对它们失效 → unlicensed 红门）。Web 侧有 `web/package.json`（全 exact pin）+ `web/pnpm-lock.yaml`，但同目录另有 `package-lock.json`（双锁漂移风险），且无 `pnpm-workspace.yaml`。Python 侧有 `workers/python/requirements.in` + `requirements.lock.txt`（uv、逐包 sha256），无 pip-audit 接线。
+
+命令与退出码（本机、离线、不装新工具）：
+
+| 命令 | 退出码 | 关键输出 |
+| --- | --- | --- |
+| `cargo audit --no-fetch` | 0 | 1630 条 advisory 库；扫描 510 个 crate；0 vulnerability；4 条 unmaintained warning |
+| `cargo deny --offline check bans licenses advisories` | 1（仓库根直跑）→ 0（DB 缓存复制进 workspace + 临时 `db-path` 覆盖） | 直跑红在 `~/.cargo/advisory-dbs/db.lock` 只读拿不到排他锁（不是联网）；覆盖后 `advisories ok, bans ok, licenses ok`，41 duplicate warning + 4 yanked warning + 0 error |
+| `cargo tree --workspace --duplicates --offline` | 0 | 37 个 crate 多版本 / 84 个版本条目（host target；deny 全 target 记 41） |
+| `pnpm audit --offline` | 1 | `ERR_PNPM_AUDIT_ENDPOINT_NOT_EXISTS`（npmmirror 无 bulk advisory 端点）→ 未执行 |
+| `python3 -m pip_audit` | — | `No module named pip_audit` → 未执行（按约束不安装） |
+
+修订前 `cargo deny` 是 exit 5 / `advisories FAILED, bans ok, licenses FAILED`，三类红：`rtis-kit`/`rtis-search` unlicensed、fxhash unmaintained（deny 0.20 默认 deny，audit 只算 warning）、duplicates 无显式策略。三处都按「只改策略与元数据、不动版本」收敛。
+
+公告结论：RustSec 公告 4 条（chrono 0.4.45 / paste 1.0.15 / unsafe-libyaml 0.2.11 / fxhash 0.2.1，全为 unmaintained、无修复版本）+ 4 条 yanked warning（pin-project-lite 0.2.17、serde/serde_core/serde_derive 1.0.229）。逐条判定：已评估 8 / 不受影响 8 / 需升级 0（vulnerability 级为 0）。许可证：第三方 474 包、0 包缺 license 字段，allowlist 10 项与实装 id 一一对应（MIT 402、Apache-2.0 326、Unicode-3.0 21、ISC 12、Zlib 10、BSD-2-Clause 6、BSD-3-Clause 5、MIT-0 3、CDLA-Permissive-2.0 3、Unicode-DFS-2016 1），强著作权为零。
+
+回归与 CI：新增 `scripts/tests/test_dependency_policy.py`（7 例，含真实 `cargo tree --duplicates` 解析；`python3` 直跑 OK）；`.github/workflows/ci.yml` security job 增一步 `Dependency policy regression`（`yaml.safe_load` 通过）。security job 原有 `cargo audit` 步骤未动。
+
+未执行项：`pnpm audit`（镜像无审计端点）、`pip-audit`（未安装）、advisory DB 联网刷新、`cargo deny` 进 CI（DB 刷新策略未定，列为 P2-3）。
+
+## E10 生产就绪矩阵
+
+- 矩阵文件：`docs/phase10/PRODUCTION-READINESS-MATRIX.md`（33 行 = §16 的 21 条 + §13 的 12 个领域；HEAD `619949d0`，2026-12-11 只读审计）。
+- 通过比例：**4 / 33 = 12.1%**（状态分布：通过 4 / 部分 23 / 未做 6 / 阻塞 0）。
+- 三个最危险缺口：
+  1. 多租户隔离在 `context-broker` / `search-engine` / `plugin-runtime` 三处 `src/` 里 `workspace_id` 命中 0，`migrations/008_context_broker.sql:44` 的 `context_manifest` 无 workspace 列 —— 装配上下文与检索结果天然跨租户可见。
+  2. 迁移链 037 落地后链尾被约十处硬编码为 036/034/31，`cargo test --workspace` 当前至少 11 个 suite 失败（5 个已证同因，`registry-plane` 内核基线快照另有一处过期）—— 说明全量回归没有人在跑。
+  3. 演练类证据整体缺位：容量（仅 `assemble_ms=2.399`/`dispatch_ms=0.474` 单机中位、`#[ignore]` 不进 CI）、告警阈值、密钥轮换与撤销、异地灾备全为纸面。
+- 本次未能验证：**9 类**（全部 PG 用例——无服务、`RP_TEST_PG_DSN` 未设；全部 Podman 用例——`/run/user/1000/libpod` 只读导致 podman 任何调用即崩；GitHub Actions 结论；远程 Git revision consumer；Playwright 视觉门；`workers/python` 全量套件；`cargo test --workspace` 失败 suite 的精确总数；跨机/异地恢复；soak 与并发阶梯）。

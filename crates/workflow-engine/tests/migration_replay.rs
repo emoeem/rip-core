@@ -144,9 +144,20 @@ fn migration_017_replay_twice_is_idempotent() {
         !second.iter().any(|m| m.version == 18),
         "重放不应重复应用: {second:?}"
     );
-    // 当前迁移链尾为 036_registry_audit_hooks；workflow schema 仍保持幂等。
-    assert_eq!(version_1, 36);
-    assert_eq!(version_2, 36);
+    // 链尾从 migrations/ 目录实际最大编号推导，并核对与 database 导出常量一致；
+    // 加新迁移不需要改这里。
+    let chain_tail: i64 = database::discover_migrations(Path::new(MIGRATIONS_DIR))
+        .expect("scan migrations dir")
+        .last()
+        .expect("migrations dir must not be empty")
+        .version;
+    assert_eq!(
+        chain_tail,
+        database::LATEST_MIGRATION_VERSION,
+        "database::LATEST_MIGRATION_VERSION 与 migrations/ 链尾漂移"
+    );
+    assert_eq!(version_1, chain_tail, "迁移后 user_version 应等于链尾");
+    assert_eq!(version_2, chain_tail, "重放后 user_version 应等于链尾");
     assert_eq!(tables_1, tables_2, "两次重放表清单一致（幂等）");
     assert!(tables_1.contains(&"workflow_definition".to_string()));
     assert!(tables_1.contains(&"workflow_run".to_string()));

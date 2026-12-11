@@ -601,6 +601,16 @@ fn cancel_run_marks_cancel_requested_at_for_waiting_run() {
     let reply = proc.call("rip.cancel_run", json!({"run_id": "rn-e2e-cancel"}));
     let payload = payload_of(&reply);
     assert_eq!(payload["accepted"], false, "QUEUED 不受理取消: {payload}");
+    // 直读运行库：未请求取消 = cancel_requested_at IS NULL（不受理零副作用）。
+    assert_eq!(
+        count(
+            &fix,
+            "tool_run",
+            "run_id = 'rn-e2e-cancel' AND cancel_requested_at IS NULL"
+        ),
+        1,
+        "QUEUED 取消不受理时 cancel_requested_at 保持 NULL（未请求取消）"
+    );
     // 第 3 行跃迁落 WAITING_FOR_RUNNER 后取消受理（D-TC-04）。
     engine
         .mark_waiting_for_runner("rn-e2e-cancel")
@@ -611,15 +621,40 @@ fn cancel_run_marks_cancel_requested_at_for_waiting_run() {
         payload["accepted"], true,
         "WAITING_FOR_RUNNER 受理取消: {payload}"
     );
+    // 直读运行库：受理 = cancel_requested_at 非 NULL（写入真实的取消时刻，
+    // 不是只把 accepted 写回成 true）。
+    assert_eq!(
+        count(
+            &fix,
+            "tool_run",
+            "run_id = 'rn-e2e-cancel' AND cancel_requested_at IS NOT NULL"
+        ),
+        1,
+        "受理后 cancel_requested_at 已落库（NULL = 未请求取消）"
+    );
     let reply = proc.call("rip.get_run_status", json!({"run_id": "rn-e2e-cancel"}));
     let status = payload_of(&reply);
     assert!(
         status["cancel_requested_at"].is_string(),
         "取消时刻落行: {status}"
     );
-    // 未知 run 取消 = 结构化 isError。
+    // 未知 run 取消 = 结构化 isError（行不存在与「状态不受理」两种零行语义
+    // 必须区分：前者是调用错误，后者是 accepted=false）。
     let reply = proc.call("rip.cancel_run", json!({"run_id": "rn-none"}));
     assert_eq!(reply["result"]["isError"], true);
+    let err = payload_of(&reply);
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not found"),
+        "未知 run 报结构化 not found: {err}"
+    );
+    assert_eq!(
+        count(&fix, "tool_run", "run_id = 'rn-none'"),
+        0,
+        "未知 run 取消不落行"
+    );
     proc.wait_exit();
 }
 

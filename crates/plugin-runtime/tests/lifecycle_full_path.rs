@@ -600,14 +600,24 @@ fn migration_009_idempotent_on_file_copy() {
         snap3.0, 9,
         "009 file self-pins user_version = 9 (own pragma)"
     );
+    // 链尾从 migrations/ 实际最大编号推导（与 database 导出常量互相核对）。
+    let chain_tail: i64 = database::discover_migrations(&migrations_dir())
+        .unwrap()
+        .last()
+        .expect("migrations dir must not be empty")
+        .version;
+    assert_eq!(
+        chain_tail,
+        database::LATEST_MIGRATION_VERSION,
+        "database::LATEST_MIGRATION_VERSION 与 migrations/ 链尾漂移"
+    );
     let reapply = database::migrate(&pool, &migrations_dir()).unwrap();
-    // 链尾当前为 036_registry_audit_hooks；009 自钉回 9 后 migrate
-    // 需重放 010..036 二十七枚（015/018/027 的 ALTER ADD COLUMN 列已存在由执行器
-    // 守卫跳过，重放不炸 duplicate column）。
+    // 009 自钉回 9 后 migrate 需重放 010..=链尾（015/018/027 的 ALTER ADD COLUMN
+    // 列已存在由执行器守卫跳过，重放不炸 duplicate column）。
     assert_eq!(
         reapply.len(),
-        27,
-        "migrate re-applies 010..036 after 009 self-pin reset"
+        (chain_tail - 9) as usize,
+        "migrate re-applies 010..={chain_tail} after 009 self-pin reset"
     );
     let snap4 = snapshot(&pool);
     assert_eq!(snap4.0, snap2.0, "chain tail restored");

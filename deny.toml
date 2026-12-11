@@ -40,15 +40,25 @@ allow = [
 # 一致，manifest 逐包人工抽样核对记录在 DEPENDENCIES-RUST.md）。
 confidence-threshold = 0.93
 
+[bans]
+# E9.2（2026-12-11）：重复依赖一律 warn，不 deny——实测 37–41 条重复
+# （cargo tree 本机目标 37 条 / cargo deny 全 target 41 条），全部是
+# semver 分叉（rand 0.8+0.9、base64 0.13+0.22 等），无安全含义；
+# deny 会把任何一次上游 minor 分叉变成红门，收益低于噪声。
+multiple-versions = "warn"
+
 [advisories]
 version = 2
 ignore = [
-  # 三条 unmaintained 裁决（SEC-0，docs/phase0/SEC-0-ADVISORIES-DECISION.md，2026-11-20）：
+  # 四条 unmaintained 裁决（SEC-0 三条 + E9.2 一条（fxhash），docs/phase0/SEC-0-ADVISORIES-DECISION.md，2026-11-20）：
   # 均为 INFO 级无修复版本；替代面已逐条实测，见各条尾注（复查日期各条行尾，
   # 触发条件见 decision 文档各节，单独调整某条复查日期只动该行）。
   "RUSTSEC-2026-0543", # chrono unmaintained：纯传递（rmcp 3.10.0），workspace 零直用；替代=跨 rmcp 生态（§1）；复查 2027-05-20
   "RUSTSEC-2024-0436", # paste unmaintained：纯传递（tokenizers 0.21.4），proc-macro 无运行时暴露（§2）；复查 2027-05-20
   "RUSTSEC-2024-0449", # unsafe-libyaml unmaintained：经 serde_yaml_ng（直接依赖）；bump 无效，serde-saphyr 替换属独立批次候选（§3）；复查 2027-05-20
+  # E9.2 依赖治理基线补录（2026-12-11，docs/phase9/DEPENDENCY-GOVERNANCE.md §2）：
+  # cargo-deny 0.20 把 unmaintained 默认判 deny，cargo audit 同条仅为 warning（实测 exit 0）。
+  "RUSTSEC-2025-0057", # fxhash unmaintained：纯传递（jieba-rs 0.7.4 → rtis-search），只做分词哈希、无 unsafe 暴露面；无修复版本，替代=换分词后端（独立批次）；复查 2027-06-11
 ]
 # RUSTSEC-2026-0459（libsqlite3-sys / CVE-2026-119375）不 ignore：vulnerability 有修复线，
 # 由 SEC-0-TASK.md rusqlite 0.41.1 bump 消除，验收 = cargo deny check advisories exit 0。

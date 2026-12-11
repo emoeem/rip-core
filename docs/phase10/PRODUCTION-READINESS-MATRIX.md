@@ -1,0 +1,135 @@
+# E10 生产就绪矩阵（Production Readiness Matrix）
+
+- 审计对象：`/media/emo/code/pensting/rip-core`，HEAD `619949d0fd1777a48dfefdd681a67f11ed7eefae`，工作树 7 项未提交（见 §0）。
+- 依据：`docs/RIP-CORE-REMAINING-TASKS-EXECUTION-PLAN.md` §13「E10 生产就绪矩阵」（第 396–413 行，12 个领域）+ §16「最终验收清单」（第 497–530 行，5 组 21 条）。
+- 性质：**只读审计**。未修改 `crates/`、`web/`、`workers/` 下任何源码，未做任何 git 写操作。
+- 时间：2026-12-11（Asia/Shanghai）。
+- 证据口径：每条只写**本次实跑**的命令与关键输出行，或代码/文档的 `文件:行`；沿用历史报告时明确标「文档记录、本次未复跑」。
+
+## 0. 审计时的工作树状态（影响所有「通过」判定的前提）
+
+```
+$ git status --short
+ M .github/workflows/ci.yml
+ M crates/rtis-kit/Cargo.toml
+ M crates/rtis-search/Cargo.toml
+ M deny.toml
+ M docs/SESSION-HANDOFF.md
+?? docs/phase9/DEPENDENCY-GOVERNANCE.md
+?? scripts/tests/test_dependency_policy.py
+```
+
+环境能力边界（决定了后面「未在本机复现」的清单）：
+
+| 能力 | 实测 | 影响 |
+| --- | --- | --- |
+| Podman | `podman --version` → `Failed to obtain podman configuration: set sticky bit on: chmod /run/user/1000/libpod: read-only file system` | 全部容器/执行隔离用例无法跑 |
+| PostgreSQL | `pg_isready` → `/run/postgresql:5432 - 没有响应`；`RP_TEST_PG_DSN` 未设置 | 全部 PG 侧用例无法跑（本机仅有 psql 18.7 客户端） |
+| 网络 | 离线审计 | 远程 Git consumer、CVE 库刷新无法验证 |
+
+---
+
+## 1. §16 最终验收清单（21 条）
+
+| 编号 | 验收项 | 状态 | 证据 | 缺口 | 下一动作 |
+| --- | --- | --- | --- | --- | --- |
+| A1 | Kernel/Domain/App 边界与依赖方向成立（无循环、无下穿、领域无核心外泄） | 通过 | `python3 scripts/arch_three_way_check.py` → `RESULT: PASS, violations=0`（exit 0）；`arch_dep_check.py` → `packages=32 crate-edges=122 rule-violations=0 carried=0 new=0 stale-baseline=0`；`arch_domain_coupling_check.py` → `violations=0` | 三个检查器的基线是「当前快照」，无外部独立复核 | 把这三个脚本从 python-workers job 的「自测」提升为实跑（见 C4） |
+| A2 | Runner / Context / Plugin Ingestion / Retrieval / Report / Media 各有稳定 contract 与可替换 Adapter | 部分 | **做了的**：`crates/runner-contracts`、`context-contracts`、`knowledge-contracts`、`report-contract`、`retrieval-fusion`、`tool-state-machine` 均为独立包；`impl RunnerV2` 在 `crates/tool-engine/src/runner.rs:463`（PythonWorkerAdapter）、`:549`（PythonWorkerRunner）；检索两 Adapter 由 `retrieval-fusion` 统一；`context-broker` 有 `assemble_contract` 12 用例（实跑 pass）。**没做的**：`RunnerOrchestrator` 仍被 `adapter/native_rust.rs:1679`、`adapter/podman_host.rs:888` 直接调用，native/podman **未实现 RunnerV2 trait** → 未做到「Port 唯一」；Media/Document 通道属 E6 未实现 | ①RunnerV2 只覆盖 1/3 Adapter；②Media 通道缺位；③typed v2 request schema 未完成（`docs/RIP-CORE-IMPLEMENTATION-STATUS.md` §三） | 后续批次 E5 收尾：native/podman 走 RunnerV2，Media 通道随 E6 |
+| A3 | 公开 contract 有版本、错误语义、MSRV、feature 矩阵、平台矩阵与兼容策略 | 部分 | **做了的**：`python3 scripts/api_inventory.py` → 32 个 crate 全 `0.2.0 / msrv=1.99 / stability=experimental`；`python3 scripts/public_api_snapshot.py --check docs/api/public-api-baseline.txt` → `public API baseline OK`（4 个已冻结包，基线文件 59 行）。**没做的**：inventory 里 `license=-`（根 `Cargo.toml` 无 license 字段）；无 CHANGELOG、无 SemVer 承诺、无平台矩阵；状态文档明确记「Core 稳定 API 与兼容策略：未完成」 | 版本号统一不等于兼容承诺；baseline 只盯 4 个包 | 后续批次 E7：加 CHANGELOG + SemVer 政策 + 平台矩阵文档 |
+| A4 | DB / Domain / Kernel 无不合理类型泄漏，每张写入表 owner 唯一 | 通过 | `python3 scripts/kernel_type_leak_scan.py --check` → `KERNEL_LEAK_SCAN=PASS 37 files in 6 crates, 11 forbidden tokens, 0 leaks`；`python3 scripts/f2_contract_check.py ownership` → `26 张有写入方知识表全部声明归属，9 处已登记违规未扩散，覆盖 26/26` | 泄漏扫描的词表与文件集是自定范围（37 文件 / 6 crate），未覆盖全仓 | 扩词表并纳入 CI 实跑 |
+| B1 | Runner crash / timeout / cancel / race / replay / artifact 全套 conformance | 通过 | `cargo test --offline -p tool-engine --test security_matrix --test runner_conformance --test trace_correlation_p7_5` → exit 0；`runner_conformance` **13 passed**，`security_matrix` 7 passed，`trace_correlation` 3 passed（合计 23） | 仅 Python 侧 Runner 覆盖；native/podman 无同类 conformance（与 A2 同因） | 随 RunnerV2 收敛补齐 |
+| B2 | Context budget / 权限 / 缓存失效 / **跨 workspace** conformance | 部分 | **做了的**：`cargo test --offline -p context-broker --test assemble_contract --test cache_invalidation --test policy_estimate` → exit 0，12 + 10 + 13 = **35 passed**（预算截断、缓存失效、策略估算都真跑绿）。**没做的**：跨 workspace 隔离——`grep -rn workspace_id crates/context-broker/src` 命中 **0**；`crates/context-broker` 无任何跨租户用例 | 预算与失效有证据，多租户一半是空的 | 见 R3 |
+| B3 | Plugin parser / source / license / provenance / dry-run / 批次原子性 conformance | 部分 | **做了的**：`cargo test --offline -p plugin-runtime` 中 `deps_cycle_and_missing` 8 passed、`knowledge_ingest_provenance` 6 passed（含 `ingest_pipeline_provenance_and_idempotence`，断言 "all rows carry provenance"）、`knowledge_source_store_port` 4 passed、`layout_relocatable` 5 passed、`sk1/sk2/sk3` 各有 4/4/6 例；`trust_gate_and_window` 5 例。**没做的**：parser registry / Collector 中性化、Store conformance suite 未完成（状态文档 §三）；`plugin-runtime` 的 `lifecycle_full_path` 当前 **1 failed**（`migration_009_idempotent_on_file_copy`，见 R2） | 入主库链路有证据；「可替换 parser」这一层还是单一实现 | 后续批次 E3：parser registry |
+| B4 | Retrieval SQLite/PG 权限与分页 parity、固定语料质量门 | 未做（依赖 E4） | 计划 §13 把 PG parity 归 E4；本次 `RP_TEST_PG_DSN` 未设置、`pg_isready` 无响应，`retrieval-fusion` 只有内存/SQLite 侧用例可跑 | PG parity 与固定语料质量门都不存在 | 后续批次 E4 |
+| B5 | Report Renderer 与 Document/Media 输入安全、端到端 | 部分 | **做了的**：`cargo test --offline -p report-engine` → **48 passed** exit 0（`html_escape` 5、`pdf_render` 4、`docx_render` 5、`qc_gates` 6、`qc_negative` 5、`sarif_structure` 5、`negative` 9、`consistency` 7、lib 2）——渲染与转义、QC 门、负向输入都有真跑证据。**没做的**：Document/Media 输入通道（E6）未实现，无端到端 | 渲染器自身绿，但「输入安全」的另一半（不可信文档/媒体）没有入口 | 后续批次 E6 |
+| B6 | 数据迁移、并发、幂等、审计、备份恢复有实测证据 | 部分 | **做了的**：备份恢复 `crates/database/tests/backup_restore.rs` 5 个 `#[test]`（`migration_033_backup_restore_returns_to_unreviewed_pre_migration_state:75`、`roundtrip_with_controlled_corruption_recovery:200`、`restore_rejects_tampered_archive_member:292`），`docs/phase10/P10-1-BATCH-REPORT.md` 记 selftest 16 PASS / 0 FAIL、FTS rebuild 81/81 一致；审计链有 `crates/audit-engine/tests` 5 例。**没做的**：**迁移幂等当前是红的**——`migrations/037_tool_run_progress.sql` 进链后多处硬编码 036 的断言失败（见 R2 证据）；PG 并发与迁移只能靠 CI 的 postgres job，本机无 PG | 迁移这条线现在不是「有证据」，是「有反证」 | 立刻修 037 引入的计数断言（见 R2 下一动作） |
+| C1 | 全新 CARGO_HOME + 固定远程 Git revision 的消费者验证 | 未做（依赖 E8.3） | 只有 `docs/RIP-CORE-EXTERNAL-CONSUMER-PROOF.md` 的 **path 依赖** smoke（6 crate + 4 独立包 `cargo test --offline --locked` PASS）；状态文档 §三 记「仅本地 path consumer + 一次缓存 file:// 实验，无干净远程 Git fetch」；`crates/core-consumer-smoke` 的 8 个 `#[test]` 全部是 path 断言 | 远程 Git revision 钉定、全新 CARGO_HOME、离线重放都没做 | 后续批次 E8.3 |
+| C2 | 每个独立包资源完整、解包后可独立构建 | 部分 | **做了的**：`retrieval-fusion` / `tool-state-machine` / `report-contract` / `runner-contracts` 四个 `cargo build --offline --manifest-path crates/<p>/Cargo.toml` → 4/4 `Finished` exit 0；`scripts/core_compile_asset_audit.py` → `CORE_COMPILE_ASSETS=PASS`（39 条生产 include 引用）。**没做的**：`report-contract` 的 schema 资源是 `include_str!` 指到**仓库根**（`core_compile_asset_audit` 能过是因为它在仓库里），把 `crates/report-contract/` 单独拷出会缺文件 → 「解包后自足」不成立 | 4 包能编译 ≠ 4 包自足 | E8.3 一并处理：资源挪进包内或声明 package 级 asset |
+| C3 | API 兼容测试、SemVer 策略、CHANGELOG、迁移指南、支持矩阵 | 部分 | **做了的**：`docs/api/public-api-baseline.txt` 存在且 `--check` 通过（4 包）；`docs/guides/MIGRATION.md`、`UPGRADE.md`、`INSTALL.md`、`OFFSITE-BACKUP-POLICY.md` 齐全；`docs/guides/MIGRATION.md:63-64` 明确「不做 down 脚本，回滚=还原备份」。**没做的**：无 CHANGELOG（`ls CHANGELOG*` 无）；无 SemVer 政策文本；无支持矩阵；baseline 只覆盖 4 个包 | 有基线、无承诺 | 后续批次 E7 |
+| C4 | CI 全部门禁通过，SKIP 有理由与替代验证 | 部分 | **做了的**：本地复跑七项门禁全绿——`arch_three_way` / `arch_dep_check` / `arch_domain_coupling` / `f2_contract_check` / `core_compile_asset_audit` / `kernel_type_leak_scan` / `file_size_audit(--check --ratchet docs/phase9/file-size-ratchet.json, 2273 files, 66 warn, 23 error-level, none over policy)`；`actionlint .github/workflows/ci.yml` exit 0；`python3 scripts/verify_gates.py --gate 5` → `[PASS] 门禁5`。**没做的**：①`cargo fmt --all -- --check` **exit 1，11 处 diff**（`crates/tool-engine/src/adapter/python_worker.rs:28`、`crates/tool-engine/src/lib.rs:36` 等 use 排序）；②`cargo test --workspace` **不绿**（见引用矩阵 §3）；③CI 从没在本机跑过（GitHub Actions 无本地 runner），「CI 通过」无本机证据；④三个架构检查器在 CI 里只跑「检查器自己的单测」（`scripts/tests/`），**不实跑检查**；⑤无 actionlint 步骤；⑥STIX 用例 skip 有原因但无责任人 | 本地已经红了两个门（fmt + workspace test），而 CI 里的门禁范围比本地更窄 | ①修 fmt；②修 037 断言；③把检查器实跑接进 python-workers job |
+| D1 | 部署/升级/回滚/权限/密钥轮换与撤销演练 | 部分 | **做了的**：`docs/phase10/P10-4` 记真 `git clone` 后的 INSTALL 全量离线门 644 passed + 数据面初始化 + 冒烟；插件升级失败自动回滚与镜像 digest 回滚在 `P10-2`（138 passed、selftest 52 PASS）；`P10-3` `multi_runner_failover` 4 passed。**没做的**：**密钥轮换与撤销演练零证据**（`grep -rn "rotate" docs/` 只有计划文字），权限矩阵无实测 | 部署可复现，密钥生命周期没有 | 后续批次 E9 |
+| D2 | 监控/日志/trace/告警/容量/压力测试 | 部分 | **做了的**：trace 关联 `cargo test -p tool-engine --test trace_correlation_p7_5` → 3 passed；审计链 5 例；`docs/phase10/PERF-BASELINE.md` 记 `assemble_ms=2.399`（n=20 中位）、`dispatch_ms=0.474`（n=30），标注 `#[ignore]` 不进 CI。**没做的**：无告警阈值/无监控栈接线；无 P95/P99、无 soak、无并发阶梯；微基准是单机单次 | 「可观测」只有 trace 一条腿 | 后续批次 E9 |
+| D3 | 故障恢复/备份恢复/RPO/RTO/灾备演练 | 部分 | **做了的**：`docs/operations/OFFSITE-BACKUP-POLICY.md` 有 RPO/RTO 表（platform.db 24h/1h、PG 24h/4h、rip-data 7d/4h）；SQLite 备份恢复有 3 个实跑用例（见 B6）。**没做的**：`scripts/selftest_offsite_backup.sh` 需 `[OFFSITE_HOST:PATH]`，**异地从未真演练**；PG 侧恢复只有 CI 的 `rip_pg_recovery_gate`，本机无 PG | 策略写了，异地那一半没跑过 | 后续批次 E9 |
+| D4 | 所有生产矩阵有证据；未验证能力标注「不支持」 | 未做 | 本文件是**第一版**矩阵；在此之前 `docs/` 下无矩阵文件（`ls docs/phase10/` 只有批次报告与 PERF-BASELINE）；`grep -rn "NOT SUPPORTED\|不支持" docs/guides/` 只在 MIGRATION.md 讲 down 脚本 | 矩阵刚出生；「未验证能力 = 明确标注不支持」这个动作还没有 | 本文件 + 一条 docs 声明（见 §4 待办） |
+| E1 | 所有 P1 阶段完成并有证据 | 未做 | `docs/RIP-CORE-IMPLEMENTATION-STATUS.md` §三 明确列出未完成项：七模块独立消费者验证（部分）、DB/领域解耦（未完成）、Core 稳定 API 与兼容策略（未完成）、Git 依赖/发布供应链（部分）、生产就绪审计（未完成）；本次实测 `cargo test --workspace` 有多 suite 失败（§3） | P1 没完成，且当前工作树带红 | 按 §3 清单逐条修 |
+| E2 | 最终报告已更新到当前 revision | 未做 | HEAD = `619949d0`（本次 `git rev-parse HEAD`），而 `docs/SESSION-HANDOFF.md` 最新条目日期 2026-12-02、`docs/rip3/final-acceptance/RIP3-FINAL-ACCEPTANCE-REPORT.md:3` 写 `Date: 2026-12-01` 且结论是 `NOT PRODUCTION READY`；之后 037 迁移、依赖治理等改动未进任何结项报告 | 报告停在 12-01/12-02，代码到 12-11 | 本文件 + 待写的 final revision 报告 |
+| E3 | 用户批准后才 commit / push | 通过 | 本轮审计全程只读：`git status --short` 前后一致（7 项未提交原样保留），未执行任何 `git add/commit/push/stash/checkout/reset` | 无（本条是本轮的合规自证，不评价历史提交） | 保持 |
+
+## 2. §13 E10 生产就绪的 12 个领域（12 条）
+
+| 编号 | 验收项 | 状态 | 证据 | 缺口 | 下一动作 |
+| --- | --- | --- | --- | --- | --- |
+| R1 | 安装部署（可重复、可离线、权限最小） | 部分 | `docs/guides/INSTALL.md` 有路径 A（空库 `rp-resolve --migrate-dir migrations` 按 `user_version` 幂等）/ 路径 B（ETL dryrun 覆盖幂等），`docs/phase10/P10-4` 记真 clone 后 644 passed + 冒烟；`scripts/verify_gates.py --gate 5` PASS | 只在 Linux（CachyOS）实测；systemd/容器化部署形态无记录；最小权限矩阵无实测 | 补部署形态与权限矩阵 |
+| R2 | 数据库迁移（幂等、可回滚、漂移可控） | 部分 | **做了的**：`python3 scripts/f2_contract_check.py` 通过（schema 与 owner 一致面）；`MIGRATION.md:63-64` 定义回滚=还原备份。**没做的/反证**：`cargo test --offline -p workflow-engine --test migration_replay` → `migration_017_replay_twice_is_idempotent` FAILED，`left: 37 / right: 36`（`crates/workflow-engine/tests/migration_replay.rs:148`）；`-p wsw-message --test cas_e2e` → `dev_b1_copy_applies_migration_023...` FAILED `left: 37 / right: 36`（`cas_e2e.rs:138`）；`-p agent-engine --test migration_dev_copy_p7_3` → `migration_013_is_idempotent_on_dev_copy` FAILED（`migration_dev_copy_p7_3.rs:73`，first-apply 应落 013..034，实测到 037）；`-p plugin-runtime --test lifecycle_full_path` → `migration_009_idempotent_on_file_copy` FAILED，`left: 28 / right: 27`（`lifecycle_full_path.rs:607`）；`crates/wsw-runtime/src/persist.rs:916` 硬编码 `if v != 36 { ... "036 chain head expected user_version=36" }` → `wsw-runtime` 整批 14 例失败（`tests/fuzz_job.rs:145` 的 `assert_watermark()`）。**根因**：新增 `migrations/037_tool_run_progress.sql` 后链尾从 036 变 037，约 10 个 suite 的链尾断言未同步 | 迁移链在长，而「链尾」被十处硬编码；这是当前仓库最大的单点回归 | ①把 036 改成「读 migrations/ 目录最大编号」而不是常量（`persist.rs:916`，5 个测试文件）；②CI 加一条「`ls migrations/*.sql | tail -1` 与断言一致」的自检 |
+| R3 | 多租户安全（workspace 隔离贯穿各层） | 部分 | **做了的**：`agent-engine`（8 文件）、`workflow-engine`（4）、`intel-db`（5）有 workspace 作用域；负向用例 3 处：`crates/intel-db/tests/phase7_maintenance.rs:243-258`（`cross_workspace.is_err()`）、`crates/knowledge-orchestrator/tests/ingestion_v2_pg.rs:137-139`、`crates/knowledge-contracts/tests/ingestion_v2_consumable.rs:151-153`。**没做的**：`grep -rn workspace_id crates/context-broker/src` = **0**、`crates/search-engine/src` = 0、`crates/plugin-runtime/src` = 0；`migrations/008_context_broker.sql:44` 的 `context_manifest` 表列只有 manifest_id / task_id / intent_json / policy_version / broker_version / budget_json / totals_json / intent_status，**没有 workspace 列** → 上下文装配与检索结果天然跨租户可见 | 三处关键组件零隔离，且 schema 层没有承载隔离的字段；三处负向用例全在 PG 上（本机跑不了，无法复核是否真绿） | 高风险，需设计层决议：context_manifest 加 workspace_id + broker/search/plugin 三处作用域下推 |
+| R4 | 备份恢复（一致性、可校验、可跨机） | 部分 | `crates/database/tests/backup_restore.rs:75/200/292` 三个用例覆盖「恢复后回到未复核状态」「受控损坏恢复」「篡改成员拒绝」（本次未逐条复跑，属文档+源码证据）；`P10-1` 记 selftest 16 PASS/0 FAIL、FTS rebuild 81/81、生产库五库 sha256 零写 | 恢复只在同机 SQLite 与同机文件；跨机恢复无演练；`migrations/verify.py` 依赖 26 个活动源库，本机缺库会崩（P10-1 已记），所以「schema 漂移检查」这条链实际跑不动 | 与 D3 合并做一次真跨机恢复 |
+| R5 | 密钥管理（轮换、撤销、不落日志） | 部分 | `P10-3` 记 `security_matrix` 7 passed：T0/T1/T2 越界拒绝、secret 不入 registry/run/envelope；`crates/tool-engine` 有 secret 脱敏用例 | 轮换与撤销动作零实现零演练；凭据存储形态（KMS？文件？）无文档 | 后续批次 E9：轮换剧本 + 撤销剧本 |
+| R6 | 可观测性（日志、trace、指标、告警） | 部分 | `trace_correlation_p7_5` 3 passed；审计链 5 例；`PERF-BASELINE.md` 有 assemble/dispatch 微基准 | 无指标导出、无告警阈值、无 SLO、无 dashboard | 后续批次 E9 |
+| R7 | 执行安全（容器隔离、资源上限、网络策略） | 部分 | **实现了**：`crates/tool-engine/src/adapter/podman_host.rs:578-604` 组装 `--read-only --userns=keep-id --cap-drop ALL --pids-limit 256 --cpus 2.0 --memory 2GiB -v in:ro -v out:rw --tmpfs /tmp:size=14336M,nosuid,nodev`，出站走 `NetworkPlan::EgressAllowlist` 的 pasta `-T` 映射 + http(s)_proxy 环境收敛（`:560-575`）。**用例写了但不能跑**：`tests/podman_host_budget.rs`（8 例）、`tests/podman_host_egress.rs`（5 例：network_none、allowlist 正负、env frozen）——`podman` 在本机因 `/run/user/1000/libpod` 只读直接崩 | 隔离是「代码在、用例在、机器没有」 | 在有可用 podman 的机器上跑这两个 suite 并回填证据 |
+| R8 | 并发与容量（压测、上限、退避） | 部分 | `PERF-BASELINE.md`：`assemble_ms=2.399`（n=20 中位）、`dispatch_ms=0.474`（n=30），`#[ignore]` 不进 CI；`wsw-runtime` 有 `min_request_interval_enforced`、`rate_window_skip_budget` 用例（当前因 R2 红） | 无并发阶梯、无 P95/P99、无 soak、无容量上限结论 | 后续批次 E9：补 soak 与分位 |
+| R9 | 故障恢复（进程崩溃、任务不丢、可续跑） | 部分 | `P10-3` 记 `multi_runner_failover` 4 passed（双 Runner 故障转移、WAITING 恢复不丢任务）；`mcp-server/tests/run_tool_e2e.rs` 有 cancel/恢复语义用例 | `run_tool_e2e` 当前 1 failed（`cancel_run_marks_cancel_requested_at_for_waiting_run`，`run_tool_e2e.rs:622` 断言 `left: Bool(false)`）—— **未归因**（可能是 037 之外的独立缺陷，也可能是时序）；崩溃注入无系统化用例 | 先复现这 1 例，判断是否产品缺陷 |
+| R10 | 灾备（异地、演练、RTO 实测） | 部分 | `docs/operations/OFFSITE-BACKUP-POLICY.md` 有策略与 RPO/RTO 表 | 异地未演练（脚本要 `[OFFSITE_HOST:PATH]`）；RTO 是纸面数字 | 后续批次 E9 |
+| R11 | 发布升级（版本、灰度、回滚） | 部分 | `P10-2` 138 passed + selftest 52 PASS：插件信任级四档、升级失败自动回滚、镜像 digest 回滚；`docs/guides/UPGRADE.md` 有回滚窗口 | 无 CHANGELOG（见 C3）、无灰度/分批发布机制、无版本兼容矩阵 | 后续批次 E7 |
+| R12 | 平台支持（OS/架构矩阵与声明） | 未做 | `.github/workflows/ci.yml`（354 行）8 个 job **全部** `runs-on: ubuntu-latest`；`INSTALL.md` 只写 Linux 实测；无 Windows/macOS 用例、无 aarch64 记录、无「不支持」声明 | 只隐式支持 ubuntu-latest + x86_64，且没声明 | 写平台支持矩阵，未验证平台明确标「不支持」 |
+
+---
+
+## 3. 当前工作树的反证：`cargo test --workspace` 明细（不作为单行，但支撑 B6/C4/E1/R2）
+
+`cargo test --offline --workspace --no-fail-fast`（后台运行，输出经 grep 过滤；因管道，进程退出码 0 不代表通过）出现失败的 suite：
+
+| suite | 失败用例 | 关键断言 |
+| --- | --- | --- |
+| `agent-engine --test migration_dev_copy_p7_3` | `migration_013_is_idempotent_on_dev_copy` | `migration_dev_copy_p7_3.rs:73`，期望 first-apply = [13..34]，实测 [13..37] |
+| `agent-engine --test migration_idempotent` | `migrations_copy_is_idempotent_with_no_schema_diff` | 同类链尾漂移 |
+| `plugin-runtime --test lifecycle_full_path` | `migration_009_idempotent_on_file_copy` | `lifecycle_full_path.rs:607`，`28 != 27` |
+| `workflow-engine --test migration_replay` | `migration_017_replay_twice_is_idempotent` | `migration_replay.rs:148`，`37 != 36` |
+| `wsw-message --test cas_e2e` | `dev_b1_copy_applies_migration_023_without_touching_source_database` | `cas_e2e.rs:138`，`37 != 36` |
+| `wsw-message --lib` | 1 例（77 passed / 1 failed） | 未逐条归因 |
+| `wsw-runtime --test fuzz_job` | 14 例（`scope_default_deny_zero_send`、`budget_truncation_budget_exhausted`、`rate_window_skip_budget` 等） | `fuzz_job.rs:145` → `persist.rs:916` 硬编码 `user_version=36` |
+| `wsw-runtime --test exchange_persist` | `watermark_and_tables` | 同上（11 passed / 1 failed） |
+| `registry-plane --test kernel_zero_touch` | `kernel_src_matches_baseline` | **另一类**：内核基线快照过期——`agent_loop.rs` / `bin/rp-agent.rs` / `tool_link.rs` 三个 blob 已偏离 |
+| `rp-mcp-parity --test caller_auth` | 1 例 | 未逐条归因 |
+| `mcp-server --test run_tool_e2e` | `cancel_run_marks_cancel_requested_at_for_waiting_run` | `run_tool_e2e.rs:622`，`Bool(false)` |
+
+已单独复现确认的三类：(a) 链尾 036→037 漂移（5 个 suite 直接可证）；(b) `registry-plane` 内核基线快照未同步（独立一类）；(c) `mcp-server` 取消语义 1 例（未归因）。其余 3 例（`wsw-message --lib`、`rp-mcp-parity caller_auth`、`wsw-runtime exchange_persist`）未逐个复现。
+
+对比：`docs/RIP-CORE-IMPLEMENTATION-STATUS.md` 2.18 记 2026-12-11 「workspace 回归 1,830 passed / 0 failed / 6 ignored」——**该记录与本机实测不一致**，说明要么当时链尾还是 036，要么那次回归在 037 落地之前。
+
+---
+
+## 4. ① 真正通过的比例
+
+- 矩阵总行数：**33 行**（§16 的 21 条 + §13 的 12 个领域）。
+- 状态分布：**通过 4 / 部分 23 / 未做 6 / 阻塞 0**。
+- **通过比例 = 4 / 33 = 12.1%**。
+- 如果把「部分」按 0.5 计权：`(4 + 23×0.5) / 33 = 15.5/33 = 47.0%`——这个数字仅供排序参考，**不作为结论**；本矩阵的结论用 12.1%。
+
+## 5. ② 最危险的三个缺口
+
+1. **多租户隔离在三个核心组件上是空的，且 schema 层没有承载字段**（R3）。`context-broker`、`search-engine`、`plugin-runtime` 的 `src/` 里 `workspace_id` 出现 0 次，`migrations/008_context_broker.sql:44` 的 `context_manifest` 连列都没有。这不是「少一个测试」，是「装配出来的上下文与检索结果天然跨租户可见」——上线即为数据泄漏面，且修复需要改 schema，越晚越贵。
+2. **迁移链在长、链尾被十处硬编码，工作树现在是红的**（R2/B6/C4/E1）。`037_tool_run_progress.sql` 落链后，`agent-engine`/`workflow-engine`/`wsw-message`/`wsw-runtime`/`plugin-runtime` 至少 5 个 suite 的 `user_version` 断言失败，`registry-plane` 的内核基线快照另有一处过期。这意味着「CI 全绿」「P1 全部完成」「迁移幂等有证据」三条同时不成立，而修法是机械的——所以它危险不在于难修，而在于**它证明当前没有人跑全量回归**。
+3. **生产就绪的「演练类」证据整体缺位：容量、告警、密钥轮换撤销、异地灾备全是纸面**（D2/D3/R5/R8/R10）。现有性能证据只有 `assemble_ms=2.399` / `dispatch_ms=0.474` 的单机单次中位数且 `#[ignore]` 不进 CI；密钥轮换与撤销零实现；异地备份脚本需要人工给 `[OFFSITE_HOST:PATH]` 从未真跑。生产事故里最先要的三件事（容量墙、告警、能不能换密钥）都没有实测答案。
+
+## 6. ③ 本矩阵**没能验证**的项（诚实清单）
+
+数量：**9 类**（覆盖 §16 的 B2 一半、B3 一半、B4 全部、B6 一半、C4 全部、D3 一半，及 R2/R3/R4/R7/R9 的相关面）。
+
+1. **全部 PostgreSQL 侧用例**：`pg_isready` → `/run/postgresql:5432 - 没有响应`，`RP_TEST_PG_DSN` 未设置。涉及 `phase7_maintenance`（含跨 workspace 负向）、`knowledge_store_v2_pg`（6 passed 记录）、`ingestion_v2_pg`（5 passed 记录）、`reports_pg`、`run_manifest`、`report_generation_e2e`、`rip_pg_recovery_gate`。本机只有 psql 18.7 客户端，起不了服务。
+2. **全部 Podman / 容器隔离用例**：`podman --version` 直接报 `Failed to obtain podman configuration: set sticky bit on: chmod /run/user/1000/libpod: read-only file system`。涉及 `podman_host_budget`（8 例）、`podman_host_egress`（5 例）——R7 的「出站白名单真的挡住了」没有实测证据。
+3. **GitHub Actions 的 CI 结论**：无本地 runner，`ci.yml` 的 8 个 job 是否绿只能看远端；本机只能证「门禁脚本自身绿/红」，不能证「CI 通过」。C4 的「CI 全部门禁通过」因此判「部分」而非「通过」。
+4. **远程 Git revision 消费者**（C1）：离线 + 无网络，E8.3 的实验（干净 CARGO_HOME + 固定 revision）无法复现。
+5. **浏览器 / Playwright 视觉门**：`P10-4` 记 71 Playwright passed、axe 对比度清零，本次未复跑（需浏览器与前端依赖）。
+6. **`workers/python` 全量测试**：`P10-2/17-SELFCHECK` 记「rtis.py 自测 10 过 7 败」，本次未跑 Python worker 套件（需 venv 与依赖），该项状态因此只能是「文档记录、本次未复核」。
+7. **`cargo test --workspace` 的完整账**：本次是全量跑但输出经 grep 过滤且部分 suite 未逐个复现（§3 末列 3 例），因此「失败 suite 的确切总数」不是精确值，只有「至少 11 个 suite 有失败、其中 6 个已定位根因」。
+8. **跨机/异地恢复**：无第二台机器与 `[OFFSITE_HOST:PATH]`，R4/D3 的跨机面未验证。
+9. **长时间稳定性（soak）与并发阶梯**：无压测时长预算，R8 只有微基准。
+
+## 7. 下一动作（按优先级，全部机械可执行）
+
+1. **修链尾硬编码**：把 `crates/wsw-runtime/src/persist.rs:916` 的 `v != 36`、`lifecycle_full_path.rs:607` 的 `27`、`migration_replay.rs:148` / `cas_e2e.rs:138` 的 `36`、`migration_dev_copy_p7_3.rs:73` 的 `034` 全部改成「从 `migrations/` 目录推导最大编号」，再跑 `cargo test --offline --workspace --no-fail-fast`。
+2. **同步 `registry-plane` 内核基线快照**（`kernel_zero_touch.rs` 的 baseline），或按测试注释的要求在 PR 说明里写清内核改动理由。
+3. **复现并归因** `mcp-server --test run_tool_e2e` 的 `cancel_run_marks_cancel_requested_at_for_waiting_run`（`run_tool_e2e.rs:622`）。
+4. **修 fmt**：`cargo fmt --all`（11 处 use 排序），否则 CI rust job 必红。
+5. **把检查器实跑接进 CI**：`arch_three_way_check.py` / `arch_dep_check.py` / `arch_domain_coupling_check.py` / `f2_contract_check.py` / `file_size_audit.py` 目前只在 `python-workers` job 跑它们自己的单测，实跑缺失。
+6. **给 context 层补 workspace 隔离**（R3），这是唯一需要设计评审而不是机械修的缺口。

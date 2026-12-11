@@ -202,7 +202,7 @@ fn caller_multi_key_auth_e2e() {
     let main_db = dir.join("main.db");
     let admin = rp_admin_bin();
 
-    // 临时库全量迁移 001..027（判据 1 载体：链尾 027 = MA-2 caller 归属列与 caller_budget）。
+    // 临时库全量迁移（判据 1 载体：链尾取自 database::LATEST_MIGRATION_VERSION）。
     {
         let pool = database::Pool::open(database::PoolConfig::writable_file(&main_db))
             .expect("open temp db");
@@ -210,8 +210,8 @@ fn caller_multi_key_auth_e2e() {
             database::migrate(&pool, &repo_root().join("migrations")).expect("migrate temp db");
         assert_eq!(
             applied.last().map(|m| m.version),
-            Some(36),
-            "真实迁移链必须应用到当前链尾（027 MA-2 caller 归属列与 caller_budget 之后已随链演进至 036（035 registry entry、036 registry audit hooks；033 KSE source review history、034 knowledge_source_rights；032 为 Nuclei 模板知识类型））"
+            Some(database::LATEST_MIGRATION_VERSION),
+            "真实迁移链必须应用到当前链尾（database::LATEST_MIGRATION_VERSION，加迁移只改该常量）"
         );
     }
 
