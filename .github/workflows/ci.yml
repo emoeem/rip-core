@@ -372,6 +372,24 @@ jobs:
       - name: Run bounded benchmark
         run: python3 scripts/rip3_phase8_sqlite_compare.py --docs 1000 --chunks-per-doc 10 --workers 4 --queries 20 --output-dir /tmp/rip-quality-bench
 
+  remote-consumer:
+    name: 远程 Git 消费者（钉定 revision）
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@1.99.1
+
+      # E10 C1：消费者不碰本地 path 依赖，全部用 git + rev 钉定同一个提交，
+      # 全新 CARGO_HOME 解析一次，再用 --offline --locked 重放。
+      - name: 从 GitHub 拉取同一 revision 并离线重放
+        run: bash scripts/core_remote_git_consumer_smoke.sh "${GITHUB_SHA}" "https://github.com/${GITHUB_REPOSITORY}"
+
   web:
     name: Web 工作台（构建与 vitest）
     runs-on: ubuntu-latest

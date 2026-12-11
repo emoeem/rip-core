@@ -17,7 +17,7 @@
 | Python | 3.14.10（脚本一律 `python3 -I`，纯标准库） | `python3 --version` |
 | Node | v24.22.3（仅 `web/` 与 `workers/` 侧的既有资产需要） | `node --version` |
 | SQLite | 由 `rusqlite` 内嵌编译（系统库版本不参与） | `crates/database/src/lib.rs` |
-| CI | GitHub Actions，8 个 job 全部 `runs-on: ubuntu-latest` | `.github/workflows/ci.yml` |
+| CI | GitHub Actions，9 个 job 全部 `runs-on: ubuntu-latest`（新增 `remote-consumer`：远程 Git revision 消费者） | `.github/workflows/ci.yml` |
 
 **本机没有验证过**（因此不能声称支持）：
 
