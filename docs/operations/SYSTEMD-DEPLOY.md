@@ -138,3 +138,23 @@ journalctl -u rp-backup.service -n 20 --no-pager     # 看上一次结果
    外部 `logrotate`，目前无人负责，记在这里。
 4. **`MemoryMax=2G` 是防跑飞量级**，不是容量规划结论；容量结论看
    `docs/phase10/PERF-PERCENTILES.md` 与 `SOAK-EVIDENCE.md`。
+
+## 6. SLO 采样单元（R6）
+
+```bash
+sudo install -m 0644 containerfiles/systemd/rp-slo.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now rp-slo.timer
+systemctl list-timers rp-slo.timer          # 看 Next elapse / Last trigger
+journalctl -u rp-slo.service -n 30          # 看单次采样是否成功
+```
+
+落点：`/var/lib/rip/metrics/slo.prom`（Prometheus textfile 格式，node_exporter 的
+textfile collector 直接吃）。三条注意：
+
+1. **导出到 textfile 而不是 journal**：`rp-slo --format json` 只是给人看的一次性输出，
+   接监控必须走 `--format prometheus --out`，否则没人抓、`absent()` 也不会响。
+2. **失败要让它失败**：库路径不对/表不在时 `rp-slo` exit 1，systemd 记 failed；
+   不要为了看起来绿而加 `|| true`。
+3. **口径在 `docs/operations/SLO.md`**：target 是 PROVISIONAL，改阈值时同时改
+   `docs/phase10/METRICS-AND-ALERTS.md` 里的告警规则。

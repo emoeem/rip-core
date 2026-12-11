@@ -258,12 +258,12 @@ impl ContextSource for PluginSource {
         if keywords.is_empty() {
             return Ok(Vec::new());
         }
-        let entries =
-            self.approved_entries(&active_version, &keywords)
-                .map_err(|e| ContextBrokerError::Source {
-                    source: self.source_id.to_string(),
-                    reason: e.to_string(),
-                })?;
+        let entries = self
+            .approved_entries(&active_version, &keywords)
+            .map_err(|e| ContextBrokerError::Source {
+                source: self.source_id.to_string(),
+                reason: e.to_string(),
+            })?;
         let mut ranked = Vec::new();
         for (kind, key, title, description, body, sha, version, url) in entries {
             let snippet: String = body.chars().take(SUMMARY_SNIPPET_CHARS).collect();
@@ -672,14 +672,54 @@ mod tests {
         .unwrap_or_else(|e| panic!("plugin insert: {e}"));
 
         let long_body: String = format!("{} TAILONLYTOKEN", "x".repeat(400));
-        insert_entry(&pool, "sup", "poc", "CVE-2024-1111", "Apache Struts RCE", &long_body, "APPROVED");
-        insert_entry(&pool, "sup", "poc", "cve-2024-2222", "UPPERCASE Apache Struts", "body", "APPROVED");
-        insert_entry(&pool, "sup", "poc", "poc_apache_struts_demo", "demo", "body", "APPROVED");
-        insert_entry(&pool, "sup", "document_markdown", "unrelated", "nothing here", "nothing", "APPROVED");
+        insert_entry(
+            &pool,
+            "sup",
+            "poc",
+            "CVE-2024-1111",
+            "Apache Struts RCE",
+            &long_body,
+            "APPROVED",
+        );
+        insert_entry(
+            &pool,
+            "sup",
+            "poc",
+            "cve-2024-2222",
+            "UPPERCASE Apache Struts",
+            "body",
+            "APPROVED",
+        );
+        insert_entry(
+            &pool,
+            "sup",
+            "poc",
+            "poc_apache_struts_demo",
+            "demo",
+            "body",
+            "APPROVED",
+        );
+        insert_entry(
+            &pool,
+            "sup",
+            "document_markdown",
+            "unrelated",
+            "nothing here",
+            "nothing",
+            "APPROVED",
+        );
         // 关键词**只**在正文第 200 字符之后出现：不该命中（打分只看前 200 字符，
         // 预筛用 substr(body,1,200) 也是同一窗口，两者必须一致）。
         let tail_only = format!("{} Apache Struts", "y".repeat(400));
-        insert_entry(&pool, "sup", "document_markdown", "tail-only", "head", &tail_only, "APPROVED");
+        insert_entry(
+            &pool,
+            "sup",
+            "document_markdown",
+            "tail-only",
+            "head",
+            &tail_only,
+            "APPROVED",
+        );
 
         let src = PluginSource::new(pool.clone(), "sup");
         let q = query("Apache Struts RCE");
@@ -692,19 +732,19 @@ mod tests {
             .collect();
 
         let all: Vec<(String, String, String, String)> = pool
-            .with_conn(|c| -> rusqlite::Result<Vec<(String, String, String, String)>> {
-                let mut stmt = c.prepare(
-                    "SELECT item_key, title, ifnull(description,''), substr(body,1,200)
+            .with_conn(
+                |c| -> rusqlite::Result<Vec<(String, String, String, String)>> {
+                    let mut stmt = c.prepare(
+                        "SELECT item_key, title, ifnull(description,''), substr(body,1,200)
                      FROM knowledge_source_entry
                      WHERE plugin_id='sup' AND plugin_version='0.1.0' AND review_status='APPROVED'",
-                )?;
-                let rows = stmt
-                    .query_map([], |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                    })?
-                    .collect::<Result<Vec<_>, rusqlite::Error>>()?;
-                Ok(rows)
-            })
+                    )?;
+                    let rows = stmt
+                        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                        .collect::<Result<Vec<_>, rusqlite::Error>>()?;
+                    Ok(rows)
+                },
+            )
             .unwrap();
 
         let mut scored_positive = 0;
@@ -722,7 +762,15 @@ mod tests {
         // 上面那组如果查询词恰好都被每条命中，OR/AND 的差别显不出来（负控实测过）。
         // 这里造一个三词查询，其中一条**只命中两个词**——按 relevance_score 的
         // 「至少两个独立锚点」规则它是正命中，所以任何"需要全部词"的预筛都会漏掉它。
-        insert_entry(&pool, "sup", "poc", "two-of-three", "zzalpha zzbeta", "body", "APPROVED");
+        insert_entry(
+            &pool,
+            "sup",
+            "poc",
+            "two-of-three",
+            "zzalpha zzbeta",
+            "body",
+            "APPROVED",
+        );
         let q2 = query("zzalpha zzbeta zzgamma");
         let terms2 = crate::score::relevance_terms(&q2.text_normalized);
         let pre2: Vec<String> = src
@@ -741,7 +789,10 @@ mod tests {
                 )
             })
             .unwrap();
-        let hay_two = format!("{} {} {} {}", hits_two.0, hits_two.1, hits_two.2, hits_two.3);
+        let hay_two = format!(
+            "{} {} {} {}",
+            hits_two.0, hits_two.1, hits_two.2, hits_two.3
+        );
         assert!(
             crate::score::relevance_score(&q2.text_normalized, &hay_two) > 0,
             "夹具本身要正命中，否则第二组没有判别力"
@@ -752,15 +803,15 @@ mod tests {
         );
 
         // 判据自身要有判别力：至少真有条目被打分命中，否则这条用例是真空绿。
-        assert!(scored_positive >= 3, "打分命中数={scored_positive}，用例没有覆盖到场景");
+        assert!(
+            scored_positive >= 3,
+            "打分命中数={scored_positive}，用例没有覆盖到场景"
+        );
         // 200 字符之后的词不能把条目救回来（预筛与打分必须同窗口）。
         let positive_keys: Vec<&String> = all
             .iter()
             .filter(|(k, t, d, b)| {
-                crate::score::relevance_score(
-                    &q.text_normalized,
-                    &format!("{k} {t} {d} {b}"),
-                ) > 0
+                crate::score::relevance_score(&q.text_normalized, &format!("{k} {t} {d} {b}")) > 0
             })
             .map(|(k, _, _, _)| k)
             .collect();

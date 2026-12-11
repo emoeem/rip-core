@@ -1,0 +1,66 @@
+[Unit]
+# SLO 采样（E10 R6）：每 5 分钟把 tool_run 的窗口统计写成 Prometheus textfile。
+# 为什么是 oneshot 而不是长驻 /metrics：当前没有长驻对外服务面，硬造一个端点等于
+# 造一条没人抓的假链路；textfile 今天就能接 node_exporter，且不改变运行形态。
+# 口径见 docs/operations/SLO.md，判据本体在 crates/observability/src/slo.rs。
+Description=RIP core SLO 采样（tool_run → rip_slo_* textfile）
+Documentation=file:///srv/rip-core/docs/operations/SLO.md
+After=local-fs.target
+RequiresMountsFor=/var/lib/rip
+
+[Service]
+Type=oneshot
+User=rip
+Group=rip
+WorkingDirectory=/srv/rip-core
+EnvironmentFile=-/etc/rip/rip.env
+
+# 目录约定（与 rp-server.service 的 StateDirectory 同源）：
+#   /var/lib/rip/backup/  归档落地
+#   latest.tar            最近一次归档（固定名，方便恢复脚本直接取）
+# 先写临时名再 mv：中途失败不会留下一个"看起来是备份"的半截 tar。
+ExecStart=/usr/local/bin/rp-slo \
+    --db /var/lib/rip/platform.db \
+    --window-secs 900 \
+    --stuck-after-secs 600 \
+    --format prometheus \
+    --out /var/lib/rip/metrics/slo.prom
+
+# 失败必须响：oneshot 失败会被 systemd 记 failed；同时 rp-slo 自己也不吞错——
+# 库不存在/表不在会 exit 1，而不是输出一份全 0 的报告（那会让 absent() 失效）。
+TimeoutStartSec=2min
+
+# 与 rp-server 同一套硬化面：备份进程只需要读一个库、写一个目录。
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+ReadWritePaths=/var/lib/rip
+UMask=0077
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=256M
+TasksMax=32
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+[Install]
+WantedBy=timers.target

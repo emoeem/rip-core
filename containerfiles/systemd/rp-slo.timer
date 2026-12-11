@@ -1,0 +1,18 @@
+[Unit]
+# SLO 采样节拍（E10 R6）：曲线密度由这个文件决定。
+# 5 分钟一跑 → 告警的 `for: 15m` 至少能对到 3 个点；再密只是多写盘，没有信息增量。
+# 要改采样密度只改 OnCalendar，不要在文档里另写一个数字。
+Description=RIP core SLO 采样节拍（每 5 分钟）
+Documentation=file:///srv/rip-core/docs/operations/SLO.md
+
+[Timer]
+# 整 5 分对齐（:00 :05 :10 …），运维看 textfile 的 mtime 能直接判断"上一次是什么时候"。
+OnCalendar=*-*-* *:00,05,10,15,20,25,30,35,40,45,50,55:00
+# 与备份同一条理由：停机错过的节拍要补一次，否则曲线断口会被误读成"那段时间没问题"。
+Persistent=yes
+RandomizedDelaySec=20s
+AccuracySec=1s
+Unit=rp-slo.service
+
+[Install]
+WantedBy=timers.target

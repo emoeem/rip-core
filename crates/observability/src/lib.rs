@@ -22,10 +22,12 @@
 pub mod ledger;
 pub mod markdown;
 pub mod render;
+pub mod slo;
 
 pub use ledger::{LedgerSnapshot, PerfRun};
 pub use markdown::{Percentiles, SoakSnapshot};
 pub use render::{render_textfile, Sample};
+pub use slo::{compute as compute_slo, RunFact, SloReport};
 
 /// 已发布的不回归门（见 `docs/phase10/METRICS-AND-ALERTS.md` §2：
 /// `assemble_ms` 2.399 × 1.2、`dispatch_ms` 0.474 × 1.2）。

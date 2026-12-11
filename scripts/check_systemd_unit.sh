@@ -20,6 +20,8 @@ cd "${REPO}"
 UNIT="containerfiles/systemd/rp-server.service"
 BACKUP_UNIT="containerfiles/systemd/rp-backup.service"
 BACKUP_TIMER="containerfiles/systemd/rp-backup.timer"
+SLO_UNIT="containerfiles/systemd/rp-slo.service"
+SLO_TIMER="containerfiles/systemd/rp-slo.timer"
 PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); echo "[PASS] $1"; else FAIL=$((FAIL+1)); echo "[FAIL] $1 (期望=$2 实际=$3)"; fi; }
 ck_has() { if grep -qE "^$2=" "$UNIT"; then PASS=$((PASS+1)); echo "[PASS] $1"; else FAIL=$((FAIL+1)); echo "[FAIL] $1 (缺 $2=)"; fi; }
@@ -145,6 +147,50 @@ if [[ -f "${BACKUP_UNIT}" && -f "${BACKUP_TIMER}" ]]; then
   done
   # 保留策略必须在备份链里（否则 timer 会把盘写满）
   if grep -q 'reten-archive' "${BACKUP_UNIT}"; then PASS=$((PASS+1)); echo "[PASS] 备份链含保留策略（reten-archive）"; else FAIL=$((FAIL+1)); echo "[FAIL] 备份链含保留策略（reten-archive）"; fi
+fi
+
+echo "== 7. SLO 采样单元（R6：错误率/QPS/积压/尾延迟的曲线来源）"
+for f in "${SLO_UNIT}" "${SLO_TIMER}"; do
+  [[ -f "$f" ]] || { FAIL=$((FAIL+1)); echo "[FAIL] 缺少 $f"; }
+done
+if [[ -f "${SLO_UNIT}" && -f "${SLO_TIMER}" ]]; then
+  TMPC="$(mktemp -d /tmp/rp-slo.XXXX)"
+  mkdir -p "${TMPC}/srv/rip-core" "${TMPC}/var/lib/rip"
+  # ExecStart 的可执行文件用桩替代：否则 verify 只会在"本机没装 rp-slo"上红，
+  # 那测的是安装状态而不是单元语法（rp-admin 同理，但本机恰好有）。
+  mkdir -p "${TMPC}/bin"
+  printf '#!/bin/sh\nexit 0\n' > "${TMPC}/bin/rp-slo"
+  chmod +x "${TMPC}/bin/rp-slo"
+  sed -e "s#/srv/rip-core#${TMPC}/srv/rip-core#g" -e "s#/var/lib/rip#${TMPC}/var/lib/rip#g" \
+      -e "s#/usr/local/bin/rp-slo#${TMPC}/bin/rp-slo#g" \
+      "${SLO_UNIT}" > "${TMPC}/rp-slo.service"
+  sed -e "s#/srv/rip-core#${TMPC}/srv/rip-core#g" "${SLO_TIMER}" > "${TMPC}/rp-slo.timer"
+  if systemd-analyze verify "${TMPC}/rp-slo.service" "${TMPC}/rp-slo.timer" >/dev/null 2>&1; then
+    ck "SLO 单元 verify 通过" "0" "0"
+  else
+    ck "SLO 单元 verify 通过" "0" "1"
+  fi
+  rm -rf "${TMPC}"
+
+  CKC_CAL="$(grep -E '^OnCalendar=' "${SLO_TIMER}" | head -1 | cut -d= -f2-)"
+  if [[ -n "${CKC_CAL}" ]] && systemd-analyze calendar "${CKC_CAL}" >/dev/null 2>&1; then
+    ck "SLO OnCalendar 可解析" "ok" "ok"
+  else
+    ck "SLO OnCalendar 可解析" "ok" "bad(${CKC_CAL})"
+  fi
+  ck_is_file "timer 指向 SLO 服务" "${SLO_TIMER}" "Unit" "rp-slo.service"
+  ck_is_file "SLO Persistent=yes（停机补跑）" "${SLO_TIMER}" "Persistent" "yes"
+  # 必须走 textfile（不是"打印到 journal 就算")——没人抓的指标等于没有
+  if grep -q -- '--format prometheus' "${SLO_UNIT}" && grep -q -- '--out ' "${SLO_UNIT}"; then
+    PASS=$((PASS+1)); echo "[PASS] 导出为 textfile（--format prometheus + --out）"
+  else
+    FAIL=$((FAIL+1)); echo "[FAIL] 导出为 textfile（--format prometheus + --out）"
+  fi
+  for f in "${SLO_UNIT}" "${SLO_TIMER}"; do
+    ck_not "($(basename "$f")) 不以 root 运行" "^User=root$"
+    ck_not "($(basename "$f")) 无 capability" "AmbientCapabilities=CAP_"
+    ck_not "($(basename "$f")) 不含明文令牌" "(TOKEN|PASSWORD|SECRET)="
+  done
 fi
 
 echo "== 汇总: PASS=${PASS} FAIL=${FAIL}"

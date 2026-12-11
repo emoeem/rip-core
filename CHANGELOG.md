@@ -30,6 +30,8 @@
   - `observability`（bin `rp-metrics`）：把 perf 账本 / `PERF-PERCENTILES.md` /
     `SOAK-EVIDENCE.md` 渲染成 Prometheus textfile（14 条样本 + `rip_perf_regression`
     判据），写文件走 `.tmp`+rename；`METRICS-AND-ALERTS.md` §5 给 cron 与 4 条规则。
+  - R6 服务侧 SLI：`crates/observability/src/slo.rs` + `rp-slo`（错误率/QPS/积压/p95，
+    口径 9 条单测守着）+ `rp-slo.{service,timer}` + `docs/operations/SLO.md`。
   - C2 真解包实测：`scripts/check_crate_standalone.sh`（包+锁+vendor，4/4 PASS；
     负控抽掉包内 schema 会红），已接 CI。
   - R8 分相位 profile + 热点修复：新增 `crates/context-broker/src/profile.rs` 与

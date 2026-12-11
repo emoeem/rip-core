@@ -129,7 +129,10 @@ pub fn enabled() -> bool {
 
 /// 累加一次阶段耗时。未开启时调用方应先用 [`enabled`] 短路。
 pub fn record(phase: Phase, elapsed: Duration) {
-    NANOS[phase.index()].fetch_add(elapsed.as_nanos().min(u64::MAX as u128) as u64, Ordering::Relaxed);
+    NANOS[phase.index()].fetch_add(
+        elapsed.as_nanos().min(u64::MAX as u128) as u64,
+        Ordering::Relaxed,
+    );
 }
 
 /// 清零全部累加器（跑一次 load 之前调，得到的就是这一次的分布）。
@@ -171,7 +174,11 @@ pub fn snapshot() -> Vec<PhaseSample> {
 
 /// 各相位累计耗时（毫秒）之和——用来对照 `load` 报的墙钟，看"没被计到的部分"有多大。
 pub fn total_ms() -> u64 {
-    Phase::ALL.iter().map(|p| NANOS[p.index()].load(Ordering::Relaxed)).sum::<u64>() / 1_000_000
+    Phase::ALL
+        .iter()
+        .map(|p| NANOS[p.index()].load(Ordering::Relaxed))
+        .sum::<u64>()
+        / 1_000_000
 }
 
 #[cfg(test)]
@@ -184,7 +191,15 @@ mod tests {
         let names: Vec<&str> = Phase::ALL.iter().map(|p| p.name()).collect();
         assert_eq!(
             names,
-            vec!["classify", "alloc", "candidates", "score", "sort", "install", "persist"]
+            vec![
+                "classify",
+                "alloc",
+                "candidates",
+                "score",
+                "sort",
+                "install",
+                "persist"
+            ]
         );
     }
 

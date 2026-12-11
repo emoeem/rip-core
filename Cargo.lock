@@ -2278,6 +2278,8 @@ dependencies = [
 name = "observability"
 version = "0.2.0"
 dependencies = [
+ "chrono",
+ "rusqlite",
  "serde_json",
 ]
 

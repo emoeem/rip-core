@@ -23,24 +23,43 @@
 | 折叠收益为负 | `saved_tokens ≤ 0` 或 `repay_tokens / saved_tokens ≥ 1`（回本 ≥ 1 轮）→ 该折叠应被拒 | `crates/context-broker/src/fold.rs` 的 `compress` 已经硬拒这两类；报表侧 `rp-context-econ` 的 `breakeven_turns` 用来发现"合起来仍然亏"的账本 |
 | 折叠后仍在膨胀 | `net_saved < 0`（还原成本超过省下的）→ 说明还原过频，该会话不该折 | `EconReport::net_saved` |
 
-## 3. 未测量的指标（不能设阈值）
+## 3. 服务侧指标：错误率 / QPS / 积压 / p95（有新来源）
 
-以下都在矩阵里被点过，但本机**没有任何观测值**，所以这里只列名字，不编数字：
+2026-12-11 起这几项不再是"没有来源"。`rp-slo`（`crates/observability/src/bin/rp-slo.rs`）
+从 `tool_run` 的 `status` / `created_at` / `duration_ms` 直接算出来：
 
-- 请求错误率 / 5xx 比例（无对外服务面实测）；
-- 工具派发失败率（`tool_execution` 表在 Phase 4 恒空）；
-- 队列积压深度、run 超时率（`wsw-runtime` 的 14 例需 Podman，本机不可跑）；
-- 数据库连接池等待时长（单机 SQLite，无池化压力数据）；
-- 检索 QPS 与 p99（`search-engine` 只有正确性用例，无压测）；
-- 磁盘增长速率（`scripts/disk_gc.sh` 存在但未做长期采样）。
+| 指标 | 样本名 | 口径 |
+| --- | --- | --- |
+| 错误率 | `rip_slo_error_rate` | `(FAILED+TIMED_OUT) / 终态数`；`CANCELLED` 不算故障 |
+| QPS | `rip_slo_qps` | 窗口内终态数 / 窗口秒数 |
+| 在办量 | `rip_slo_backlog_running` | 非终态总行数（**不受窗口约束**） |
+| 卡住量 | `rip_slo_backlog_stuck` | 非终态且 `created_at` 早于 `now - stuck_after_secs` |
+| 尾延迟 | `rip_slo_p95_ms` | 终态行 `duration_ms` 的 nearest-rank p95 |
+| 解析失败 | `rip_slo_unparsable` | `created_at` 解析不了而被跳过的行数（说出来，不静默丢） |
+
+两条写死的纪律（`slo.rs` 头注释同样写着）：
+
+1. **没有终态样本时不发 `rip_slo_error_rate`**——0% 与"一条都没跑过"是两件事，后者
+   应该由 `absent()` 报警，编出来的 0 会让"一切正常"的假象进监控。
+2. **积压不受窗口约束**——一个在 1 小时窗口里已经卡了 2 小时的任务必须报出来；
+   这是"当前状态"而不是"窗口内统计"，两者混用会把长尾卡死藏进窗口外。
+
+实测（夹具 21 行：18 成功 / 1 失败 / 1 取消 / 1 在跑 / 1 两小时前入队未走）：
+`error_rate 0.05`、`total 20`、`backlog_running 2`、`backlog_stuck 1`、`p95_ms 117`。
+负控：库路径不存在 → exit 1 且 stderr 说明原因（**不返回一份"全 0 的报告"**）。
+
+仍然没有来源的（不编阈值）：数据库连接池等待（单机 SQLite 无池压力数据）、
+检索 QPS/p99（`search-engine` 只有正确性用例）、`wsw-runtime` 的 Podman 14 例。
 
 ## 4. 怎么把这张表变实
 
-1. 把 `bench_assemble_latency` / `bench_dispatch_latency` 从 `#[ignore]` 提升为
-   **夜间任务**（不是每个 PR 都跑；`repeat=5` 取中位，落 `perf-baseline/log.jsonl`）。
-2. `rp-context-econ --json` 的输出进同一份日志，让 `breakeven_turns` / `net_saved`
-   有历史曲线——没有曲线的阈值等于没有阈值。
-3. 错误率这类指标必须先有对外服务面；当前没有，就不要在文档里假装有 SLO。
+1. `bench_assemble_latency` / `bench_dispatch_latency` 仍是 `#[ignore]`——不是每 PR 跑，
+   夜间 `scripts/perf_percentiles.sh` 出曲线，落 `docs/phase10/perf-baseline/log.jsonl`。
+2. `rp-slo` 定时跑（`containerfiles/systemd/rp-slo.timer`，每 5 分钟）把
+   `rip_slo_*` 写进同一 textfile 目录；**没装 timer 就等于没这条曲线**，文档不能替它
+   作证（与备份那条同理）。
+3. 目标值（SLO）写在 `docs/operations/SLO.md`，且明确标 **PROVISIONAL**：本机没有
+   足够长的历史来证明这些目标合理，签字前它们只是意图，不是承诺。
 
 ## 5. 导出：这些数字怎么进监控栈（E10 R6）
 
@@ -97,6 +116,30 @@ groups:
         for: 10m
         labels: { severity: critical }
         annotations: { summary: "rp-metrics --check 判定有指标越门，去看同目录导出日志" }
+      - alert: RipSloErrorRateHigh
+        # 目标 0.5%（见 docs/operations/SLO.md，PROVISIONAL）——这里只把阈值抄过去，
+        # 判据本体在 rp-slo；改目标时两处一起改。
+        expr: rip_slo_error_rate > 0.005
+        for: 15m
+        labels: { severity: warning }
+        annotations: { summary: "tool_run 失败率超 0.5%（窗口内终态为分母，不含取消）" }
+      - alert: RipSloBacklogStuck
+        # 卡住的积压不看窗口，所以这条不需要 for 太长——它本身就是"已经卡很久"。
+        expr: rip_slo_backlog_stuck > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "有非终态 run 超过 stuck_after_secs 未进终态" }
+      - alert: RipSloLatencyP95High
+        expr: rip_slo_p95_ms > 2400
+        for: 15m
+        labels: { severity: warning }
+        annotations: { summary: "终态 run 的 p95 耗时超 2.4s（与 assemble 门同一量级）" }
+      - alert: RipSloStale
+        # 与 rip_perf 同理：样本消失比数值不对更常见。
+        expr: absent(rip_slo_qps)
+        for: 30m
+        labels: { severity: warning }
+        annotations: { summary: "rp-slo 没在跑（timer 没装或导出失败）" }
       - alert: RipMetricsStale
         # 样本消失 = 导出没跑（比「值不对」更常见），absent 必须单独告警
         expr: absent(rip_perf_regression)
@@ -105,7 +148,7 @@ groups:
         annotations: { summary: "rip.prom 没更新或导出失败" }
 ```
 
-**这张表仍然不能说的事**：`rip_perf_*` 是「最近一次本地计量的结果」，不是持续
-观测——两个基准仍是 `#[ignore]`，不进每 PR 的 CI。要让曲线连续，得先按 §4 第 1 条
-把它们提升为夜间任务。错误率/队列积压/QPS 这几类依旧没有来源（§3），所以这里
-没有、也不该有对应的告警规则。
+**这张表仍然不能说的事**：`rip_perf_*` 是「最近一次本地计量的结果」，不是持续观测
+（两个基准仍是 `#[ignore]`）。`rip_slo_*` 是**真的窗口统计**，但窗口只在 timer 装好
+之后才有连续性。磁盘增长仍靠 node_exporter 的 `node_filesystem_avail_bytes`，本仓库
+不做长期采样。
