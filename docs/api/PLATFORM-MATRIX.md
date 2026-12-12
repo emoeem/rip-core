@@ -1,6 +1,6 @@
 # 平台矩阵（A3）
 
-- 扫描范围：40 个 crate / 580 个源文件（`crates/*/src/**/*.rs` + `crates/*/tests/**/*.rs`）
+- 扫描范围：40 个 crate / 593 个源文件（`crates/*/src/**/*.rs` + `crates/*/tests/**/*.rs`）
 - 命中平台条件分支的 crate：8 个
 - 生成器：`cargo run -p api-inventory --bin rp-api -- platform --markdown <path>`
 
