@@ -311,9 +311,13 @@ pub fn render_markdown(report: &PlatformReport) -> String {
     let mut lines = vec![
         "# 平台矩阵（A3）".to_string(),
         String::new(),
+        // 只写 crate 数：增删 crate 是该红的架构事件，而「源文件数」会被任何
+        // 普通编辑（加一个测试文件、拆一个模块）改动——CI 用 diff 守这份文档，
+        // 把易变计数写进去等于让每次正常提交都触发「重跑生成器」，门禁退化成
+        // 噪声（与下方「不写行号」同一条理由）。源文件数在 `--json` 里取。
         format!(
-            "- 扫描范围：{} 个 crate / {} 个源文件（`crates/*/src/**/*.rs` + `crates/*/tests/**/*.rs`）",
-            report.scanned_crates, report.scanned_files
+            "- 扫描范围：{} 个 crate（`crates/*/src/**/*.rs` + `crates/*/tests/**/*.rs`；源文件计数见 `--json`）",
+            report.scanned_crates
         ),
         format!("- 命中平台条件分支的 crate：{} 个", report.matrix.len()),
         "- 生成器：`cargo run -p api-inventory --bin rp-api -- platform --markdown <path>`"
