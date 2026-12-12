@@ -25,3 +25,5 @@ serde_json = { workspace = true }
 # ToolRunStatus 终态断言。
 database = { workspace = true }
 domain = { workspace = true }
+# B5 端到端：解析出口 → report-engine 收口层（同层 L2；dev 边，不进发布面）
+report-engine = { path = "../report-engine" }
