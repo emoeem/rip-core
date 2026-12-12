@@ -157,3 +157,43 @@ impl KnowledgeSourceParser for ParserRegistry {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// RTIS 三类（poc / skill_md / method_case）的采集边界
+// ---------------------------------------------------------------------------
+//
+// 为什么要有它：`KnowledgeSourceParser` 只管扩展四类（按 kind 从包目录解析文本），
+// RTIS 三类的入口是另一回事——它们从 `knowledge.db` 的**专有表结构**里读条目
+// （`poc` / `skills` / `method_cases` 的列族由 RTIS 快照决定），所以那一路的
+// 「怎么把包变成一个条目流」被硬编码在 `source_collection::collect_items` 里。
+// 结果就是：换一种 RTIS 快照布局（比如换成 ndjson 导出）必须改 orchestrator。
+//
+// `KnowledgeSourceCollector` 把这一步变成可注入边界，默认实现（
+// [`BuiltinKnowledgeSourceCollector`]）逐行保持原有行为。约束与 parser port 同款：
+// 采集器只能决定「从包目录里读出哪些条目」，manifest 权限、parser 键白名单、
+// license 策略、max_entries 截断与持久化仍在编排面。
+
+/// 一个已校验的内容种类声明，交给采集器读出条目。
+pub trait KnowledgeSourceCollector: Send + Sync {
+    /// 采集声明的 RTIS 三类条目。`declared_kinds` 只含
+    /// [`super::RTIS_CONTENT_KINDS`] 里的值，编排面已做完白名单校验。
+    fn collect(
+        &self,
+        declared_kinds: &[String],
+        package_dir: &Path,
+    ) -> Result<Vec<super::CorpusItem>, RuntimeError>;
+}
+
+/// 默认采集器：与 [`super::collect_source_items`] 逐行等价。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BuiltinKnowledgeSourceCollector;
+
+impl KnowledgeSourceCollector for BuiltinKnowledgeSourceCollector {
+    fn collect(
+        &self,
+        declared_kinds: &[String],
+        package_dir: &Path,
+    ) -> Result<Vec<super::CorpusItem>, RuntimeError> {
+        super::collect_source_items(declared_kinds, package_dir)
+    }
+}

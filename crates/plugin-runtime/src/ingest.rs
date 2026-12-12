@@ -332,9 +332,38 @@ pub fn ingest_knowledge_source_with_adapters(
     package_dir: &Path,
     opts: &IngestOptions,
 ) -> Result<IngestReport, RuntimeError> {
+    let collector = BuiltinKnowledgeSourceCollector;
+    ingest_knowledge_source_with_full_adapters(
+        store,
+        parser,
+        &collector,
+        manifest,
+        package_dir,
+        opts,
+    )
+}
+
+/// Ingest through caller-owned parser **and** collector adapters.
+///
+/// `collector` owns the RTIS three-kind read path (poc / skill_md / method_case,
+/// which reads RTIS snapshot tables out of `knowledge.db`); `parser` owns the
+/// extended four kinds. Splitting them is what makes the RTIS layout replaceable
+/// without touching the orchestrator. Constraints owned by the orchestrator —
+/// manifest permissions, parser-key allowlist, license policy, `max_entries`
+/// truncation, kind consistency and persistence — are unchanged and cannot be
+/// bypassed by either adapter.
+pub fn ingest_knowledge_source_with_full_adapters(
+    store: &dyn KnowledgeSourceStore,
+    parser: &dyn KnowledgeSourceParser,
+    collector: &dyn KnowledgeSourceCollector,
+    manifest: &Value,
+    package_dir: &Path,
+    opts: &IngestOptions,
+) -> Result<IngestReport, RuntimeError> {
     ingest_knowledge_source_with_store_and_template_root(
         store,
         parser,
+        collector,
         manifest,
         package_dir,
         opts,
@@ -352,9 +381,11 @@ fn ingest_knowledge_source_with_template_root(
 ) -> Result<IngestReport, RuntimeError> {
     let store = SqliteKnowledgeSourceStore::new(pool);
     let parser = BuiltinKnowledgeSourceParser;
+    let collector = BuiltinKnowledgeSourceCollector;
     ingest_knowledge_source_with_store_and_template_root(
         &store,
         &parser,
+        &collector,
         manifest,
         package_dir,
         opts,
@@ -362,9 +393,11 @@ fn ingest_knowledge_source_with_template_root(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ingest_knowledge_source_with_store_and_template_root(
     store: &dyn KnowledgeSourceStore,
     parser: &dyn KnowledgeSourceParser,
+    collector: &dyn KnowledgeSourceCollector,
     manifest: &Value,
     package_dir: &Path,
     opts: &IngestOptions,
@@ -440,7 +473,7 @@ fn ingest_knowledge_source_with_store_and_template_root(
         .filter(|k| RTIS_CONTENT_KINDS.contains(&k.as_str()))
         .cloned()
         .collect();
-    let rtis_items = collect_source_items(&rtis_declared, package_dir)?;
+    let rtis_items = collector.collect(&rtis_declared, package_dir)?;
 
     // 扩展四类：per-kind parser 注册表（写 knowledge_source_entry）。
     let extended_declared: Vec<String> = declared_kinds
@@ -703,7 +736,8 @@ mod markdown;
 mod nuclei;
 mod parser_port;
 pub use parser_port::{
-    BuiltinKnowledgeSourceParser, KindParserFn, KnowledgeSourceParser, ParserRegistry,
+    BuiltinKnowledgeSourceCollector, BuiltinKnowledgeSourceParser, KindParserFn,
+    KnowledgeSourceCollector, KnowledgeSourceParser, ParserRegistry,
 };
 mod parsers;
 mod source_collection;

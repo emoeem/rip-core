@@ -51,11 +51,12 @@ pub use health::{
 };
 pub use ingest::{
     ingest_knowledge_source, ingest_knowledge_source_with_adapters,
-    ingest_knowledge_source_with_opts, ingest_knowledge_source_with_store,
-    report_json as ingest_report_json, BuiltinKnowledgeSourceParser, IngestBatch, IngestOptions,
-    IngestReport, IngestWriteReport, KnowledgeSourceParser, KnowledgeSourceStore, ParserRegistry,
-    StixDecodedBundle, CONTENT_KINDS, EXTENDED_CONTENT_KINDS, INGEST_PERMISSION_REQUIRED,
-    RTIS_CONTENT_KINDS,
+    ingest_knowledge_source_with_full_adapters, ingest_knowledge_source_with_opts,
+    ingest_knowledge_source_with_store, report_json as ingest_report_json,
+    BuiltinKnowledgeSourceCollector, BuiltinKnowledgeSourceParser, CorpusItem, IngestBatch,
+    IngestOptions, IngestReport, IngestWriteReport, KnowledgeSourceCollector,
+    KnowledgeSourceParser, KnowledgeSourceStore, ParserRegistry, StixDecodedBundle, CONTENT_KINDS,
+    EXTENDED_CONTENT_KINDS, INGEST_PERMISSION_REQUIRED, RTIS_CONTENT_KINDS,
 };
 pub use paths::{
     LayoutReport, PathsError, PluginPaths, ResolveOptions, CONFIG_KEY_DATA_DIR,
