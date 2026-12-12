@@ -69,6 +69,17 @@ OWNERS = {
     # Knowledge Store（L1）
     "knowledge_cards": ("Knowledge Store", {"crates/intel-db/src/card_repo.rs"}),
     "knowledge_review_log": ("Knowledge Store", {"crates/intel-db/src/card_repo.rs"}),
+    # Knowledge Store 的第二个实现（knowledge-store-v2.md 声明）：SQLite 侧
+    # knowledge_card_v2 / _review_log。与 PG 的 knowledge_cards 是同一逻辑实体
+    # 的两种落地（列名与 CHECK 词表逐字对齐），归属同一个 L1 模块，不算分裂。
+    "knowledge_card_v2": (
+        "Knowledge Store",
+        {"crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs"},
+    ),
+    "knowledge_card_v2_review_log": (
+        "Knowledge Store",
+        {"crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs"},
+    ),
     # Ingestion（L1）
     "knowledge_card_vectors": ("Ingestion", {"crates/intel-db/src/embed_worker.rs"}),
     "knowledge_ingestions": ("Ingestion", {"crates/intel-db/src/ingestion.rs"}),

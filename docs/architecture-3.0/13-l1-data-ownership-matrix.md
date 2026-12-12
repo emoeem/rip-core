@@ -36,6 +36,8 @@ Last verified: 2026-12-10，当前工作树 HEAD `d91558927a45b808f1cc8844128b09
 |---|---|---|---|
 | `knowledge_card_vectors` | PG | Ingestion | `crates/intel-db/src/embed_worker.rs:506` embed_cards() |
 | `knowledge_cards` | PG | Knowledge Store | `crates/intel-db/src/card_repo.rs:250` add_relation()；<br>`crates/intel-db/src/card_repo.rs:141` create_card_tx()；<br>`crates/intel-db/src/card_repo.rs:544` decide_tx()；<br>`crates/intel-db/src/card_repo.rs:661` score_card() |
+| `knowledge_card_v2` | SQLite | Knowledge Store | `crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs:330` create()；<br>`crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs:433` update()；<br>`crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs:541` deprecate() |
+| `knowledge_card_v2_review_log` | SQLite | Knowledge Store | `crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs:552` deprecate() |
 | `knowledge_document_fetch` | SQLite | 非 L1 · L2 抓取面 | `crates/tool-engine/src/document_fetch.rs:851` record_fetch() |
 | `knowledge_entity_refs` | PG | Entity & Relation | `crates/intel-db/src/knowledge_graph.rs:1279` project_stix_relationship_candidates()；<br>`crates/intel-db/src/knowledge_graph.rs:325` register_entity_ref_tx() |
 | `knowledge_entity_source_assessments` | PG | Entity & Relation | `crates/intel-db/src/batch_review.rs:927` apply_batch() ⚠；<br>`crates/intel-db/src/batch_review.rs:647` undo() ⚠；<br>`crates/intel-db/src/knowledge_graph.rs:1301` project_stix_relationship_candidates()；<br>`crates/intel-db/src/knowledge_graph.rs:381` register_entity_ref_tx()；<br>`crates/intel-db/src/knowledge_graph.rs:758` review_entity_source() |

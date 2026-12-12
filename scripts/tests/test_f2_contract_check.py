@@ -43,6 +43,44 @@ class F2OwnershipRegression(unittest.TestCase):
             self.assertEqual(f2.check_matrix(), 0)
         self.assertIn("9 处已登记违规未扩散", output.getvalue())
 
+    def test_v2_sqlite_store_tables_are_declared_and_writable_only_from_their_file(self) -> None:
+        """B3 的第二个 Knowledge Store 实现：v2 表必须声明归属，且写入只在其实现文件里。"""
+        expected = {
+            "knowledge_card_v2": "crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs",
+            "knowledge_card_v2_review_log": "crates/knowledge-orchestrator/src/knowledge_store_v2_sqlite.rs",
+        }
+        sites = f2.production_write_sites()
+        for table, path in expected.items():
+            owner, allowed = f2.OWNERS.get(table, ("<unset>", set()))
+            self.assertEqual(owner, "Knowledge Store", f"{table} 必须归属 Knowledge Store")
+            self.assertEqual(allowed, {path}, f"{table} 的允许写入文件必须只有实现文件")
+            writers = {rel for found, rel, *_ in sites if found == table}
+            self.assertEqual(writers, {path}, f"{table} 的实测写入方必须只有 {path}")
+            self.assertFalse(
+                any(table in tbl_map for tbl_map in f2.BASELINE.values()),
+                f"{table} 不该靠 BASELINE 豁免——它是正规归属，不是既存违规",
+            )
+
+    def test_undeclared_table_with_a_writer_fails_closed(self) -> None:
+        """负控：把一张表从 OWNERS 摘掉，check_ownership 必须红并点名它。
+
+        没有这条，「ownership 通过」只证明检查器跑了，不证明它看得见没声明的表。
+        """
+        table = "knowledge_card_v2"
+        saved = f2.OWNERS.pop(table)
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = f2.check_ownership()
+            self.assertEqual(code, 1, "未声明归属的表有写入方时必须判 FAIL")
+            self.assertIn(table, buf.getvalue())
+            self.assertIn("未声明归属", buf.getvalue())
+        finally:
+            f2.OWNERS[table] = saved
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            self.assertEqual(f2.check_ownership(), 0, "恢复声明后必须回到 OK")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
