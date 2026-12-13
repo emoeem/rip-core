@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F2 盘点文档机器检查器（C1–C7）。
+"""F2 盘点文档机器检查器（C1–C8）。
 
 用法：
     python3 verify/f2_inventory_check.py              # 全部检查
@@ -13,10 +13,13 @@ C2 结论值在封闭五值内（a2）
 C3 盘点表结构完整：47 行 × 6 列 × L0–L3 分层（a2）
 C4 「建议替换」四项在 03 里有 crate + file + 行（a3）
 C5 「保留自研」27 项在 04 里有判据（a2）
-C6 文档内所有 `crates/...rs:NNN` 引用真实存在且行号在文件内（全部）
+C6 文档内所有 `crates/...rs:NNN` 引用真实存在且行号在文件内（全部）；
+   区间形态 `file.rs:START-END` 两端都校验（start<1、start>hi、hi>n 任一成立即红）
 C7 跨卡编号引用必须可解析：文中出现的 F3-DEP-NN 必须在 F3 卡的真实产物
    （docs/architecture-3.0/f3-benchmark/06-ecosystem-candidates.md，可能位于并行
    worktree）里存在；无法解析的编号才是伪引用。
+C8 F3 键对齐：06-f3-key-alignment.md §0 的 9 个 F3 键必须映射到 01 盘点表真实键，
+   且 `:NN` 行号指向的必须是该键那一行（行号漂了等于证据失锚）。
 """
 
 from __future__ import annotations
@@ -188,7 +191,9 @@ def c6(verbose: bool = False) -> None:
                 continue
             n = sum(1 for _ in p.open("rb"))
             hi = int(end) if end else start
-            if start < 1 or hi > n:
+            # 区间形态 `file.rs:START-END` 必须同时校验两端：只校验 END 会放过
+            # START 越界而 END 合法的引用（如 skill.rs:999999-63），历史盲区。
+            if start < 1 or hi > n or start > hi:
                 problems.append(f"{name}: {rel}:{start}{'-'+end if end else ''} 越界（文件 {n} 行）")
             elif verbose:
                 print(f"    ok {rel}:{start}{'-'+end if end else ''} / {n}")

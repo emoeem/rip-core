@@ -562,3 +562,55 @@ grep -rn "\.to_str()" --include=*.rs crates/ | grep -v "/tests/" | wc -l   # 53
 另有 40 处 `to_string_lossy()` 用于日志/JSON 输出，不参与文件定位与哈希。
 
 **结论**：路径处理在「失败即跳过或报错」形态下闭合，无「静默返回错误路径」的位置 → camino 无收益，`F3-DEP-12` 判不引入。
+
+## §9 C6 区间 start 盲区加固（测试环节补做，清单项 c4-e0e2）
+
+§4.2 记过一次 C6 的漏（正则漏匹配一半引用）。这次是**同一判据的第二类漏**：匹配范围对了，但**校验维度少了一端**。
+
+### §9.1 缺陷形态
+
+```python
+n  = sum(1 for _ in p.open("rb"))
+hi = int(end) if end else start          # 只取末端
+if start < 1 or hi > n:                  # start 只在 <1 时被拦
+```
+
+区间形态 `file.rs:START-END` 里，**START 越界而 END 合法**时两个条件都不成立：
+
+- `start < 1` 不成立（999999 ≥ 1）
+- `hi > n` 不成立（END=63 在 249 行内）
+
+→ 直接放过。实测注入 `crates/rtis-kit/src/skill.rs:999999-63` 后 C6 判 `[PASS] 38 处 file:line 引用全部有效`，EXIT=0。
+
+### §9.2 修法（一行 + 注释）
+
+```diff
+             n = sum(1 for _ in p.open("rb"))
+             hi = int(end) if end else start
+-            if start < 1 or hi > n:
++            # 区间形态 `file.rs:START-END` 必须同时校验两端：只校验 END 会放过
++            # START 越界而 END 合法的引用（如 skill.rs:999999-63），历史盲区。
++            if start < 1 or hi > n or start > hi:
+                 problems.append(...)
+```
+
+`start > hi` 一并堵住「两端各自合法但顺序写反」（`:63-15`）——那种引用指向的区间是空的，同样是失锚。
+
+### §9.3 六个变异负控（含一个跨文档证明）
+
+| # | 注入位置 | 变异 | 实测 |
+|---|---|---|---|
+| 1 | `03-replacements.md` | `skill.rs:15-63` → `:999999-63`（**本次修的盲区**） | `[FAIL] C6 … skill.rs:999999-63 越界（文件 249 行）` ✓（加固前为 PASS） |
+| 2 | `03-replacements.md` | `deps.rs:347` → `:99999`（单行越界） | `[FAIL] C6 … deps.rs:99999 越界（文件 403 行）` ✓ |
+| 3 | `03-replacements.md` | `deps.rs:347` → `nosuch.rs:347`（文件不存在） | `[FAIL] C6 … 文件不存在 crates/plugin-runtime/src/nosuch.rs` ✓ |
+| 4 | `03-replacements.md` | `skill.rs:15-63` → `:63-15`（start>end） | `[FAIL] C6 … skill.rs:63-15 越界（文件 249 行）` ✓ |
+| 5 | `01-inventory.md` | `pool.rs:1-15` → `:99999-15`（跨文档，证明不只对 03 生效） | `[FAIL] C6  01-inventory.md: … pool.rs:99999-15 越界（文件 350 行）` ✓ |
+| 6 | `06-f3-key-alignment.md` | `native_rust.rs:1603` → `:999999` | `[FAIL] C6  06-f3-key-alignment.md: … 越界（文件 1885 行）` ✓ |
+
+六次变异全部就地复原；复原后全量 `8/8 passed` EXIT=0，`git status` 仅剩检查器与本文件两处改动。原始输出见 `verify/f2-verify-result.txt`。
+
+### §9.4 为什么这次不是「修文档让它变绿」
+
+被改的是**判据的判别力**，不是被检查的引用：文档里 38 处引用一个字符没动，加固前后都判绿——差别只在「将来有人补一条 `crates/x.rs:2000-10` 时会不会被抓到」。
+
+这也解释了 §4.2 与 §9 的关系：C6 两次失效（第一次漏匹配、第二次漏维度）都是**只在变异下才暴露**。所以本目录的规矩是：**改判据必须重做变异负控**，正例全绿不构成证据。
