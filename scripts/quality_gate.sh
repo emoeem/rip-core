@@ -39,8 +39,12 @@ run scripts/tests/test_f3_f4_closure_check.py
 # 曾经这里无参调用，导致这条准出门禁在任何分支上恒红（main 也一样），
 # 于是「门禁红」失去了信息量——真正的红也被当成这条已知红忽略掉。
 # 现在逐变体显式跑，每个都必须 NEGCTRL_DISCRIMINATES（rc=0）。
+#
+# 用 -f 而不是 -x：第 46 行是 `bash "$NEGCTL_C6"`，bash 调用不需要 exec 位。
+# 用 -x 会引入一条静默假绿路径——exec 位一丢，整段负控被跳过、门禁照样打
+# QUALITY_OK（与 F1 报告 D-5「静默跳过 → CI 真空绿」同类）。同脚本 run() 用 -f。
 NEGCTL_C6=docs/architecture-3.0/f2-reuse-audit/verify/negctl_c6.sh
-if [ -x "$NEGCTL_C6" ]; then
+if [ -f "$NEGCTL_C6" ]; then
   for variant in start-out-of-range line-out-of-range file-missing start-gt-end cross-doc; do
     echo "== $NEGCTL_C6 $variant"
     bash "$NEGCTL_C6" "$variant"
