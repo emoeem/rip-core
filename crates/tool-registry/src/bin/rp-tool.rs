@@ -9,8 +9,11 @@
 //!   版本可比 + tool/tool_version 落库（tool-registry 既有 Registry 门面）；
 //! - `health --manifest <path> [--db <path>]`（P1-3）：跑一次 Manifest 的
 //!   `health.probe` 并输出判定；带 --db 时把结果写回 `tool.health_state`；
-//! - `reconcile --db <path> [--manifest-dirs <csv>]`（P1-3）：tool 表与
-//!   manifest 目录对账，DB 有行磁盘无文件 → `install_state='ORPHANED'`；
+//! - `reconcile --db <path> [--manifest-dirs <csv>] [--apply]`（P1-3）：
+//!   tool 表与 manifest 目录对账。**默认 dry-run**（只读打开、只出报告、
+//!   零写入）；`--apply` 才落库：DB 有行磁盘无文件 → `install_state=
+//!   'ORPHANED'` + `lifecycle='DISABLED'`，manifest 回到磁盘 → 只清
+//!   `install_state`（lifecycle 留给显式 register）；
 //! - `list --db <path>`：catalog::discover（tool 表全量）；
 //! - `get --db <path> <tool_id>`：catalog::query（tool 行 + 版本面）；
 //! - `run --db <run_db> --tool <tool_id> --input <json>`（P9-2）：经
@@ -48,7 +51,7 @@ fn usage_text() -> &'static str {
     "usage: rp-tool validate --manifest <path>\n       \
      rp-tool register --manifest <path> --db <path>\n       \
      rp-tool health --manifest <path> [--db <path>]\n       \
-     rp-tool reconcile --db <path> [--manifest-dirs <csv>]\n       \
+     rp-tool reconcile --db <path> [--manifest-dirs <csv>] [--apply]\n       \
      rp-tool list --db <path>\n       \
      rp-tool get --db <path> <tool_id>\n       \
      rp-tool run --db <run_db> --tool <tool_id> --input '<json>' [--task <id>]\n       \
@@ -114,6 +117,29 @@ fn open_pool(db: &str) -> database::Pool {
     database::migrate(&pool, std::path::Path::new("migrations"))
         .unwrap_or_else(|e| die_json("migration_failed", &format!("migrate: {e}")));
     pool
+}
+
+/// 只读池（BL-01：`reconcile` 默认 dry-run 走这条）。
+///
+/// 与 [`open_pool`] 的差别不只是 `readonly: true` —— 这里**不做 migrate、
+/// 不开 WAL**。dry-run 要能被安全地指向生产库：跑一次 migrate 就可能写
+/// `schema_version`，开 WAL 会改库文件头（journal_mode 持久化在头里），
+/// 两者都算「看一眼就把库动了」。库不存在则如实报错，不建空库。
+fn open_readonly_pool(db: &str) -> database::Pool {
+    let path = PathBuf::from(db);
+    if !path.is_file() {
+        die_json(
+            "db_missing",
+            &format!("open {db:?}: 文件不存在（dry-run 不建库；要落库请加 --apply）"),
+        );
+    }
+    database::Pool::open(database::PoolConfig {
+        path: database::DbPath::File(path),
+        readonly: true,
+        max_connections: 2,
+        busy_timeout: std::time::Duration::from_secs(5),
+    })
+    .unwrap_or_else(|e| die_json("db_open_failed", &format!("open {db:?}: {e}")))
 }
 
 fn main() {
@@ -265,31 +291,52 @@ fn main() {
             let Some(db) = flag_value("--db") else {
                 usage()
             };
-            let pool = open_pool(&db);
+            // BL-01：**默认 dry-run**。写动作必须显式 `--apply` —— 对账以前
+            // 一跑就写，启动期与 e2e 都会顺手改生产 `tool` 表。现在「看一眼
+            // 差多少」与「真的改」是两条命令，前者只读打开（连 WAL 都不碰）。
+            let apply = rest.iter().any(|a| a == "--apply");
+            let pool = if apply {
+                open_pool(&db)
+            } else {
+                open_readonly_pool(&db)
+            };
             let dirs: Vec<std::path::PathBuf> = flag_value("--manifest-dirs")
                 .unwrap_or_else(|| "manifests/tools".to_string())
                 .split(',')
                 .map(|s| std::path::PathBuf::from(s.trim()))
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect();
-            let (disabled_now, unregistered) =
-                tool_registry::store::reconcile_manifests(&pool, &dirs)
-                    .unwrap_or_else(|e| die_json("reconcile_failed", &format!("{e}")));
-            for id in &unregistered {
+            let report = tool_registry::store::reconcile_manifests(&pool, &dirs, apply)
+                .unwrap_or_else(|e| die_json("reconcile_failed", &format!("{e}")));
+            for id in &report.unregistered {
                 eprintln!("warn: manifest {id} 在磁盘上但 tool 表无行（未自动注册）");
             }
+            let orphaned = report.orphaned;
+            let restored = report.restored;
+            let unregistered = report.unregistered;
             println!(
                 "{}",
                 json!({
                     "ok": true,
                     "command": "reconcile",
+                    // applied=false 时下面三个列表是「如果 --apply 会动这些行」；
+                    // applied=true 时是「这次真的动了这些行」。
+                    "applied": report.applied,
                     "manifest_dirs": dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
                     // 孤儿行连 lifecycle 一起禁：目录里的 lifecycle 是「可运行面」
                     // 的唯一呈现，只标 ORPHANED 会让「manifest 已删」的工具继续
                     // 以 VALIDATED 挂在 tools/list 上。
-                    "disabled": disabled_now,
-                    "disabled_count": disabled_now.len(),
+                    "orphaned": orphaned,
+                    "orphaned_count": orphaned.len(),
+                    // 旧键名保留（audit-f1 的 V-07 判据原文按 `disabled` /
+                    // `unregistered_count` 记录输出；改名会让那份基线失去可复跑性）。
+                    "disabled": orphaned,
+                    "disabled_count": orphaned.len(),
+                    // manifest 回到磁盘的行（只清 install_state）。
+                    "restored": restored,
+                    "restored_count": restored.len(),
                     "unregistered": unregistered,
+                    "unregistered_count": unregistered.len(),
                 })
             );
         }

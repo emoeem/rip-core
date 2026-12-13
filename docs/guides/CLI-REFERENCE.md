@@ -65,12 +65,15 @@
 
 ### 3.3 rp-tool（工具登记与执行通道）
 
-- 子命令：`validate`（D-TC-02 静态校验）、`register`（登记入 --db）、`list` / `get`（目录读面）、`run` / `status` / `cancel`（P9-2 起执行通道）。
+- 子命令：`validate`（D-TC-02 静态校验）、`register`（登记入 --db）、`health`（Manifest 健康探针）、`reconcile`（tool 表与 manifest 目录对账）、`list` / `get`（目录读面）、`run` / `status` / `cancel`（P9-2 起执行通道）。
 - run/status/cancel 实现形态是最小 MCP 客户端：spawn rp-mcp 做一次性 stdio JSON-RPC 交换（与外部 AI 同一执行通道，dispatch.rs 唯一实现）；rp-mcp 二进制缺失报 `mcp_bin_missing`，可用 `RP_MCP_BIN` 指路（缺省 target/debug/rp-mcp）。
+- **`reconcile` 默认 dry-run，写库必须显式 `--apply`**（BL-01）：不带 `--apply` 时用只读池打开，**不 migrate、不开 WAL**（这两件事都会改库文件，看一眼不该动库），库不存在直接报 `db_missing` 而不建空库。输出里 `applied` 标明这次是预览还是落库；`orphaned` / `restored` / `unregistered` 三格在 dry-run 下是「真 `--apply` 会动这些行」，两种模式同形，可直接比对。对账语义：库里有行、磁盘无 manifest → `install_state='ORPHANED'` + `lifecycle='DISABLED'`；manifest 回到磁盘 → 只清 `install_state`，`lifecycle` 留给显式 `register`（不替健康探针解封）。`--apply` 幂等，重复跑不会重复计数。
 - 例子：
   ~~~bash
   rp-tool validate --manifest manifests/tools/rip.doc.parse.json
   rp-tool register --manifest manifests/tools/rip.doc.parse.json --db rip-data/tool-runs.db
+  rp-tool reconcile --db migrations/platform.db          # 只出差异报告，零写入
+  rp-tool reconcile --db migrations/platform.db --apply  # 确认后落库
   rp-tool run --db rip-data/tool-runs.db --tool rip.doc.parse --input '{"path":"README.md"}'
   rp-tool status --db rip-data/tool-runs.db --run <run_id>
   ~~~
@@ -185,4 +188,5 @@ rp-mcp（crates/mcp-server）是平台 MCP 面（rip.* 前缀，stdio JSON-RPC 2
 ## 五、对账与维护纪律
 
 - 帮助文本改动必须重跑 selftest_phase9_rest.sh 第 11 段（12 bin exit/首行断言）与三道门禁（cargo test / clippy / workers unittest）；本手册章节与 bin 实际输出漂移即债，改 bin 先改本手册（同批同提交）。
+- **生产注册面只读纪律（BL-01）**：`migrations/platform.db` 是生产 `tool` 表，任何进程默认都不该写它。`rp-mcp` 以只读池打开主库，启动期对账固定 dry-run（只打 stderr 报告）；`rp-tool reconcile` 不带 `--apply` 同样只读。要改注册面只有两条显式路径：`rp-tool register`（登记单条）与 `rp-tool reconcile --apply`（批量对账）。测试一律用 `temp_dir()` 下的自建库，禁止把 `RP_DB_PATH` 指向仓库内 `migrations/platform.db`。
 - 新增 bin（后续批次）必须：实现 usage_text()/usage() 双路径（--help stdout exit 0，误用 stderr exit 2）、更新本手册速览表与逐 bin 节、更新 selftest BINS 数组。

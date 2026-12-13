@@ -30,7 +30,7 @@ use database::Pool;
 use serde_json::Value;
 
 pub use error::{RegistryError, ValidationRule};
-pub use store::{Registered, ToolRow, VersionRow};
+pub use store::{ReconcileOutcome, Registered, ToolRow, VersionRow};
 pub use validate::{
     content_hash, normalize_json, Options, ValidatedManifest, SUPPORTED_SCHEMA_VERSION,
 };

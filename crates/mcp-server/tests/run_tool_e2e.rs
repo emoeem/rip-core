@@ -41,6 +41,15 @@ static TMP_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new
 struct Fixture {
     _dir: PathBuf,
     run_db: PathBuf,
+    /// 主库（目录读面）：**夹具自建的临时库**，不是仓库里的生产库。
+    ///
+    /// BL-01：以前这里直接指仓库内生产库，于是每跑一次 e2e 就等于「拿生产
+    /// 注册面当测试数据」—— 启动期对账还会顺手把它改一遍。现在主库在
+    /// `temp_dir()` 下按仓库 migrations 建一个空库：`tool` 表存在但没有行，
+    /// 目录读面 `Catalog::open` 正常打开、`tool_schema` 如实返回 NotFound，
+    /// 于是 `get_tool_schema` 的 run_db 回退段（本文件判据四）测的仍然是
+    /// 「目录没有 → 运行库兜底」这条真实分支，只是不再依赖生产库内容。
+    main_db: PathBuf,
     artifacts_dir: PathBuf,
     manifest_dirs: Vec<PathBuf>,
     extra_manifest_dir: PathBuf,
@@ -55,12 +64,25 @@ fn fixture(tag: &str) -> Fixture {
     ));
     std::fs::create_dir_all(&dir).expect("fixture dir");
     let run_db = dir.join("run.db");
+    let main_db = dir.join("main.db");
+    {
+        // 空库 + 全量 migrations：与生产库同 schema、零业务行。
+        let pool = Pool::open(PoolConfig {
+            path: DbPath::File(main_db.clone()),
+            readonly: false,
+            max_connections: 1,
+            busy_timeout: Duration::from_secs(5),
+        })
+        .expect("main db pool");
+        migrate(&pool, &repo_root().join("migrations")).expect("migrate main db");
+    }
     let artifacts_dir = dir.join("artifacts");
     let extra_manifest_dir = dir.join("manifests");
     std::fs::create_dir_all(&extra_manifest_dir).expect("manifest dir");
     Fixture {
         _dir: dir,
         run_db,
+        main_db,
         artifacts_dir,
         // DI-3/RT-4 A8：夹具目录置首——manifest_for 按目录序首个同 id 命中，
         // fixture 登记件遮蔽仓库同 id 正式件（运行时解析消费 fixture 面；
@@ -82,13 +104,7 @@ impl Fixture {
         McpProc::spawn_in(
             &[
                 ("RP_MCP_TOKEN", token),
-                (
-                    "RP_DB_PATH",
-                    repo_root()
-                        .join("migrations/platform.db")
-                        .to_string_lossy()
-                        .as_ref(),
-                ),
+                ("RP_DB_PATH", self.main_db.to_string_lossy().as_ref()),
                 ("RP_RUN_DB", self.run_db.to_string_lossy().as_ref()),
                 (
                     "RP_MIGRATIONS_DIR",
@@ -411,14 +427,10 @@ fn run_tool_doc_parse_full_channel_with_status_and_cancel() {
         eprintln!("SKIP: python3 unavailable（V-9）");
         return;
     }
-    // 同源目录读面（Tool Center 同源）依赖 migrations/platform.db（gitignore
-    // 运行时数据，B2/B5 同款）：CI 与新机器不在时按 V-9 跳过；受控环境实跑。
-    if !repo_root().join("migrations/platform.db").exists() {
-        eprintln!(
-            "SKIP: migrations/platform.db 不在本地（gitignore 运行时数据），run_tool 同源回退全链无法实测（V-9，受控环境端到端）"
-        );
-        return;
-    }
+    // BL-01：本用例原来有一道「仓库内生产库在不在」的 SKIP 门 —— 因为主库
+    // 直接指生产库，缺了就没法跑。现在主库是夹具自建的临时库（见
+    // [`Fixture::main_db`]），这道门连同它的依赖一起消失：用例在 CI 与新机器
+    // 上都能实跑，不再需要「受控环境」这一层豁免。
     let fix = fixture("doc-parse");
     // DI-3/RT-4 A8 fixture 化：正式登记件内容零漂移 fixture + 临时 venv
     // （python3 -m venv 自建；Resolver 接线后 run_tool 派发面 venv 真探测

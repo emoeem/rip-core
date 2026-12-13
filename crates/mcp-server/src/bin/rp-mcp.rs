@@ -63,8 +63,13 @@ use mcp_server::McpServer;
 /// migrations 在位；表缺失/查询失败如实按 None 处理——协作派发工具
 /// fail-closed，目录面零影响，不炸启动）。查询路径只读打开，零 SQL 写。
 /// 主库连接池（P1-3 对账用；与 dispatch 侧同款 database::Pool）。
+/// 主库只读池（BL-01）：主库是**生产注册面**，本进程只读它。
+///
+/// 之前这里是可写打开 + 启动期对账直接 UPDATE —— 于是「起一次服务」或
+/// 「跑一次 e2e」就把 `tool` 表改一遍（实测库指纹 3dbd60da → 42266f36）。
+/// 只读打开后，写动作只剩显式命令 `rp-tool reconcile --apply` 一条路径。
 fn open_main_pool(path: &Path) -> Result<database::Pool, String> {
-    database::Pool::open(database::PoolConfig::writable_file(path)).map_err(|e| format!("{e}"))
+    database::Pool::open(database::PoolConfig::readonly_file(path)).map_err(|e| format!("{e}"))
 }
 
 fn resolve_caller_key(token: &str, main_db: &Path) -> Option<String> {
@@ -252,40 +257,48 @@ fn main() {
         }
     };
 
-    // P1-3：启动期 tool 表 ↔ manifest 目录一致性校验。
+    // P1-3：启动期 tool 表 ↔ manifest 目录一致性**巡检**（BL-01：默认 dry-run）。
     // `RIP-修复计划-2026-12-02.md` P1-3 缺陷：41 个 ACTIVE 工具的 health_state
     // 全为空 —— 注册只写静态校验结果、从不探测，于是「manifest 已删」「镜像
     // digest 全 0」「二进制不存在」的工具照样 ACTIVE 出现在 tools/list 里。
-    // 这里在服务对外可用之前对账一次：DB 有行、磁盘无 manifest → ORPHANED。
+    // 这里在服务对外可用之前对账一次：DB 有行、磁盘无 manifest → 报出来。
+    //
+    // **只报不写**：写动作下沉到显式命令 `rp-tool reconcile --apply`。主库
+    // 同时以只读方式打开（[`open_main_pool`]），本进程没有任何一条能改它的
+    // SQL —— 两道保证不是重复：只读打开管「本进程能不能写」，dry-run 管
+    // 「就算能写也不写」，任何一道被后来的改动拆掉，另一道仍然拦着。
+    //
     // 失败不阻塞启动（对账是巡检，不是授权闸），只打 stderr。
     //
-    // 只在主库已存在时对账：`Pool::open(writable_file)` 对不存在的路径会
-    // **建一个空库**，而 `migrations/platform.db` 是 gitignore 的运行时数据，
-    // 干净 checkout 上没有它。凭空建出来会让「库不存在」与「库空」不再可区分
-    // —— `crates/mcp-server/tests/subtask_dispatch.rs` 正是靠
-    // `migrations/platform.db` 缺席来 SKIP 受控环境 e2e（该 worker 硬编码
-    // 只读打开 platform.db），空库一出现 SKIP 门失效，CI 就会去跑一个
-    // 需要 worker venv 的用例并失败。
+    // 只在主库已存在时对账：`Catalog::open` 要求主库文件在位，干净 checkout
+    // 上没有 `migrations/platform.db`（gitignore 的运行时数据）。凭空建库会
+    // 让「库不存在」与「库空」不再可区分 —— `crates/mcp-server/tests/
+    // subtask_dispatch.rs` 正是靠该文件缺席来 SKIP 受控环境 e2e（worker
+    // 硬编码只读打开它），空库一出现 SKIP 门失效，CI 就会去跑一个需要
+    // worker venv 的用例并失败。
     if let Some(chan) = run_channel.as_ref().filter(|_| main_db.exists()) {
         match open_main_pool(&main_db) {
             Ok(pool) => {
-                match tool_registry::store::reconcile_manifests(&pool, &chan.manifest_dirs) {
-                    Ok((disabled_now, unregistered)) => {
-                        for id in &unregistered {
+                match tool_registry::store::reconcile_manifests(&pool, &chan.manifest_dirs, false)
+                {
+                    Ok(report) => {
+                        for id in &report.unregistered {
                             eprintln!(
                                 "[rp-mcp] manifest {id} 在磁盘上但 tool 表无行（未自动注册，须显式 rp-tool register）"
                             );
                         }
-                        if disabled_now.is_empty() {
+                        if report.orphaned.is_empty() && report.restored.is_empty() {
                             eprintln!(
-                                "[rp-mcp] tool/manifest 对账完成：无孤儿行（manifest 目录 {} 个）",
-                                chan.manifest_dirs.len()
+                                "[rp-mcp] tool/manifest 对账巡检（dry-run，零写入）：无差异（manifest 目录 {} 个）",
+                                report.manifest_dirs
                             );
                         } else {
                             eprintln!(
-                                "[rp-mcp] tool/manifest 对账完成：{} 行标记 install_state=ORPHANED + lifecycle=DISABLED → {}（manifest 已删；要恢复得把它放回 manifest 目录并 rp-tool register）",
-                                disabled_now.len(),
-                                disabled_now.join(", ")
+                                "[rp-mcp] tool/manifest 对账巡检（dry-run，零写入）：孤儿 {} 行 {}；待复原 {} 行 {}。要落库请显式跑 rp-tool reconcile --apply",
+                                report.orphaned.len(),
+                                report.orphaned.join(", "),
+                                report.restored.len(),
+                                report.restored.join(", ")
                             );
                         }
                     }
