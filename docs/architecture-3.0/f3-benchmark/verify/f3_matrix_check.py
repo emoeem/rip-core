@@ -354,52 +354,67 @@ def main() -> int:
         )
 
     # ---------- C11: §2 统计表与逐行实测一致 ----------
-    TOKEN_RE = re.compile(r"`(已有|借鉴|依赖[:：]|拒绝[:：]|拒绝\(不适用\))")
+    # 统计表分两列口径：首 token 行数（按行，五类相加 == 矩阵行数）
+    #                  token 出现次数（按次数，含非首位附注）
+    TOKEN_RE = re.compile(r"`(已有|借鉴|依赖[:：]F3-DEP-\d+|拒绝[:：]F3-DEP-\d+|拒绝\(不适用\))")
     CN_NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6,
               "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12}
+    CLASSES = ["已有", "借鉴", "依赖:F3-DEP-NN", "拒绝:F3-DEP-NN", "拒绝(不适用)"]
 
-    def _norm(tok: str) -> str:
+    def _cls(tok: str) -> str:
         if tok.startswith("已有"):
             return "已有"
         if tok.startswith("借鉴"):
             return "借鉴"
         if tok.startswith("依赖"):
-            return "依赖"
+            return "依赖:F3-DEP-NN"
         if tok.startswith("拒绝(不适用)"):
             return "拒绝(不适用)"
-        return "拒绝"
+        return "拒绝:F3-DEP-NN"
 
-    first_tok: dict[int, str] = {}
+    first_cls: dict[int, str] = {}
+    tok_count: dict[str, int] = {k: 0 for k in CLASSES}
+    tok_rows: dict[str, set[int]] = {k: set() for k in CLASSES}
+    tok_nonfirst: dict[str, set[int]] = {k: set() for k in CLASSES}
     for r in rows:
         if len(r) < 8:
             continue
-        m = TOKEN_RE.findall(r[7])
-        first_tok[int(r[0])] = _norm(m[0]) if m else "?"
+        n = int(r[0])
+        found = [_cls(t) for t in TOKEN_RE.findall(r[7])]
+        if not found:
+            first_cls[n] = "?"
+            continue
+        first_cls[n] = found[0]
+        for idx, k in enumerate(found):
+            tok_count[k] += 1
+            tok_rows[k].add(n)
+            if idx > 0:
+                tok_nonfirst[k].add(n)
 
-    actual: dict[str, set[int]] = {"已有": set(), "借鉴": set(), "依赖": set()}
-    for n, k in first_tok.items():
-        if k in actual:
-            actual[k].add(n)
+    first_rows: dict[str, set[int]] = {k: set() for k in CLASSES}
+    for n, k in first_cls.items():
+        if k in first_rows:
+            first_rows[k].add(n)
 
-    def _stat_rows(sec_text: str) -> dict[str, tuple[int, str]]:
-        out: dict[str, tuple[int, str]] = {}
+    def _stat_rows2(sec_text: str) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
         for ln in sec_text.splitlines():
             if not ln.strip().startswith("|"):
                 continue
             c = cells(ln)
-            if len(c) < 3:
+            if len(c) < 5:
                 continue
             key = strip_md(c[0]).split("（")[0].strip()
             if key.startswith("合计"):
                 continue
-            m = re.search(r"(\d+)", c[1])
-            if m:
-                out[key] = (int(m.group(1)), c[2])
+            out[key] = c
         return out
 
     def _row_nums(spec: str) -> set[int]:
-        """只取正文段（「；另…」之前的附注不算主裁决行号）。"""
+        """从「3、4、5」这类列里取行号；「—」「（无…）」返回空集。"""
         body = spec.split("；另")[0]
+        if "—" in body or "无任何行" in body:
+            return set()
         out: set[int] = set()
         for part in re.split(r"[、；]", body):
             m = re.match(r"\s*(\d+)", part)
@@ -407,52 +422,65 @@ def main() -> int:
                 out.add(int(m.group(1)))
         return out
 
-    stat = _stat_rows(section(matrix, "2."))
+    stat = _stat_rows2(section(matrix, "2."))
     total_m = re.search(r"\*\*合计\*\*\s*\|\s*\*\*(\d+)\*\*", section(matrix, "2."))
     c11_bad = 0
-    for key, label in (("已有", "已有"), ("借鉴", "借鉴"), ("依赖", "依赖:F3-DEP-NN")):
-        if label not in stat:
-            bad(f"C11 §2 统计表缺 `{label}` 行")
+    for key in CLASSES:
+        if key not in stat:
+            bad(f"C11 §2 统计表缺 `{key}` 行")
             c11_bad += 1
             continue
-        cnt, spec = stat[label]
-        claimed = _row_nums(spec)
-        if claimed != actual[key]:
-            miss = sorted(actual[key] - claimed)
-            extra = sorted(claimed - actual[key])
+        c = stat[key]
+        m_cnt = re.search(r"(\d+)", c[1])
+        claimed_rows = _row_nums(c[2])
+        m_tok = re.search(r"(\d+)", c[3])
+        claimed_tok = int(m_tok.group(1)) if m_tok else None
+        claimed_nonfirst = _row_nums(c[4]) if len(c) > 4 else set()
+
+        if m_cnt is None:
+            bad(f"C11 §2 `{key}` 首 token 行数缺失")
+            c11_bad += 1
+        elif int(m_cnt.group(1)) != len(first_rows[key]):
+            bad(f"C11 §2 `{key}` 首 token 行数 {m_cnt.group(1)} ≠ 实测 {len(first_rows[key])}")
+            c11_bad += 1
+        if claimed_rows != first_rows[key]:
+            miss = sorted(first_rows[key] - claimed_rows)
+            extra = sorted(claimed_rows - first_rows[key])
             bad(
-                f"C11 §2 `{label}` 行号与逐行实测不符：声称 {sorted(claimed)}，"
-                f"实测 {sorted(actual[key])}"
+                f"C11 §2 `{key}` 首 token 行号与实测不符：声称 {sorted(claimed_rows)}，"
+                f"实测 {sorted(first_rows[key])}"
                 + (f"；漏 {miss}" if miss else "")
                 + (f"；多 {extra}" if extra else "")
             )
             c11_bad += 1
-        if cnt != len(claimed):
-            bad(f"C11 §2 `{label}` 计数 {cnt} ≠ 所列行号个数 {len(claimed)}")
+        if claimed_tok is not None and claimed_tok != tok_count[key]:
+            bad(f"C11 §2 `{key}` token 出现次数 {claimed_tok} ≠ 实测 {tok_count[key]}")
             c11_bad += 1
+        if claimed_nonfirst != tok_nonfirst[key]:
+            miss = sorted(tok_nonfirst[key] - claimed_nonfirst)
+            extra = sorted(claimed_nonfirst - tok_nonfirst[key])
+            bad(
+                f"C11 §2 `{key}` 非首位出现行与实测不符：声称 {sorted(claimed_nonfirst)}，"
+                f"实测 {sorted(tok_nonfirst[key])}"
+                + (f"；漏 {miss}" if miss else "")
+                + (f"；多 {extra}" if extra else "")
+            )
+            c11_bad += 1
+
     if total_m:
         t = int(total_m.group(1))
-        got = sum(stat[k][0] for k in ("已有", "借鉴", "依赖:F3-DEP-NN") if k in stat)
+        got = sum(len(first_rows[k]) for k in CLASSES)
         if got != t:
-            bad(f"C11 §2 主裁决三类之和 {got} ≠ 合计 {t}（统计表自相矛盾）")
+            bad(f"C11 §2 五类首 token 行数之和 {got} ≠ 合计 {t}（统计表自相矛盾）")
+            c11_bad += 1
+        if t != len(rows):
+            bad(f"C11 §2 合计 {t} ≠ 矩阵实际数据行数 {len(rows)}")
             c11_bad += 1
     else:
         bad("C11 §2 找不到「**合计**」行")
         c11_bad += 1
-    # 附注类：所列行必须真的含该 token
-    for label, tok in (("拒绝:F3-DEP-NN", "拒绝:"), ("拒绝(不适用)", "拒绝(不适用)")):
-        if label not in stat:
-            continue
-        for n in sorted(_row_nums(stat[label][1])):
-            row = next((r for r in rows if int(r[0]) == n), None)
-            if row is None or len(row) < 8:
-                bad(f"C11 §2 `{label}` 引用了不存在的行 {n}")
-                c11_bad += 1
-            elif tok not in row[7]:
-                bad(f"C11 §2 `{label}` 声称第 {n} 行含该值，实测无 `{tok}`")
-                c11_bad += 1
     if not c11_bad:
-        ok("C11 §2 统计表与逐行实测一致（计数/行号/合计三项闭合）")
+        ok("C11 §2 统计表与逐行实测一致（首 token 行数/行号 + token 次数/非首位 + 合计闭合）")
 
     # ---------- C12: 许可证白名单口径跨文件一致 ----------
     rules = read(RULES)
