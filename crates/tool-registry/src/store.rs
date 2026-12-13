@@ -176,6 +176,27 @@ pub fn apply_health(
     Ok(())
 }
 
+/// 对账结果（dry-run 与 apply 同形）。
+///
+/// `applied=false` 时三个 id 列表是「**如果 apply 会动这些行**」；
+/// `applied=true` 时是「**这次真的动了这些行**」（写语句 affected=0 的不计入，
+/// 所以并发对账两次不会把同一行报两遍）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReconcileOutcome {
+    /// 本次是否真的落库。
+    pub applied: bool,
+    /// 扫了几个 manifest 目录（调用方日志用，与目录内容无关）。
+    pub manifest_dirs: usize,
+    /// 孤儿行：DB 有行、磁盘无 manifest → `install_state='ORPHANED'` +
+    /// `lifecycle='DISABLED'`。
+    pub orphaned: Vec<String>,
+    /// 复原行：manifest 回到磁盘 → 只清 `install_state`（lifecycle 留给
+    /// 显式 `rp-tool register`）。
+    pub restored: Vec<String>,
+    /// 只在磁盘上出现、`tool` 表无行的 manifest id（**不自动注册**，只报）。
+    pub unregistered: Vec<String>,
+}
+
 /// 一致性校验（P1-3 改法 2）：把 `tool` 表与磁盘 manifest 目录对账。
 ///
 /// 两个方向都查，但只对「DB 有行、磁盘无 manifest」采取写动作；
@@ -206,12 +227,21 @@ pub fn apply_health(
 /// 呈现给人」，不该影响「已登记的调用能不能跑」——后者由 manifest 解析、预算帽、
 /// schema 校验三层管。
 ///
-/// 返回 `(disabled_now, unregistered)`：前者是本次被禁用的 tool_id（已禁用的
-/// 不重复计），后者是仅在磁盘上出现过的 manifest id（供调用方打日志）。
+/// **默认 dry-run**（`apply=false`）：对账会做什么就报什么，一行不写。
+/// 这是 BL-01 的口径 —— 启动期对账以前直接写库，于是「起一次服务」或
+/// 「跑一次 e2e」就把生产 `tool` 表改一遍（实测库指纹 3dbd60da → 42266f36）。
+/// 现在启动期只出报告，写动作下沉到显式命令 `rp-tool reconcile --apply`。
+///
+/// dry-run 的每一格都必须有对应的写路径：`orphaned` 对应孤儿禁用、
+/// `restored` 对应孤儿标记清除。少报一格就等于「报告说没事、apply 却动了
+/// 两处」—— 那比不做 dry-run 更难查。
+///
+/// 返回 [`ReconcileOutcome`]（dry-run 与 apply 同形，`applied` 区分）。
 pub fn reconcile_manifests(
     pool: &Pool,
     manifest_dirs: &[std::path::PathBuf],
-) -> Result<(Vec<String>, Vec<String>), RegistryError> {
+    apply: bool,
+) -> Result<ReconcileOutcome, RegistryError> {
     // 磁盘侧：扫 *.json / *.yaml / *.yml，取 manifest 的 id 字段。
     let mut on_disk: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for dir in manifest_dirs {
@@ -246,59 +276,92 @@ pub fn reconcile_manifests(
         }
     }
 
-    // DB 侧：全部 tool_id。
-    let db_ids: Vec<String> = pool
+    // DB 侧：tool_id + 两列状态（dry-run 与 apply 走同一份判定，差别只在
+    // 要不要把判定结果落库）。
+    let db_rows: Vec<(String, Option<String>, Option<String>)> = pool
         .with_conn(|c| {
-            let mut stmt = c.prepare("SELECT tool_id FROM tool ORDER BY tool_id")?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            let mut stmt =
+                c.prepare("SELECT tool_id, install_state, lifecycle FROM tool ORDER BY tool_id")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?;
             let mut out = Vec::new();
             for r in rows {
                 out.push(r?);
             }
-            Ok::<Vec<String>, database::rusqlite::Error>(out)
+            Ok::<Vec<(String, Option<String>, Option<String>)>, database::rusqlite::Error>(out)
         })
         .map_err(RegistryError::from)?;
+    let db_ids: Vec<String> = db_rows.iter().map(|(id, _, _)| id.clone()).collect();
 
     let now = now_iso();
-    let mut disabled_now = Vec::new();
-    for id in &db_ids {
+    let mut outcome = ReconcileOutcome {
+        applied: apply,
+        manifest_dirs: manifest_dirs.len(),
+        ..ReconcileOutcome::default()
+    };
+    for (id, install_state, lifecycle) in &db_rows {
         if !on_disk.contains(id) {
-            // 孤儿：连 lifecycle 一起禁，否则派发面照旧放行。
-            let changed = pool
-                .with_conn(|c| {
-                    c.execute(
-                        "UPDATE tool SET install_state = 'ORPHANED', lifecycle = 'DISABLED',
-                         updated_at = ?2
-                         WHERE tool_id = ?1
-                           AND lifecycle <> 'DEPRECATED'
-                           AND (install_state IS NULL OR install_state <> 'ORPHANED'
-                                OR lifecycle <> 'DISABLED')",
-                        database::rusqlite::params![id, now],
-                    )
-                })
-                .map_err(RegistryError::from)?;
-            if changed > 0 {
-                disabled_now.push(id.clone());
+            // 孤儿判定（与写路径 WHERE 逐字对应）：DEPRECATED 是终态不覆盖；
+            // 已经是 ORPHANED + DISABLED 的行不重复计。
+            let is_deprecated = lifecycle.as_deref() == Some("DEPRECATED");
+            let already_orphaned = install_state.as_deref() == Some("ORPHANED")
+                && lifecycle.as_deref() == Some("DISABLED");
+            if is_deprecated || already_orphaned {
+                continue;
             }
-        } else {
+            if apply {
+                // 孤儿：连 lifecycle 一起禁，否则派发面照旧放行。
+                let changed = pool
+                    .with_conn(|c| {
+                        c.execute(
+                            "UPDATE tool SET install_state = 'ORPHANED', lifecycle = 'DISABLED',
+                             updated_at = ?2
+                             WHERE tool_id = ?1
+                               AND lifecycle <> 'DEPRECATED'
+                               AND (install_state IS NULL OR install_state <> 'ORPHANED'
+                                    OR lifecycle <> 'DISABLED')",
+                            database::rusqlite::params![id, now],
+                        )
+                    })
+                    .map_err(RegistryError::from)?;
+                if changed > 0 {
+                    outcome.orphaned.push(id.clone());
+                }
+            } else {
+                outcome.orphaned.push(id.clone());
+            }
+        } else if install_state.as_deref() == Some("ORPHANED") {
             // manifest 回来了：只清孤儿标记，lifecycle 留给显式 register
             // （不能替健康探针解封，理由见函数文档）。
-            pool.with_conn(|c| {
-                c.execute(
-                    "UPDATE tool SET install_state = NULL, updated_at = ?2
-                     WHERE tool_id = ?1 AND install_state = 'ORPHANED'",
-                    database::rusqlite::params![id, now],
-                )
-            })
-            .map_err(RegistryError::from)?;
+            if apply {
+                let changed = pool
+                    .with_conn(|c| {
+                        c.execute(
+                            "UPDATE tool SET install_state = NULL, updated_at = ?2
+                             WHERE tool_id = ?1 AND install_state = 'ORPHANED'",
+                            database::rusqlite::params![id, now],
+                        )
+                    })
+                    .map_err(RegistryError::from)?;
+                if changed > 0 {
+                    outcome.restored.push(id.clone());
+                }
+            } else {
+                outcome.restored.push(id.clone());
+            }
         }
     }
-    let unregistered: Vec<String> = on_disk
+    outcome.unregistered = on_disk
         .iter()
         .filter(|id| !db_ids.contains(id))
         .cloned()
         .collect();
-    Ok((disabled_now, unregistered))
+    Ok(outcome)
 }
 
 fn normalize_field(v: Option<&Value>) -> Option<String> {

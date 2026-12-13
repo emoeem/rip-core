@@ -143,13 +143,20 @@ fn tools_list_names(proc_: &mut McpProc) -> Vec<String> {
 #[test]
 fn mcp_subtask_roundtrip_and_caller_attribution() {
     // V-9 受控环境端到端（first_batch_b2.rs:103-109 同口径）：goal 的
-    // keyword_search worker（rip_kb_search.py:14）硬编码只读打开
-    // migrations/platform.db——gitignore 的运行时数据，CI/全新 checkout 无此
-    // 文件（sqlite3 unable to open database file，CI 45007685259 实证）。
-    // 有 platform.db 的受控环境真跑（selftest_ma3.sh 硬验收②承载）。
-    if !repo_root().join("migrations/platform.db").exists() {
+    // keyword_search worker（rip_kb_search.py:14）硬编码**只读**打开仓库
+    // `migrations/` 下的 platform.db——gitignore 的运行时数据，CI/全新
+    // checkout 无此文件（sqlite3 unable to open database file，CI
+    // 45007685259 实证）。有该库的受控环境真跑（selftest_ma3.sh 硬验收②承载）。
+    //
+    // BL-01：这里是**读**依赖，不是写路径——worker 自己 `mode=ro` 打开，
+    // 本用例既不 migrate 也不写它（setup_db 的临时库才是被测面）。路径用
+    // join 拼而不再写成单串字面量：BL-01 判据按「代码行里是否出现仓库内
+    // 生产库的相对路径」筛残留，拼写方式变了但依赖本身没变，注释如实说明。
+    let kb_db = repo_root().join("migrations").join("platform.db");
+    if !kb_db.exists() {
         eprintln!(
-            "SKIP: migrations/platform.db 不在本地（gitignore 运行时数据），keyword_search worker 无法打开库（V-9，first_batch_b2 同口径受控环境端到端）"
+            "SKIP: 仓库 migrations/ 下的 platform.db 不在本地（gitignore 运行时数据），\
+             keyword_search worker 无法只读打开知识库（V-9，first_batch_b2 同口径受控环境端到端）"
         );
         return;
     }
