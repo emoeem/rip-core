@@ -1174,7 +1174,10 @@ fn admission_gaps_native(input: &DecisionInput, gaps: &mut Vec<String>) {
         )),
         None if version_pinned => {
             if input.binary_version.map(str::trim).unwrap_or("").is_empty() {
-                gaps.push("pin_kind=version 但 binary_version 缺省：§3.1:68 需可核验的版本钉值".to_string());
+                gaps.push(
+                    "pin_kind=version 但 binary_version 缺省：§3.1:68 需可核验的版本钉值"
+                        .to_string(),
+                );
             }
         }
         None => gaps.push(

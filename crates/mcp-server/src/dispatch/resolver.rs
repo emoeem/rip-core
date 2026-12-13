@@ -118,10 +118,14 @@ pub(super) fn resolver_extract_facts(manifest: &Value) -> Result<ResolverFacts, 
     let venv_declared = runtime.get("venv").map(|v| !v.is_null()).unwrap_or(false);
     // `${VAR}` / `${VAR:-fallback}` 先展开再做准入判定：清单不再绑死某台机器的目录，
     // 展开失败（变量缺失且无兜底）时保留原文，让准入闸照实报「非绝对路径」。
-    let binary_path = runtime.get("binary").and_then(Value::as_str).map(|raw| {
-        tool_registry::pin::expand_path(raw).unwrap_or_else(|_| raw.to_string())
-    });
-    let pin_kind = runtime.get("pin_kind").and_then(Value::as_str).map(str::to_string);
+    let binary_path = runtime
+        .get("binary")
+        .and_then(Value::as_str)
+        .map(|raw| tool_registry::pin::expand_path(raw).unwrap_or_else(|_| raw.to_string()));
+    let pin_kind = runtime
+        .get("pin_kind")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let binary_version = runtime
         .get("binary_version")
         .and_then(Value::as_str)
