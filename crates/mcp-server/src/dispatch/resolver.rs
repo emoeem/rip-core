@@ -81,12 +81,22 @@ pub(super) fn resolver_extract_facts(manifest: &Value) -> Result<ResolverFacts, 
         .and_then(|p| p.get("license"))
         .and_then(Value::as_str)
         .is_some();
+    // 身份钉值 = 内容哈希，或（系统工具）版本号 —— 两者都是「可核验的身份」，
+    // 版本钉缺了它就会被当成 registered 而被动升级到容器（BL-03 语义收敛）。
     let identity_pinned = match declared.as_str() {
-        "native_rust" => runtime
-            .get("binary_sha256")
-            .and_then(Value::as_str)
-            .map(resolver_sha256_hex)
-            .unwrap_or(false),
+        "native_rust" => {
+            runtime
+                .get("binary_sha256")
+                .and_then(Value::as_str)
+                .map(resolver_sha256_hex)
+                .unwrap_or(false)
+                || (runtime.get("pin_kind").and_then(Value::as_str) == Some("version")
+                    && runtime
+                        .get("binary_version")
+                        .and_then(Value::as_str)
+                        .map(|v| !v.trim().is_empty())
+                        .unwrap_or(false))
+        }
         "podman_host" => runtime
             .get("image")
             .and_then(Value::as_str)
