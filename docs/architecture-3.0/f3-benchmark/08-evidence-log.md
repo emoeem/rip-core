@@ -238,7 +238,11 @@ grep -n "reqwest" crates/wsw-runtime/Cargo.toml crates/wsw-message/Cargo.toml
 ```bash
 python3 docs/architecture-3.0/f3-benchmark/verify/f3_matrix_check.py
 ```
-校验项见脚本头部 docstring（C1–C10）；期望输出 `OK: 20 dimensions, 18 deps, 0 pending` 且 14 行全 PASS。
+校验项见脚本头部 docstring（C1–C14）；期望输出 `OK: 20 dimensions, 18 deps, 0 pending`，无 `FAIL:` 段，且 `PASS` 行数为 **17**（C1×2 + C2 + C3×2 + C4×2 + C5..C14 各 1）。
+
+> **顺带修正**：本节原写「14 行全 PASS」，实测为 **13**（C1–C10 共 13 处 `ok()` 调用；C3、C4 各拆成两条，故不是 10）。该计数在加 C11–C14 之前就已经写错，属独立于 C11–C14 的笔误。
+
+C11–C14 是 2026-12-13 补入的自洽性检查，专门堵 C1–C10 的结构盲区：C1–C10 只验行数/列数/词表/编号连续/拒绝有理由/数字断言这些**结构**属性，对「统计表算错」「同一口径在两个文件里写不一样」「标题里的中文数字写错」完全不敏感。实证：把三处缺陷（§2 `借鉴` 少计第 2 行、06 白名单含 ISC 而拒因称 ISC 不在白名单、06 §2 标题「五条」实为 6 行）全部还原后，C1–C10 仍然 13 项全 PASS / EXIT=0，C11–C14 才把它们逐条抓出来。
 
 ## 7. 未做 / 做不了的
 

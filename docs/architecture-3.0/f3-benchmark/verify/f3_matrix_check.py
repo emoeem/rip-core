@@ -16,6 +16,12 @@
   C9  08-evidence-log.md §4 的 `pub trait` 清单与 `crates/` 真实声明逐条对账（条数、路径、行号、trait 名）
   C10 各文档里「N 个 `pub trait`」「N 行结论表」这类数字断言必须与 C9/10 号文档实测一致
       （标题含「修正」的章节与含「原写」的行是修正记录，引用旧值，不参与校验）
+  C11 01-matrix.md §2 统计表与 §1 逐行「首个裁决 token」实测一致（计数 + 行号集合），
+      且主裁决三类之和 = 合计（C1-C10 只查结构，查不出统计表算错）
+  C12 许可证白名单口径跨文件一致：06 声明集合 == 07 G1 集合，且不得出现
+      「白名单含 X 却又有拒因称 X 不在白名单」的自相矛盾
+  C13 06 §2 标题里的中文数字（五条/六条…）必须等于表体行数（C10 只认阿拉伯数字）
+  C14 06 裁决分布必须等于正文声称的 6 依赖 / 3 延后 / 9 拒绝
 
 退出码: 0 = 全通过; 1 = 有失败项; 2 = 文件缺失
 """
@@ -346,6 +352,176 @@ def main() -> int:
             f"C10 文档数字断言与实测一致（{len(declared)} 个 pub trait / "
             f"{base_rows} 行结论表）"
         )
+
+    # ---------- C11: §2 统计表与逐行实测一致 ----------
+    TOKEN_RE = re.compile(r"`(已有|借鉴|依赖[:：]|拒绝[:：]|拒绝\(不适用\))")
+    CN_NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6,
+              "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12}
+
+    def _norm(tok: str) -> str:
+        if tok.startswith("已有"):
+            return "已有"
+        if tok.startswith("借鉴"):
+            return "借鉴"
+        if tok.startswith("依赖"):
+            return "依赖"
+        if tok.startswith("拒绝(不适用)"):
+            return "拒绝(不适用)"
+        return "拒绝"
+
+    first_tok: dict[int, str] = {}
+    for r in rows:
+        if len(r) < 8:
+            continue
+        m = TOKEN_RE.findall(r[7])
+        first_tok[int(r[0])] = _norm(m[0]) if m else "?"
+
+    actual: dict[str, set[int]] = {"已有": set(), "借鉴": set(), "依赖": set()}
+    for n, k in first_tok.items():
+        if k in actual:
+            actual[k].add(n)
+
+    def _stat_rows(sec_text: str) -> dict[str, tuple[int, str]]:
+        out: dict[str, tuple[int, str]] = {}
+        for ln in sec_text.splitlines():
+            if not ln.strip().startswith("|"):
+                continue
+            c = cells(ln)
+            if len(c) < 3:
+                continue
+            key = strip_md(c[0]).split("（")[0].strip()
+            if key.startswith("合计"):
+                continue
+            m = re.search(r"(\d+)", c[1])
+            if m:
+                out[key] = (int(m.group(1)), c[2])
+        return out
+
+    def _row_nums(spec: str) -> set[int]:
+        """只取正文段（「；另…」之前的附注不算主裁决行号）。"""
+        body = spec.split("；另")[0]
+        out: set[int] = set()
+        for part in re.split(r"[、；]", body):
+            m = re.match(r"\s*(\d+)", part)
+            if m:
+                out.add(int(m.group(1)))
+        return out
+
+    stat = _stat_rows(section(matrix, "2."))
+    total_m = re.search(r"\*\*合计\*\*\s*\|\s*\*\*(\d+)\*\*", section(matrix, "2."))
+    c11_bad = 0
+    for key, label in (("已有", "已有"), ("借鉴", "借鉴"), ("依赖", "依赖:F3-DEP-NN")):
+        if label not in stat:
+            bad(f"C11 §2 统计表缺 `{label}` 行")
+            c11_bad += 1
+            continue
+        cnt, spec = stat[label]
+        claimed = _row_nums(spec)
+        if claimed != actual[key]:
+            miss = sorted(actual[key] - claimed)
+            extra = sorted(claimed - actual[key])
+            bad(
+                f"C11 §2 `{label}` 行号与逐行实测不符：声称 {sorted(claimed)}，"
+                f"实测 {sorted(actual[key])}"
+                + (f"；漏 {miss}" if miss else "")
+                + (f"；多 {extra}" if extra else "")
+            )
+            c11_bad += 1
+        if cnt != len(claimed):
+            bad(f"C11 §2 `{label}` 计数 {cnt} ≠ 所列行号个数 {len(claimed)}")
+            c11_bad += 1
+    if total_m:
+        t = int(total_m.group(1))
+        got = sum(stat[k][0] for k in ("已有", "借鉴", "依赖:F3-DEP-NN") if k in stat)
+        if got != t:
+            bad(f"C11 §2 主裁决三类之和 {got} ≠ 合计 {t}（统计表自相矛盾）")
+            c11_bad += 1
+    else:
+        bad("C11 §2 找不到「**合计**」行")
+        c11_bad += 1
+    # 附注类：所列行必须真的含该 token
+    for label, tok in (("拒绝:F3-DEP-NN", "拒绝:"), ("拒绝(不适用)", "拒绝(不适用)")):
+        if label not in stat:
+            continue
+        for n in sorted(_row_nums(stat[label][1])):
+            row = next((r for r in rows if int(r[0]) == n), None)
+            if row is None or len(row) < 8:
+                bad(f"C11 §2 `{label}` 引用了不存在的行 {n}")
+                c11_bad += 1
+            elif tok not in row[7]:
+                bad(f"C11 §2 `{label}` 声称第 {n} 行含该值，实测无 `{tok}`")
+                c11_bad += 1
+    if not c11_bad:
+        ok("C11 §2 统计表与逐行实测一致（计数/行号/合计三项闭合）")
+
+    # ---------- C12: 许可证白名单口径跨文件一致 ----------
+    rules = read(RULES)
+    wl_lines = [ln for ln in cands.splitlines() if "许可证白名单" in ln]
+    g1_lines = [ln for ln in rules.splitlines() if ln.strip().startswith("| G1")]
+    c12_bad = 0
+    if not wl_lines:
+        bad("C12 06 找不到「许可证白名单」声明")
+        c12_bad += 1
+    if not g1_lines:
+        bad("C12 07 找不到 G1 许可证门")
+        c12_bad += 1
+    if wl_lines and g1_lines:
+        seg = wl_lines[0].split("：")[-1]
+        seg = re.split(r"之外", seg)[0]
+        wl_has_isc = bool(re.search(r"\bISC\b", seg))
+        g1_has_isc = "ISC" in g1_lines[0]
+        if wl_has_isc != g1_has_isc:
+            bad(
+                f"C12 白名单口径跨文件不一致：06 含 ISC={wl_has_isc}，"
+                f"07 G1 含 ISC={g1_has_isc}"
+            )
+            c12_bad += 1
+        contradicts = [
+            ln for ln in (matrix + cands).splitlines()
+            if "ISC" in ln and "不在白名单" in ln and "许可证白名单" not in ln
+        ]
+        if wl_has_isc and contradicts:
+            bad(
+                f"C12 白名单含 ISC，却有 {len(contradicts)} 处拒因称「ISC 不在白名单」"
+                f"（如 {contradicts[0].strip()[:70]}）"
+            )
+            c12_bad += 1
+    if not c12_bad:
+        ok("C12 许可证白名单口径跨文件一致且无自相矛盾")
+
+    # ---------- C13: 06 §2 标题中文数字 == 表体行数 ----------
+    c13_bad = 0
+    m_cn = re.search(r"^##\s*2\.\s*([一二三四五六七八九十]+)\s*条", cands, re.M)
+    if not m_cn:
+        bad("C13 06 §2 标题找不到「<中文数字>条」形态")
+        c13_bad += 1
+    else:
+        claimed_n = CN_NUM.get(m_cn.group(1))
+        sec2 = section(cands, "2.")
+        n_body = sum(1 for ln in sec2.splitlines() if re.match(r"^\|\s*\d{2}\s*\|", ln))
+        if claimed_n is None:
+            bad(f"C13 06 §2 标题中文数字无法解析：{m_cn.group(1)}")
+            c13_bad += 1
+        elif claimed_n != n_body:
+            bad(f"C13 06 §2 标题写「{m_cn.group(1)}条」（{claimed_n}），表体实际 {n_body} 行")
+            c13_bad += 1
+    if not c13_bad:
+        ok("C13 06 §2 标题中文数字与表体行数一致")
+
+    # ---------- C14: 06 裁决分布 == 正文声称 ----------
+    dist = {"依赖": 0, "延后": 0, "拒绝": 0}
+    for c in dep_rows.values():
+        v = c[6]
+        if "依赖" in v:
+            dist["依赖"] += 1
+        elif "延后" in v:
+            dist["延后"] += 1
+        elif "拒绝" in v:
+            dist["拒绝"] += 1
+    if dist != {"依赖": 6, "延后": 3, "拒绝": 9}:
+        bad(f"C14 06 裁决分布 {dist} ≠ 声称的 6 依赖 / 3 延后 / 9 拒绝")
+    else:
+        ok("C14 06 裁决分布 6 依赖 / 3 延后 / 9 拒绝")
 
     # ---------- 汇总 ----------
     print("\n".join(checks))

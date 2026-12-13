@@ -1,7 +1,7 @@
 # 06 · 生态基础库候选（18 条，F3-DEP-01..18）
 
 - 采集：2026-12-13，crates.io API（`User-Agent: rip-core-arch-audit`），取 `versions[0]` 的 `license` / `created_at` 与 `crate.downloads`
-- 许可证白名单（F4 口径）：**Apache-2.0 / MIT / BSD-2-Clause / BSD-3-Clause / ISC 之外一律视为不通过**
+- 许可证白名单（F4 口径，与 `07-boundary-rules.md` G1 同一集合）：**Apache-2.0 / MIT / BSD-2-Clause / BSD-3-Clause 之外一律视为不通过**
 - 机器检查：`verify/f3_matrix_check.py` 校验编号连续、每条有裁决、拒绝项必须有理由
 
 ## 0. 判据（写死，供 F4 复核）
@@ -39,7 +39,7 @@
 
 > **编号口径**：18 条均为独立候选，无别名、无占位。`08` = oxigraph（拒绝，图存储），`17` = stix（拒绝，不活跃），`18` = fs4（拒绝，与 09 重复）。
 
-## 2. 五条 `依赖` 的引入形态
+## 2. 六条 `依赖` 的引入形态
 
 | 编号 | workspace 落点 | 最小 feature | vendored 影响 |
 |---|---|---|---|
