@@ -28,7 +28,7 @@
 
 | 条目 | 判据载体 | 归属 | 说明 |
 |---|---|---|---|
-| BL-01 | `f5_backlog_check.py --probe` | **新增** | 静态计数：`rp-mcp.rs` 的 `writable_file` 残留 + `crates/mcp-server/tests/` 的生产库路径引用，基线 2+7=9 → 目标 0+0。现有门禁无法表达 |
+| BL-01 | `f5_backlog_check.py --probe` | **新增** | 代码行静态计数（`//` 之后不计）：`rp-mcp.rs` 的 `writable_file` + `crates/mcp-server/tests/**/*.rs` 的生产库路径引用。基线 9 个文本行 = 6 代码行 + 3 注释行 → 目标代码行 0。现有门禁无法表达 |
 | BL-02 | `cargo build --workspace --locked --offline` + `git status --porcelain Cargo.lock` | 现有 | 纯命令，无需新探针 |
 | BL-03 | `scripts/manifest_pin_check.py` | **新增** | 二进制身份比对，现有门禁无此项 |
 | BL-04 | `scripts/registry_reconcile_check.py` | **新增** | 差集判据，现有门禁无此项 |
@@ -95,11 +95,14 @@
 
 **做什么**：三条运行时判据，`--probe` 一次全跑（`--item BL-NN` 只做单条登记完整性，不跑运行时探针）。
 
-- `BL-01`：生产库写路径清零。`crates/mcp-server/src/bin/rp-mcp.rs` 含 `writable_file` 的行数 = 0，`crates/mcp-server/tests/*.rs` 含 `migrations/platform.db` 的行数 = 0。**这条判据在 BL-01 未实施前必然红**（实测残留 9 处：`rp-mcp.rs:67`、`rp-mcp.rs:262` 与 tests 下 7 处）—— 这是它存在的意义（现红）。不用「起服务前后比对库 sha256」：那会让门禁自己写生产库。
+- `BL-01`：生产库写路径清零。判据口径是**代码行**：`crates/mcp-server/src/bin/rp-mcp.rs` 里 `writable_file` 的代码行 = 0，`crates/mcp-server/tests/**/*.rs`（`rglob`，含 `common/` 等子目录）里 `migrations/platform.db` 的代码行 = 0。**这条判据在 BL-01 未实施前必然红**（基线实测残留 6 个代码行：`rp-mcp.rs:67`、`run_tool_e2e.rs:88/416/418`、`subtask_dispatch.rs:150/152`）—— 这是它存在的意义（现红）。两处口径都改过：① 只算代码行，`//` 之后的注释不计（旧的逐行 `in` 判断会把 3 处解释性注释也算成残留，实施者必须删掉「为什么不用 `writable_file`」的说明才可能转绿，判据在教人制造它要防的缺陷）；② 用 `rglob` 而非 `glob("*.rs")`（旧的只扫顶层，往 `tests/common/mod.rs` 塞一行不报）。不用「起服务前后比对库 sha256」：那会让门禁自己写生产库。
 - `BL-21`：契约锁哈希。重算 `schemas/connector-hub/connector-contract-v1.json` 的哈希与锁文件比对。
-- `BL-25`：锚文件条目数 = 16，每条「理由」「上游出处」非空。
+- `BL-25`：锚文件条目数 = 16，且每条按列序 `对象 | 结论 | 理由 | 上游出处` 的第 3、4 列 strip 后非空。**两列非空这句以前是空头承诺** —— 旧实现只判 `len(rows) == 16`，16 行齐备但两列全空与两列填满对判据完全一样（负控 E 实测：旧实现 PASS，新实现 FAIL 并点名全部 16 条）。
 
-**负控**：`--selftest` 跑四条故意写坏的输入，必须全红。这是防止判据自身假绿的必需件。第 4 条专盯归属判据的辨别力：把某条归属改成「现有但完全不可验」，宽松子串判据会放行、精确白名单必须红（评审变异 M1 抓到的真实假绿）。
+**负控**：两套，分别覆盖登记侧与运行时侧。
+
+- `--selftest` 跑四条故意写坏的输入（登记侧），必须全红。第 4 条专盯归属判据的辨别力：把某条归属改成「现有但完全不可验」，宽松子串判据会放行、精确白名单必须红（评审变异 M1 抓到的真实假绿）。
+- `--probe-selftest` 跑运行时判据的 **6 条负控 + 2 条正控**（临时目录树构造，不留产物）：正控 A（BL-01 代码清零、仅留解释性注释 → 必须绿）、负控 B（`tests/common/mod.rs` 塞残留 → 红且点名子目录）、负控 C（顶层塞残留 → 红）、正控 D（行内注释提到路径 → 绿）、负控 E（BL-25 两列全空 → 红）、正控 F（两列填满 → 绿）、负控 G（15 行 → 红）、负控 H（仅一行缺一列 → 红）。**正控是必需的**：只验「能红」的负控无法区分「判据太严以致实施完仍红」与「判据正确」，BL-01 旧实现正是前者。
 
 ---
 
@@ -151,7 +154,7 @@ F1 判「9 条缺陷 8 条零门禁覆盖（89%）」。本清单在门禁侧的
 
 | F1 缺陷 | 门禁侧处置 |
 |---|---|
-| D-0 | `f5_backlog_check.py --probe`（`writable_file` 残留 + tests 生产库引用，9→0） |
+| D-0 | `f5_backlog_check.py --probe`（`writable_file` + tests 生产库引用的**代码行**，6→0；注释不计） |
 | D-1 | CI 加 `--locked`（门禁 4 前置） |
 | D-2 | `manifest_pin_check.py`（新门禁） |
 | D-3 | `registry_reconcile_check.py`（新门禁） |

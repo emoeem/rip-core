@@ -16,9 +16,9 @@
 - **影响面**：`crates/mcp-server`（`bin/rp-mcp.rs`、`dispatch.rs`）、`crates/registry-plane`（`reconcile.rs`）、`crates/tool-registry`（`store.rs`）、`crates/mcp-server/tests/run_tool_e2e.rs`。契约面：`registry-plane` 的 `ReconcileReport` 返回值不变，只新增 `apply` 开关；`tool` 表结构不动。
 - **前置依赖**：无。
 - **验收判据**：
-  1. `grep -n 'writable_file' crates/mcp-server/src/bin/rp-mcp.rs` → 0 行。
-  2. `grep -rn 'migrations/platform.db' crates/mcp-server/tests/` → 0 行。
-  3. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --probe` → `PASS`（静态判据：`rp-mcp.rs` 里 `writable_file` 出现 0 次、`crates/mcp-server/tests/*.rs` 里 `migrations/platform.db` 出现 0 次。不采用「起服务前后比对库 sha256」的写法 —— 那需要真起一次服务，会让门禁自己写生产库）。
+  1. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --probe` → BL-01 为 `PASS`（**代码行**计数：`rp-mcp.rs` 里 `writable_file` 的代码行 = 0、`crates/mcp-server/tests/**/*.rs`（含子目录）里 `migrations/platform.db` 的代码行 = 0，基线 6 行 → 目标 0）。
+  2. 负控（判据自身有辨别力）：`... --probe-selftest` → 正控 A（代码清零、仅留解释性注释 → 绿）与负控 B（往 `tests/common/mod.rs` 塞一行 → 红且点名子目录）必须同时通过。
+  3. **口径说明：`//` 之后不计**。用 `grep -n 'writable_file'` 判 0 行是错的 —— `grep` 不区分代码与注释，会连 `rp-mcp.rs` 里「只在主库已存在时对账：`Pool::open(writable_file)` 对不存在的路径会建库」这段解释一起要求删掉，等于让判据教下一个人把缺陷加回来。同理 `glob("*.rs")` 只扫顶层会漏 `tests/common/` 这类共享 fixture。不采用「起服务前后比对库 sha256」—— 那会让门禁自己写一次生产库。
 - **优先级**：P0
 - **来源**：`D-0`
 
@@ -352,9 +352,9 @@
 - **影响面**：新增一个锚文件。无代码影响。
 - **前置依赖**：无。
 - **验收判据**：
-  1. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --probe` → `PASS`（锚文件条目数 = 16、两列非空）。
+  1. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --probe` → `PASS`（锚文件条目数 = 16，且每条按列序 `对象 | 结论 | 理由 | 上游出处` 的第 3、4 列 strip 后非空）。
   2. `grep -c '^|' docs/architecture-3.0/no-reevaluation-anchors.md` → 16 + 表头与分隔行（即 18）。
-  3. 负控：删掉锚文件一行 → 检查器 exit 1。
+  3. 负控：`... --probe-selftest` 必须通过其中三条 —— 负控 E（16 行齐备但两列全空 → 红）、负控 G（只有 15 行 → 红）、负控 H（仅一行缺「上游出处」→ 红）；正控 F（16 行两列填满 → 绿）。
 - **优先级**：P3
 - **来源**：`F2 §5`、`F4 §1`（拒绝 10 / 延后 3）
 

@@ -10,7 +10,8 @@
   python3 verify/f5_backlog_check.py --all           # 25 条登记完整性 + 三条交叉一致性
   python3 verify/f5_backlog_check.py --item BL-01    # 单条登记完整性（a1/a2/a3 各一项）
   python3 verify/f5_backlog_check.py --probe         # 三条运行时判据（当前应为 RED，实施后转绿）
-  python3 verify/f5_backlog_check.py --selftest      # 四条负控，必须全红
+  python3 verify/f5_backlog_check.py --probe-selftest  # 运行时判据的 6 负控 + 2 正控
+  python3 verify/f5_backlog_check.py --selftest      # 四条登记侧负控，必须全红
 
 退出码：0 全绿 / 1 有失败 / 2 输入缺失
 """
@@ -199,27 +200,44 @@ def check_a3(t: dict[str, str]) -> list[tuple[bool, str]]:
 # ---------------------------------------------------------------- 运行时判据
 
 
-def probe_bl01() -> tuple[bool, str]:
-    """BL-01：生产库不被可写打开、测试不指向仓库内生产库。"""
-    rp_mcp = ROOT / "crates" / "mcp-server" / "src" / "bin" / "rp-mcp.rs"
-    tests_dir = ROOT / "crates" / "mcp-server" / "tests"
+def code_lines(path: Path):
+    """只出代码行：整行 `//` 注释与行内 `//` 之后的部分都剔掉。
+
+    判据口径是「代码行」而不是「文本行」：解释性注释里提到 `writable_file` 或
+    `migrations/platform.db` 不算残留 —— 否则判据会要求把「为什么不用它」的注释
+    一起删掉，等于在教下一个人把缺陷加回来。
+    """
+    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        body = line.split("//", 1)[0]
+        if body.strip():
+            yield i, body
+
+
+def probe_bl01(root: Path = ROOT) -> tuple[bool, str]:
+    """BL-01：生产库不被可写打开、测试不指向仓库内生产库。
+
+    测试目录用 rglob 覆盖子目录 —— `tests/common/` 这类共享 fixture 是同一类
+    风险的常见藏身处，旧的 glob("*.rs") 只扫顶层会漏掉它。
+    """
+    rp_mcp = root / "crates" / "mcp-server" / "src" / "bin" / "rp-mcp.rs"
+    tests_dir = root / "crates" / "mcp-server" / "tests"
     bad: list[str] = []
     if rp_mcp.is_file():
-        for i, line in enumerate(rp_mcp.read_text(encoding="utf-8").splitlines(), 1):
-            if "writable_file" in line:
+        for i, body in code_lines(rp_mcp):
+            if "writable_file" in body:
                 bad.append(f"rp-mcp.rs:{i} writable_file")
     if tests_dir.is_dir():
-        for p in tests_dir.glob("*.rs"):
-            for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-                if "migrations/platform.db" in line:
-                    bad.append(f"{p.name}:{i} 指向仓库内生产库")
-    return (not bad, f"BL-01 生产库写路径已消除（残留 {len(bad)} 处：{bad[:3]}）")
+        for p in sorted(tests_dir.rglob("*.rs")):
+            for i, body in code_lines(p):
+                if "migrations/platform.db" in body:
+                    bad.append(f"{p.relative_to(tests_dir)}:{i} 指向仓库内生产库")
+    return (not bad, f"BL-01 生产库写路径已消除（残留 {len(bad)} 处：{bad}）")
 
 
-def probe_bl21() -> tuple[bool, str]:
+def probe_bl21(root: Path = ROOT) -> tuple[bool, str]:
     """BL-21：契约锁文件存在且哈希与契约文件匹配。"""
-    contract = ROOT / "schemas" / "connector-hub" / "connector-contract-v1.json"
-    lock = ROOT / "schemas" / "connector-hub" / "connector-contract-v1.lock.json"
+    contract = root / "schemas" / "connector-hub" / "connector-contract-v1.json"
+    lock = root / "schemas" / "connector-hub" / "connector-contract-v1.lock.json"
     if not contract.is_file():
         return (False, "BL-21 契约文件缺失，无法判定")
     if not lock.is_file():
@@ -237,15 +255,29 @@ def probe_bl21() -> tuple[bool, str]:
     return (True, f"BL-21 契约锁哈希匹配（{len(hashes)} 个字段）")
 
 
-def probe_bl25() -> tuple[bool, str]:
-    """BL-25：不再评估锚文件存在，条目数 = 16，每条的「理由」「上游出处」非空。"""
-    anchor = ROOT / "docs" / "architecture-3.0" / "no-reevaluation-anchors.md"
+def probe_bl25(root: Path = ROOT) -> tuple[bool, str]:
+    """BL-25：不再评估锚文件存在，条目数 = 16，每条的「理由」「上游出处」非空。
+
+    只数行数是不够的：16 行齐备但「理由」「上游出处」两列全空的锚文件与填满的
+    锚文件对判据完全一样，而文档三处都宣称「两列非空」。这里按列序
+    `对象 | 结论 | 理由 | 上游出处` 逐行校验第 3、4 列。
+    """
+    anchor = root / "docs" / "architecture-3.0" / "no-reevaluation-anchors.md"
     if not anchor.is_file():
         return (False, "BL-25 锚文件不存在（16 条不再评估项未登记）")
     rows = [ln for ln in anchor.read_text(encoding="utf-8").splitlines()
             if re.match(r"^\|\s*(?!对象|---)\S", ln)]
     rows = [r for r in rows if r.count("|") >= 5]
-    return (len(rows) == 16, f"BL-25 锚条目数 = {len(rows)}（应为 16）")
+    empty: list[str] = []
+    for r in rows:
+        cells = [c.strip() for c in r.strip().strip("|").split("|")]
+        # 列序：对象 | 结论 | 理由 | 上游出处
+        if len(cells) < 4 or cells[2] == "" or cells[3] == "":
+            empty.append(cells[0] if cells else "?")
+    if empty:
+        return (False, f"BL-25 锚条目 {len(rows)} 条，其中 {len(empty)} 条「理由」或"
+                       f"「上游出处」为空：{empty[:5]}")
+    return (len(rows) == 16, f"BL-25 锚条目数 = {len(rows)}（应为 16），两列非空")
 
 
 # ---------------------------------------------------------------- 负控
@@ -281,7 +313,103 @@ def selftest(t: dict[str, str]) -> list[tuple[bool, str]]:
     return res
 
 
-# ---------------------------------------------------------------- 入口
+# ---------------------------------------------------------------- 运行时判据的负控
+#
+# `--probe` 的两条判据（BL-01 代码行计数、BL-25 两列非空）都改过实现：
+# BL-01 原来把注释也算残留、且 glob 漏子目录；BL-25 原来只数行数、不看列内容。
+# 这两处都属于「判据看起来在判、其实判不到」的假绿，光靠读代码看不出来，
+# 必须在真目录树上构造输入证明它能红也能绿。这里用临时目录树复跑，不留产物。
+
+
+def _mk_bl01_tree(tmp: Path, rp_lines: list[str], test_files: dict[str, list[str]]) -> Path:
+    """在 tmp 下造一棵只有 BL-01 判据关心的路径的最小树。"""
+    (tmp / "crates/mcp-server/src/bin").mkdir(parents=True)
+    (tmp / "crates/mcp-server/tests").mkdir(parents=True)
+    (tmp / "crates/mcp-server/src/bin/rp-mcp.rs").write_text(
+        "\n".join(rp_lines) + "\n", encoding="utf-8")
+    for name, lines in test_files.items():
+        p = tmp / "crates/mcp-server/tests" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return tmp
+
+
+def _mk_bl25_tree(tmp: Path, rows: list[str]) -> Path:
+    d = tmp / "docs/architecture-3.0"
+    d.mkdir(parents=True)
+    header = ["| 对象 | 结论 | 理由 | 上游出处 |", "|---|---|---|---|"]
+    (d / "no-reevaluation-anchors.md").write_text(
+        "\n".join(header + rows) + "\n", encoding="utf-8")
+    return tmp
+
+
+def probe_selftest() -> list[tuple[bool, str]]:
+    """六条运行时负控 + 两条正控：判据必须能红、也必须能绿。"""
+    import tempfile
+
+    res: list[tuple[bool, str]] = []
+
+    def bl01(rp_lines, test_files):
+        with tempfile.TemporaryDirectory() as d:
+            return probe_bl01(_mk_bl01_tree(Path(d), rp_lines, test_files))[0]
+
+    def bl25(rows):
+        with tempfile.TemporaryDirectory() as d:
+            return probe_bl25(_mk_bl25_tree(Path(d), rows))[0]
+
+    clean_rp = ["let pool = Pool::open(read_only_conn(&path))?;"]
+    comment_rp = clean_rp + [
+        "// 只在主库已存在时对账：`Pool::open(writable_file)` 对不存在的路径会建库"]
+    clean_tests = {"run_tool_e2e.rs": ["let p = copy_path();"],
+                   "subtask_dispatch.rs": ["let p = copy_path();"]}
+    commented_tests = {k: v + ["// 曾经指向 migrations/platform.db，现已改副本"]
+                       for k, v in clean_tests.items()}
+
+    # 正控 A：代码全改、只留解释性注释 → 必须绿（旧实现这里是红）
+    res.append((bl01(comment_rp, commented_tests),
+                "探针正控 A：代码残留清零、仅保留解释性注释 → BL-01 必须绿（注释不计残留）"))
+
+    # 负控 B：子目录 tests/common/mod.rs 塞一行 → 必须红，且路径带子目录
+    sub = dict(clean_tests)
+    sub["common/mod.rs"] = ['pub const P: &str = "migrations/platform.db";']
+    with tempfile.TemporaryDirectory() as d:
+        ok, msg = probe_bl01(_mk_bl01_tree(Path(d), comment_rp, sub))
+    res.append((not ok and "common/mod.rs" in msg,
+                f"探针负控 B：子目录 common/mod.rs 塞残留 → BL-01 必须红且点名子目录  实得 {msg}"))
+
+    # 负控 C：顶层塞同样一行 → 必须红（确认不是只有 rglob 才红）
+    top = dict(clean_tests)
+    top["zz_probe.rs"] = ['pub const P: &str = "migrations/platform.db";']
+    res.append((not bl01(comment_rp, top),
+                "探针负控 C：顶层 zz_probe.rs 塞残留 → BL-01 必须红"))
+
+    # 正控 D：行内注释里提到路径（代码在前）→ 必须绿
+    inline = dict(clean_tests)
+    inline["zz_probe.rs"] = ['let p = copy_path(); // 不要用 migrations/platform.db']
+    res.append((bl01(comment_rp, inline),
+                "探针正控 D：行内注释提到路径 → BL-01 必须绿（`//` 之后不计）"))
+
+    filled = [f"| obj-{i:02d} | 不替换 | 换它断校验链 | F2 §5 |" for i in range(1, 17)]
+
+    # 负控 E：16 行齐备但两列全空 → 必须红（旧实现是绿）
+    empty_cols = [f"| obj-{i:02d} | 不替换 |  |  |" for i in range(1, 17)]
+    res.append((not bl25(empty_cols),
+                "探针负控 E：16 行齐备但「理由」「上游出处」全空 → BL-25 必须红（旧实现假绿）"))
+
+    # 正控 F：16 行两列填满 → 必须绿
+    res.append((bl25(filled),
+                "探针正控 F：16 行两列填满 → BL-25 必须绿"))
+
+    # 负控 G：只有 15 行 → 必须红（条目数）
+    res.append((not bl25(filled[:15]),
+                "探针负控 G：只有 15 行 → BL-25 必须红（条目数不足）"))
+
+    # 负控 H：只有一行缺「上游出处」→ 必须红（只缺一列也要抓）
+    one_missing = ["| obj-01 | 不替换 | 有理由 |  |"] + filled[1:]
+    res.append((not bl25(one_missing),
+                "探针负控 H：仅一行缺「上游出处」→ BL-25 必须红（只缺一列也要抓）"))
+
+    return res
 
 
 def main() -> int:
@@ -290,7 +418,9 @@ def main() -> int:
     g.add_argument("--all", action="store_true", help="全部登记完整性判据（默认）")
     g.add_argument("--item", metavar="BL-NN", help="单条登记完整性")
     g.add_argument("--probe", action="store_true", help="三条运行时判据（当前应 RED）")
-    g.add_argument("--selftest", action="store_true", help="四条负控，必须全红")
+    g.add_argument("--probe-selftest", action="store_true",
+                   help="运行时判据的负控/正控（临时树构造，6 负控 + 2 正控）")
+    g.add_argument("--selftest", action="store_true", help="四条登记侧负控，必须全红")
     ap.add_argument("--json", action="store_true", help="机器可读输出")
     args = ap.parse_args()
 
@@ -309,6 +439,8 @@ def main() -> int:
 
     if args.selftest:
         results = selftest(t)
+    elif args.probe_selftest:
+        results = probe_selftest()
     elif args.probe:
         results = [probe_bl01(), probe_bl21(), probe_bl25()]
     elif args.item:

@@ -113,8 +113,12 @@ def check(t: dict[str, str]) -> list[tuple[bool, str]]:
                                "registry_reconcile_check.py")))
 
     # ---- a3 明确标注新开需求 / 并入既有卡片 ----
-    ck("a3-1 开卡计划覆盖 25 条", set(re.findall(r"BL-\d{2}", plan)) >= set(ids),
-       f"缺 {sorted(set(ids) - set(re.findall(r'BL-\\d{2}', plan)))}")
+    # 注意：证据串必须复用同一个 `plan_ids`，不要在 f-string 里重写正则 ——
+    # v5 修的就是这里：内层写成 r'BL-\\d{2}'（双反斜杠）时 findall 恒为空，
+    # 判据 PASS 而证据恒打印「缺 全部 25 条」，等于证据自相矛盾（见 --selftest 负控 5）。
+    plan_ids = set(re.findall(r"BL-\d{2}", plan))
+    ck("a3-1 开卡计划覆盖 25 条", plan_ids >= set(ids),
+       f"缺 {sorted(set(ids) - plan_ids)}")
     ck("a3-2 每条至少一次归属", all(plan.count(b) >= 1 for b in ids),
        f"缺 {[b for b in ids if plan.count(b) < 1]}")
     ck("a3-3 点名并入目标卡 t-aebaad6e", "t-aebaad6e" in plan)
@@ -124,6 +128,15 @@ def check(t: dict[str, str]) -> list[tuple[bool, str]]:
         m = re.search(rf"REQ-NEW-{code}[^\n]*?\|\s*(\d+)\s*\|", plan)
         ck(f"a3-6 REQ-NEW-{code} 声明条目数 = {n}",
            bool(m) and int(m.group(1)) == n, f"实得 {m.group(1) if m else 'NA'}")
+
+    # ---- 元判据：PASS 行的证据不得自相矛盾 ----
+    # v5 加这条的直接原因：a3-1 曾 PASS 却打印「缺 全部 25 条」（证据串里正则在
+    # f-string 内被写成 r'BL-\\d{2}'，findall 恒空）。判据绿、证据自打脸，
+    # 读日志的人会以为清单坏了。此判据让这种「证据与结论矛盾」直接变红。
+    lying = [msg for ok, msg in res if ok and re.search(r"缺 \[(?!\])", msg)]
+    res.append((not lying,
+                "meta-1 证据自洽：PASS 行不得携带非空「缺」清单"
+                + (f"  违规 {lying}" if lying else "")))
 
     return res
 
@@ -165,6 +178,16 @@ def selftest(t: dict[str, str]) -> list[tuple[bool, str]]:
                      ("归属写成「现有但完全不可验」→ a2 必须红", bad_owner)):
         ok, _ = mutate(fn)
         res.append((ok, f"负控：{name}（变异点须真被改到）"))
+
+    # 负控 5：专盯「判据红了但证据胡说」。v5 之前 a3-1 的证据串恒打印「缺 全部 25 条」，
+    # 于是抹掉 BL-24 时判据确实红、证据却指向错误的 25 条 —— 只验红不验证据会放过它。
+    broken = dict(t)
+    drop_card(broken)  # 把 BL-24 改成 BL-XX，a3-1 应红且只点名 BL-24
+    a31 = next((msg for ok, msg in check(broken) if msg.startswith("a3-1 ")), "")
+    named = "BL-24" in a31 and "BL-01" not in a31
+    res.append((broken["plan"] != t["plan"] and named,
+                "负控：抹掉 BL-24 → a3-1 必须红且证据只点名 BL-24（不得报缺全部 25 条）"
+                f"  实得 {a31 or 'NA'}"))
 
     return res
 
