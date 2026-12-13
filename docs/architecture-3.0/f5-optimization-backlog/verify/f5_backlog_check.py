@@ -10,7 +10,7 @@
   python3 verify/f5_backlog_check.py --all           # 25 条登记完整性 + 三条交叉一致性
   python3 verify/f5_backlog_check.py --item BL-01    # 单条登记完整性（a1/a2/a3 各一项）
   python3 verify/f5_backlog_check.py --probe         # 三条运行时判据（当前应为 RED，实施后转绿）
-  python3 verify/f5_backlog_check.py --selftest      # 三条负控，必须全红
+  python3 verify/f5_backlog_check.py --selftest      # 四条负控，必须全红
 
 退出码：0 全绿 / 1 有失败 / 2 输入缺失
 """
@@ -100,6 +100,18 @@ def bl_ids_in(text: str) -> set[str]:
     return {f"BL-{n}" for n in BL_TOKEN.findall(text)}
 
 
+# 归属列只认这四个取值（归一化后精确相等）。以前用「含『现有』或『新增』子串」判，
+# 于是「现有但完全不可验」这种自相矛盾的写法照样 PASS —— 判据失去辨别力（评审变异 M1 实测）。
+OWNER_VALUES = ("现有", "新增", "现有+新增门禁位", "现有探针+新增门禁位")
+
+
+def normalize_owner(cell: str) -> str:
+    """剥 markdown 强调/反引号、去括注、去空白，得到可精确比对的归属取值。"""
+    s = re.sub(r"[*`_]", "", cell)
+    s = re.sub(r"[（(][^）)]*[）)]", "", s)
+    return re.sub(r"\s+", "", s)
+
+
 # ---------------------------------------------------------------- 三条判据
 
 
@@ -144,10 +156,12 @@ def check_a2(t: dict[str, str]) -> list[tuple[bool, str]]:
     res.append((not no_owner, f"a2 每条判据有门禁归属（缺 {no_owner or '无'}）"))
 
     bad_owner = [
-        bl for bl in EXPECTED_BL
-        if bl in gate and not any(k in gate[bl] for k in ("现有", "新增"))
+        f"{bl}={gate[bl]}"
+        for bl in EXPECTED_BL
+        if bl in gate and normalize_owner(gate[bl]) not in OWNER_VALUES
     ]
-    res.append((not bad_owner, f"a2 归属取值只有「现有」或「新增」（异常 {bad_owner or '无'}）"))
+    res.append((not bad_owner,
+                f"a2 归属取值∈{{{','.join(OWNER_VALUES)}}}（异常 {bad_owner or '无'}）"))
 
     has_selftest = "--selftest" in t["gate"] or "--selftest" in t["backlog"]
     res.append((has_selftest, "a2 新增探针要求带 --selftest 负控（03-gate-impact §3.3）"))
@@ -238,7 +252,7 @@ def probe_bl25() -> tuple[bool, str]:
 
 
 def selftest(t: dict[str, str]) -> list[tuple[bool, str]]:
-    """三条负控：故意破坏输入，对应判据必须变红。"""
+    """四条负控：故意破坏输入，对应判据必须变红。"""
     res: list[tuple[bool, str]] = []
 
     broken = dict(t)
@@ -256,6 +270,14 @@ def selftest(t: dict[str, str]) -> list[tuple[bool, str]]:
     red = not all(ok for ok, _ in check_a3(broken))
     res.append((red, "负控 3：抹掉一条开卡归属 → a3 必须红"))
 
+    # 负控 4：归属列写成自相矛盾的自由文本。宽松子串判据会放行，精确白名单必须红。
+    broken = dict(t)
+    broken["gate"] = re.sub(r"^(\|\s*BL-02\s*\|[^|]*\|)\s*现有\s*\|", r"\1 现有但完全不可验 |",
+                            t["gate"], count=1, flags=re.MULTILINE)
+    mutated = broken["gate"] != t["gate"]
+    red = mutated and not all(ok for ok, _ in check_a2(broken))
+    res.append((red, "负控 4：归属写成「现有但完全不可验」→ a2 必须红（变异点须真被改到）"))
+
     return res
 
 
@@ -268,7 +290,7 @@ def main() -> int:
     g.add_argument("--all", action="store_true", help="全部登记完整性判据（默认）")
     g.add_argument("--item", metavar="BL-NN", help="单条登记完整性")
     g.add_argument("--probe", action="store_true", help="三条运行时判据（当前应 RED）")
-    g.add_argument("--selftest", action="store_true", help="三条负控，必须全红")
+    g.add_argument("--selftest", action="store_true", help="四条负控，必须全红")
     ap.add_argument("--json", action="store_true", help="机器可读输出")
     args = ap.parse_args()
 

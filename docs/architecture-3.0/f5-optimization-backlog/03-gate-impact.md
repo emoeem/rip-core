@@ -28,7 +28,7 @@
 
 | 条目 | 判据载体 | 归属 | 说明 |
 |---|---|---|---|
-| BL-01 | `f5_backlog_check.py --item BL-01` | **新增** | 库指纹前后比对，现有门禁无法表达 |
+| BL-01 | `f5_backlog_check.py --probe` | **新增** | 静态计数：`rp-mcp.rs` 的 `writable_file` 残留 + `crates/mcp-server/tests/` 的生产库路径引用，基线 2+7=9 → 目标 0+0。现有门禁无法表达 |
 | BL-02 | `cargo build --workspace --locked --offline` + `git status --porcelain Cargo.lock` | 现有 | 纯命令，无需新探针 |
 | BL-03 | `scripts/manifest_pin_check.py` | **新增** | 二进制身份比对，现有门禁无此项 |
 | BL-04 | `scripts/registry_reconcile_check.py` | **新增** | 差集判据，现有门禁无此项 |
@@ -48,13 +48,15 @@
 | BL-18 | `grep -n '未入 migrations' migrations/035_registry_entry.sql` | 现有 | 纯命令 |
 | BL-19 | `git diff -U0 -- connector/mod.rs \| grep -E '^[-+].*fn '` | 现有 | 纯命令（签名零变更） |
 | BL-20 | `git diff -- crates/registry-plane/src/authz.rs` → 空 | 现有 | 纯命令 |
-| BL-21 | 契约锁哈希检查 | **新增** | 需新脚本（可并入 `f5_backlog_check.py --item BL-21`） |
+| BL-21 | 契约锁哈希检查 | **新增** | 已实现在 `f5_backlog_check.py --probe` 的 `probe_bl21()`；现红（锁文件尚不存在） |
 | BL-22 | `grep` + `cargo build --offline` + `cargo deny check` | 现有 | 现成命令 |
 | BL-23 | `grep` + `cargo build --offline` + `cargo test -p document-router` | 现有 | 现成命令 |
 | BL-24 | `grep` + `cargo build --offline` + `cargo test -p tool-engine` | 现有 | 现成命令 |
-| BL-25 | 锚文件条目数 = 16 + 两列非空 | **新增**（可并入 `f5_backlog_check.py --item BL-25`） | 结构化计数 |
+| BL-25 | 锚文件条目数 = 16 + 两列非空 | **新增** | 已实现在 `f5_backlog_check.py --probe` 的 `probe_bl25()`；现红（锚文件尚不存在） |
 
-**统计**：现有可验 17 条（68%）、需新增探针 5 条（BL-01/03/04/21/25，20%）、需新增门禁挂载位 2 条（BL-05/09，8%）、纯人工 0 条。
+**统计**：现有可验 18 条（72%，含 BL-13 的「现有（门禁 3）」）、需新增探针 5 条（BL-01/03/04/21/25，20%）、需新增门禁挂载位 2 条（BL-05/09，8%）、纯人工 0 条。18+5+2=25。
+
+**归属列取值口径（机器判据 a2 的实际语义）**：归一化（剥 markdown 强调与反引号、去括注、去空白）后必须**精确等于**下列四值之一：`现有` / `新增` / `现有+新增门禁位` / `现有探针+新增门禁位`。写成「现有但完全不可验」这类自由文本会被判红 —— 判据判的是归属取值本身，不是它读起来像不像「现有」。
 
 ---
 
@@ -91,15 +93,25 @@
 
 ### 3.3 `verify/f5_backlog_check.py`（本卡交付，判 BL-01/21/25）
 
-**做什么**：三条子判据，`--item` 选择，`--all` 全跑。
+**做什么**：三条运行时判据，`--probe` 一次全跑（`--item BL-NN` 只做单条登记完整性，不跑运行时探针）。
 
-- `BL-01`：库指纹不变性。取 `migrations/platform.db` 的 sha256，跑一次只读启动路径，再取 sha256，比对。**这条判据在 BL-01 未实施前必然红** —— 这是它存在的意义（现红）。
+- `BL-01`：生产库写路径清零。`crates/mcp-server/src/bin/rp-mcp.rs` 含 `writable_file` 的行数 = 0，`crates/mcp-server/tests/*.rs` 含 `migrations/platform.db` 的行数 = 0。**这条判据在 BL-01 未实施前必然红**（实测残留 9 处：`rp-mcp.rs:67`、`rp-mcp.rs:262` 与 tests 下 7 处）—— 这是它存在的意义（现红）。不用「起服务前后比对库 sha256」：那会让门禁自己写生产库。
 - `BL-21`：契约锁哈希。重算 `schemas/connector-hub/connector-contract-v1.json` 的哈希与锁文件比对。
 - `BL-25`：锚文件条目数 = 16，每条「理由」「上游出处」非空。
 
-**负控**：`--selftest` 跑三条故意写坏的输入，必须全红。这是防止判据自身假绿的必需件。
+**负控**：`--selftest` 跑四条故意写坏的输入，必须全红。这是防止判据自身假绿的必需件。第 4 条专盯归属判据的辨别力：把某条归属改成「现有但完全不可验」，宽松子串判据会放行、精确白名单必须红（评审变异 M1 抓到的真实假绿）。
 
 ---
+
+### 3.4 `verify/f5_qa_probe.py`（评审侧交付，非作者独立复验）
+
+作者检查器与被判物出自同一人之手，它绿只证明清单符合作者自己的读法。本探针按三条验收条件的原句重新解析同一批 Markdown，**不 import 作者检查器、不复用任何代码**：23 条判据（a1×8 / a2×5 / a3×10），外加 4 条变异负控。两边同时绿才算过。
+
+- `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_qa_probe.py` → `23/23 passed`
+- `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_qa_probe.py --selftest` → `4/4 passed`
+
+**归属判据两边一致**：归一化（剥强调与反引号、去括注、去空白）后精确等于四个合法值之一。变异「现有但完全不可验」在两个探针上都变红（作者 `--all` 23/24、本探针 22/23）。
+
 
 ## 四、门禁挂载位扩展
 
@@ -139,7 +151,7 @@ F1 判「9 条缺陷 8 条零门禁覆盖（89%）」。本清单在门禁侧的
 
 | F1 缺陷 | 门禁侧处置 |
 |---|---|
-| D-0 | `f5_backlog_check.py --item BL-01`（库指纹） |
+| D-0 | `f5_backlog_check.py --probe`（`writable_file` 残留 + tests 生产库引用，9→0） |
 | D-1 | CI 加 `--locked`（门禁 4 前置） |
 | D-2 | `manifest_pin_check.py`（新门禁） |
 | D-3 | `registry_reconcile_check.py`（新门禁） |

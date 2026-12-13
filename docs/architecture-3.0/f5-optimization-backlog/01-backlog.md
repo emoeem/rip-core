@@ -18,7 +18,7 @@
 - **验收判据**：
   1. `grep -n 'writable_file' crates/mcp-server/src/bin/rp-mcp.rs` → 0 行。
   2. `grep -rn 'migrations/platform.db' crates/mcp-server/tests/` → 0 行。
-  3. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --item BL-01` → `PASS`（该判据取库指纹前后比对：启动一次服务后 `sha256` 不变）。
+  3. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --probe` → `PASS`（静态判据：`rp-mcp.rs` 里 `writable_file` 出现 0 次、`crates/mcp-server/tests/*.rs` 里 `migrations/platform.db` 出现 0 次。不采用「起服务前后比对库 sha256」的写法 —— 那需要真起一次服务，会让门禁自己写生产库）。
 - **优先级**：P0
 - **来源**：`D-0`
 
@@ -290,7 +290,7 @@
 - **影响面**：`schemas/connector-hub/`、新增检查脚本、`verify_gates`。
 - **前置依赖**：无。
 - **验收判据**：
-  1. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --item BL-21` → `PASS`（重算契约哈希与锁文件比对）。
+  1. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --probe` → `PASS`（重算契约哈希与锁文件比对）。
   2. `grep -c '"[0-9a-f]\\{64\\}"' schemas/connector-hub/connector-contract-v1.lock.json` → ≥ 1（哈希字段存在）。
   3. 负控：改契约文件一个字节、不更新锁文件 → 检查器 exit 1。
 - **优先级**：P2
@@ -352,7 +352,7 @@
 - **影响面**：新增一个锚文件。无代码影响。
 - **前置依赖**：无。
 - **验收判据**：
-  1. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --item BL-25` → `PASS`（锚文件条目数 = 16、两列非空）。
+  1. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --probe` → `PASS`（锚文件条目数 = 16、两列非空）。
   2. `grep -c '^|' docs/architecture-3.0/no-reevaluation-anchors.md` → 16 + 表头与分隔行（即 18）。
   3. 负控：删掉锚文件一行 → 检查器 exit 1。
 - **优先级**：P3

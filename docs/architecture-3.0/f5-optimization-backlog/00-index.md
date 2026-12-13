@@ -2,7 +2,7 @@
 
 - 卡片：`t-28642e1c` / `REQ-2026-002-05` / 功能点 `p5`
 - 角色：架构师（方案棒）
-- 状态：设计稿（待非作者评审）
+- 状态：**v2 已定案**（非作者评审 lead 通过，`design.status=approved`，定案稿 `d1`）；卡在「待开发」，下一棒是研发按 `04-card-plan.md` 开卡实施
 - 上游：F1 `docs/architecture-3.0/audit-f1/` · F2 `docs/architecture-3.0/f2-reuse-audit/` · F3 `docs/architecture-3.0/f3-benchmark/` · F4 `docs/architecture-3.0/f4-third-party-gate/`
 - 下游：F6（不倒退前置校验与交付，`t-aebaad6e`）以本清单为输入
 
@@ -25,7 +25,8 @@ F5 不重新评估任何上游结论，只做三件事：
 | `02-coverage-map.md` | 上游 → 清单 双向映射表；F1 九条缺陷、F2 四条替换、F4 五条引入的逐条落点；门禁覆盖对照 | a1 |
 | `03-gate-impact.md` | 每条判据挂到哪个门禁或探针；现有 6 道门禁的缺口；新增探针清单 | a2 |
 | `04-card-plan.md` | 开卡计划：新开需求编号、并入既有卡的条目、拆分顺序与依赖 | a3 |
-| `verify/f5_backlog_check.py` | 本清单的机器判据（a1/a2/a3 三条各自可跑，含负控） | a1/a2/a3 |
+| `verify/f5_backlog_check.py` | 本清单的机器判据（`--all` 登记完整性 a1/a2/a3、`--selftest` 四条负控、`--probe` 运行时判据 BL-01/21/25、`--item BL-NN` 单条登记自检） | a1/a2/a3 |
+| `verify/f5_qa_probe.py` | 评审侧非作者独立探针（23 条判据 + 4 条变异负控，不 import 作者检查器） | a1/a2/a3 交叉验证 |
 
 ## 读法
 
