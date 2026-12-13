@@ -34,9 +34,17 @@ run scripts/f3_f4_closure_check.py
 run scripts/tests/test_f3_f4_closure_check.py
 
 # 3. 文档自带的变异负控脚本（存在就跑，验检查器有判别力）
-if [ -x docs/architecture-3.0/f2-reuse-audit/verify/negctl_c6.sh ]; then
-  echo "== docs/architecture-3.0/f2-reuse-audit/verify/negctl_c6.sh"
-  bash docs/architecture-3.0/f2-reuse-audit/verify/negctl_c6.sh
+#
+# negctl_c6.sh 必须带变体名：无参时落到 case 的 *) 分支，打印「未知变体：」并 exit 2。
+# 曾经这里无参调用，导致这条准出门禁在任何分支上恒红（main 也一样），
+# 于是「门禁红」失去了信息量——真正的红也被当成这条已知红忽略掉。
+# 现在逐变体显式跑，每个都必须 NEGCTRL_DISCRIMINATES（rc=0）。
+NEGCTL_C6=docs/architecture-3.0/f2-reuse-audit/verify/negctl_c6.sh
+if [ -x "$NEGCTL_C6" ]; then
+  for variant in start-out-of-range line-out-of-range file-missing start-gt-end cross-doc; do
+    echo "== $NEGCTL_C6 $variant"
+    bash "$NEGCTL_C6" "$variant"
+  done
 fi
 
 echo "QUALITY_OK"
