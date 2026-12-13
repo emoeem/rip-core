@@ -330,6 +330,12 @@ jobs:
       - name: F2 知识数据归属扫描回归
         run: python3 scripts/tests/test_f2_contract_check.py
 
+      # BUG-002：F3↔F4 候选集封闭性检查器的回归。原用例把行锚写成「| 两位数字 |」，
+      # 只命中 §2 引入形态表（F4 数出 5 行、F3 数出 6 行），于是真文档被误判成缩水。
+      # 这里用内联 fixture 钉住行锚与 9 条负控；真文档不在本 checkout 时该用例 skip。
+      - name: F3↔F4 候选集封闭性检查器回归（BUG-002：行锚 / 漂移 / 差异表）
+        run: python3 scripts/tests/test_f3_f4_closure_check.py
+
       - name: 跨 crate 错误码表回归（A3：生成/一致性/负控）
         run: python3 scripts/tests/test_error_catalog.py
 
