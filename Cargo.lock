@@ -840,6 +840,7 @@ version = "0.2.0"
 dependencies = [
  "database",
  "domain",
+ "report-engine",
  "serde",
  "serde_json",
  "tool-engine",
