@@ -134,7 +134,30 @@ pub fn probe_manifest(manifest: &Value) -> ProbeOutcome {
         }
     }
 
-    // 2) 按 probe.type 分派。
+    // 1.5) 「必须能被探」的前提：只有可执行工具才谈得上健康。
+    //
+    // 缺陷背景（审计 2026-12-13）：`manifests/` 下混着三类**不是工具**的文件 ——
+    //   · `kind=knowledge`（知识源插件，10 个）：没有 runtime，只有 source；
+    //   · `kind=model_provider`（1 个）：没有 runtime，只有 authority/模型清单；
+    //   · 无 `kind` 的索引/声明文件（`plugins/catalog.json`、
+    //     `capabilities/host-catalog-seed.json`、`packs/planned/*.json`）：顶层
+    //     是 `entries` / `pack_id`，连 id 都没有。
+    // 它们此前一律落进「manifest 缺 health.probe ⇒ unhealthy」，于是整批
+    // manifest 的健康面里 19 条 unhealthy 有 18 条是这种**类别误判**，真该修
+    // 的失效工具被淹在里面。判据按其自身形状（有没有 runtime / kind 词），
+    // 不看目录名 —— 目录名会把 `manifests/tools/` 之外的一切都误伤。
+    let kind = manifest.get("kind").and_then(Value::as_str);
+    let has_runtime = manifest.get("runtime").is_some();
+    if !has_runtime && kind != Some("tool") {
+        return ProbeOutcome::new(
+            NOT_APPLICABLE,
+            format!(
+                "非可执行条目（kind={}，无 runtime）：不参与健康探测",
+                kind.unwrap_or("<无 kind 的索引/声明文件>")
+            ),
+        );
+    }
+
     let probe = match manifest.get("health").and_then(|h| h.get("probe")) {
         Some(p) => p,
         None => return ProbeOutcome::new(UNHEALTHY, "manifest 缺 health.probe"),
@@ -427,6 +450,56 @@ mod tests {
             "health": {"probe": {"type": "none"}}
         });
         assert_eq!(probe_manifest(&m).state, NOT_APPLICABLE);
+    }
+
+    /// 非可执行条目不该被当成「失效工具」。
+    ///
+    /// 缺陷背景：`manifests/plugins/*.json`（kind=knowledge）、
+    /// `manifests/model-providers/*.json`（kind=model_provider）以及
+    /// `plugins/catalog.json` / `capabilities/host-catalog-seed.json` /
+    /// `packs/planned/*.json`（无 kind 的索引与声明文件）都没有 `runtime`。
+    /// 修复前它们全部落进「manifest 缺 health.probe ⇒ unhealthy」，
+    /// 19 条 unhealthy 里 18 条是这种类别误判。
+    #[test]
+    fn non_executable_manifest_kinds_are_not_applicable_not_unhealthy() {
+        // 知识源插件：有 kind、无 runtime、无 health。
+        let knowledge = json!({
+            "schema_version": "1",
+            "id": "knowledge.cve-v5",
+            "kind": "knowledge",
+            "source": {"type": "url", "uri": "https://example.invalid/cve.json"}
+        });
+        assert_eq!(probe_manifest(&knowledge).state, NOT_APPLICABLE);
+
+        // 模型供应商：有 kind、无 runtime。
+        let provider = json!({
+            "schema_version": "1",
+            "kind": "model_provider",
+            "entry_key": "openai.compatible"
+        });
+        assert_eq!(probe_manifest(&provider).state, NOT_APPLICABLE);
+
+        // 索引/声明文件：连 kind 都没有，顶层是 entries / pack_id。
+        let catalog = json!({"schema_version": "1", "entries": [], "content_sha256": "0"});
+        assert_eq!(probe_manifest(&catalog).state, NOT_APPLICABLE);
+        let pack = json!({"schema_version": "1", "pack_id": "document", "status": "planned"});
+        assert_eq!(probe_manifest(&pack).state, NOT_APPLICABLE);
+
+        // 反例（负控）：**声明自己是 tool 却没有 runtime** 仍然是缺陷，
+        // 不能被这条豁免顺手放过。
+        let broken_tool = json!({"schema_version": "1", "id": "rip.x", "kind": "tool"});
+        assert_eq!(probe_manifest(&broken_tool).state, UNHEALTHY);
+        assert!(probe_manifest(&broken_tool)
+            .detail
+            .contains("缺 health.probe"));
+
+        // 反例（负控）：**有 runtime 但缺 health** 也仍然是缺陷。
+        let no_probe = json!({
+            "id": "rip.x",
+            "runtime": {"type": "native_rust", "binary": "/bin/sh"},
+            "kind": "tool"
+        });
+        assert_eq!(probe_manifest(&no_probe).state, UNHEALTHY);
     }
 
     #[test]

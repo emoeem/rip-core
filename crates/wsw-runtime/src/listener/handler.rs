@@ -294,7 +294,7 @@ pub struct Counters {
 impl Counters {
     /// 五态错误 +1。
     pub fn bump_error(&self, class: ProxyErrorClass) {
-        let mut m = self.errors.lock().expect("counters mutex");
+        let mut m = self.errors.lock().unwrap_or_else(|e| e.into_inner());
         *m.entry(class.as_str()).or_insert(0) += 1;
     }
 
@@ -302,7 +302,7 @@ impl Counters {
     pub fn error_counts(&self) -> BTreeMap<String, u64> {
         self.errors
             .lock()
-            .expect("counters mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .map(|(k, v)| (k.to_string(), *v))
             .collect()
@@ -393,12 +393,18 @@ impl ListenerShared {
 
     /// 取走 exchange 落库通道接收端（worker spawn 用；二次调用 None）。
     pub fn take_persist_rx(&self) -> Option<tokio::sync::mpsc::Receiver<ExchangeRow>> {
-        self.persist_rx.lock().expect("persist rx mutex").take()
+        self.persist_rx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     /// 取走 WS 帧落库通道接收端（worker spawn 用；二次调用 None）。
     pub fn take_wsframe_rx(&self) -> Option<tokio::sync::mpsc::Receiver<persist::WsFrameRow>> {
-        self.wsframe_rx.lock().expect("wsframe rx mutex").take()
+        self.wsframe_rx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     /// WS 帧行 try_send（满载 → 丢行 + 计数 + 结构化日志，不等待不重试；
@@ -461,12 +467,12 @@ impl ListenerShared {
 
     /// 当前六态。
     pub fn state(&self) -> ListenerState {
-        *self.state.lock().expect("listener state mutex")
+        *self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// 六态跃迁（非法跃迁 Err，既有 transition 词表）。
     pub fn set_state(&self, next: ListenerState) -> Result<ListenerState, crate::StateError> {
-        let mut guard = self.state.lock().expect("listener state mutex");
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         *guard = guard.transition(next)?;
         Ok(*guard)
     }
@@ -665,7 +671,7 @@ impl ExchangeCapture {
     pub fn __test_set_started_ms(&self, ms: u64) {
         self.inner
             .lock()
-            .expect("exchange capture mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .started_ms = ms;
     }
 
@@ -714,7 +720,7 @@ impl ExchangeCapture {
         shared
             .pending_captures
             .lock()
-            .expect("pending captures mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .insert(exchange_id, Arc::clone(&arc));
         arc
     }
@@ -738,7 +744,7 @@ impl ExchangeCapture {
                 .collect::<Vec<_>>(),
         )
         .unwrap_or_else(|_| "[]".into());
-        let mut inner = self.inner.lock().expect("exchange capture mutex");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.request_headers_json.is_none() {
             inner.request_headers_json = Some(json);
             inner.request_headers_plain = pairs;
@@ -747,7 +753,7 @@ impl ExchangeCapture {
 
     /// 请求体产出登记（流末 CAS 完成面 / 拦截聚合面 / 中断面）。
     pub fn register_request_body(&self, outcome: BodyOutcome) {
-        let mut inner = self.inner.lock().expect("exchange capture mutex");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.request_body.is_none() {
             inner.request_body = Some(outcome);
         }
@@ -772,7 +778,7 @@ impl ExchangeCapture {
                 .collect::<Vec<_>>(),
         )
         .unwrap_or_else(|_| "[]".into());
-        let mut inner = self.inner.lock().expect("exchange capture mutex");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.response_status.is_none() {
             inner.response_status = Some(status as i64);
             inner.response_headers_json = Some(json);
@@ -784,7 +790,7 @@ impl ExchangeCapture {
     /// 响应体产出登记（流末 / 中断面；本侧登记即触发推行——响应侧是
     /// 单行推行的默认触发点，W3-D2.1）。
     pub fn register_response_body(&self, outcome: BodyOutcome) {
-        let mut inner = self.inner.lock().expect("exchange capture mutex");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.response_body.is_none() {
             inner.response_body = Some(outcome);
         }
@@ -794,7 +800,7 @@ impl ExchangeCapture {
     /// 无服务端响应面（拦截 Drop / Modified-Forward scope 拒 / TTL 自动放行
     /// 前已回本地响应——本地 503/403 不经 handle_response）：立即 partial 行。
     pub fn mark_no_response(&self) {
-        let mut inner = self.inner.lock().expect("exchange capture mutex");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.no_response = true;
         self.try_push(&mut inner);
     }
@@ -808,7 +814,7 @@ impl ExchangeCapture {
         self.shared
             .pending_captures
             .lock()
-            .expect("pending captures mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&inner.exchange_id);
         let completed_ms = now_ms();
         let row = self.build_row(inner, completed_ms);
@@ -820,7 +826,7 @@ impl ExchangeCapture {
     /// （集成测试面消费：#[doc(hidden)] 清扫兜底断言。）
     #[doc(hidden)]
     pub fn sweep_push_stale(&self, now_ms_v: u64) -> usize {
-        let mut inner = self.inner.lock().expect("exchange capture mutex");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.pushed {
             return 0;
         }
@@ -831,7 +837,7 @@ impl ExchangeCapture {
         self.shared
             .pending_captures
             .lock()
-            .expect("pending captures mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&inner.exchange_id);
         let row = self.build_row(&inner, now_ms_v);
         self.shared.push_exchange_row(row);
@@ -843,7 +849,7 @@ impl ExchangeCapture {
     pub fn started_ms(&self) -> u64 {
         self.inner
             .lock()
-            .expect("exchange capture mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .started_ms
     }
 
@@ -1015,18 +1021,18 @@ impl InterceptCoordinator {
         let ms = now_ms();
         let id = persist::generate_intercept_id();
         {
-            let mut queue = self.queue.lock().expect("queue mutex");
+            let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.expire(ms);
             queue.enqueue(&id, ms)?;
         }
         let (tx, rx) = oneshot::channel();
         self.waiters
             .lock()
-            .expect("waiters mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .insert(id.clone(), tx);
         self.deadlines
             .lock()
-            .expect("deadlines mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .insert(id.clone(), ms.saturating_add(self.ttl_ms));
         if let Some(store) = &self.persist {
             let row = InterceptRow {
@@ -1069,12 +1075,20 @@ impl InterceptCoordinator {
         let ms = now_ms();
         let state = action.state();
         {
-            let mut queue = self.queue.lock().expect("queue mutex");
+            let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.expire(ms);
             queue.resolve(id, state, ms)?;
         }
-        self.deadlines.lock().expect("deadlines mutex").remove(id);
-        if let Some(tx) = self.waiters.lock().expect("waiters mutex").remove(id) {
+        self.deadlines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        if let Some(tx) = self
+            .waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id)
+        {
             let _ = tx.send(action.clone());
         }
         if let Some(store) = &self.persist {
@@ -1096,12 +1110,18 @@ impl InterceptCoordinator {
     pub fn on_timeout(&self, id: &str, now_iso_str: &str) {
         let ms = now_ms();
         {
-            let mut queue = self.queue.lock().expect("queue mutex");
+            let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.expire(ms);
             let _ = queue.resolve(id, InterceptState::Expired, ms);
         }
-        self.deadlines.lock().expect("deadlines mutex").remove(id);
-        self.waiters.lock().expect("waiters mutex").remove(id);
+        self.deadlines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
         if let Some(store) = &self.persist {
             let _ = store.resolve_intercept(
                 id,
@@ -1123,21 +1143,27 @@ impl InterceptCoordinator {
     pub fn shutdown(&self, now_iso_str: &str) {
         let ms = now_ms();
         let ids: Vec<String> = {
-            let mut queue = self.queue.lock().expect("queue mutex");
+            let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.expire(ms);
             self.deadlines
                 .lock()
-                .expect("deadlines mutex")
+                .unwrap_or_else(|e| e.into_inner())
                 .keys()
                 .cloned()
                 .collect()
         };
         for id in ids {
-            let mut queue = self.queue.lock().expect("queue mutex");
+            let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
             let _ = queue.resolve(&id, InterceptState::Expired, ms);
         }
-        self.waiters.lock().expect("waiters mutex").clear();
-        self.deadlines.lock().expect("deadlines mutex").clear();
+        self.waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.deadlines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         if let Some(store) = &self.persist {
             if let Err(e) = store.expire_all_queued(now_iso_str, "listener_stopped") {
                 tracing_error!(class = "parse_framing", cause = %e, "shutdown expire failed");
@@ -1155,13 +1181,13 @@ impl InterceptCoordinator {
                 continue;
             }
             let enqueue_ok = {
-                let mut queue = self.queue.lock().expect("queue mutex");
+                let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
                 queue.enqueue(&row.intercept_id, ms).map(|_| ()).is_ok()
             };
             if enqueue_ok {
                 self.deadlines
                     .lock()
-                    .expect("deadlines mutex")
+                    .unwrap_or_else(|e| e.into_inner())
                     .insert(row.intercept_id.clone(), deadline_u);
             }
         }
@@ -1169,7 +1195,10 @@ impl InterceptCoordinator {
 
     /// 队列 pending 数（状态页）。
     pub fn pending(&self) -> usize {
-        self.queue.lock().expect("queue mutex").pending()
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending()
     }
 }
 
@@ -2238,7 +2267,11 @@ impl WswHandler {
         client_addr: std::net::SocketAddr,
     ) -> Arc<WsConnCapture> {
         let key = format!("{client_addr}|{endpoint}");
-        let mut conns = self.ws_state.conns.lock().expect("ws capture mutex");
+        let mut conns = self
+            .ws_state
+            .conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = conns.get(&key) {
             return Arc::clone(existing);
         }

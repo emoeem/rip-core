@@ -9,7 +9,10 @@
  "runtime": {
   "type": "native_rust",
   "binary": "/usr/bin/katana",
-  "binary_sha256": "e3d6642c73658f3c7efaa2293cdec0eac562f93a7ddb59bd16e795bdcaf90515",
+  "pin_kind": "version",
+  "binary_version": "1.9.0",
+  "package": "katana-pd",
+  "version_argv": ["-version"],
   "argv_template": [
    "-u",
    "{{target}}",

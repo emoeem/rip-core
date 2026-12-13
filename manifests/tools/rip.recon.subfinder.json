@@ -9,7 +9,10 @@
  "runtime": {
   "type": "native_rust",
   "binary": "/usr/bin/subfinder",
-  "binary_sha256": "31cda39a98337f1d721011cdbec101268ea289eab7cd69d6109126da790b83ae",
+  "pin_kind": "version",
+  "binary_version": "2.17.0",
+  "package": "subfinder",
+  "version_argv": ["-version"],
   "argv_template": [
    "-d",
    "{{domain}}",

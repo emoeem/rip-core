@@ -133,7 +133,7 @@ pub struct FamilyGuard {
 
 impl Drop for FamilyGuard {
     fn drop(&mut self) {
-        let mut slots = self.inner.slots.lock().expect("family limiter mutex");
+        let mut slots = self.inner.slots.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = slots.get_mut(&self.family) {
             slot.active = slot.active.saturating_sub(1);
             slot.cv.notify_one();
@@ -143,7 +143,7 @@ impl Drop for FamilyGuard {
                 .inner
                 .caller_active
                 .lock()
-                .expect("family limiter caller mutex");
+                .unwrap_or_else(|e| e.into_inner());
             if let Some(count) = caller_active.get_mut(caller) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
@@ -170,7 +170,7 @@ impl FamilyLimiter {
 
     /// 非阻塞占位：族内槽位已满返回 None（测试与探测面）。
     pub fn try_acquire(&self, family: &str) -> Option<FamilyGuard> {
-        let mut slots = self.inner.slots.lock().expect("family limiter mutex");
+        let mut slots = self.inner.slots.lock().unwrap_or_else(|e| e.into_inner());
         Self::try_locked(&self.inner, &mut slots, family)
     }
 
@@ -202,7 +202,7 @@ impl FamilyLimiter {
     pub fn acquire(&self, family: &str) -> FamilyGuard {
         loop {
             let cv = {
-                let mut slots = self.inner.slots.lock().expect("family limiter mutex");
+                let mut slots = self.inner.slots.lock().unwrap_or_else(|e| e.into_inner());
                 let slot = slots.entry(family.to_string()).or_insert_with(|| Slot {
                     active: 0,
                     cv: Arc::new(Condvar::new()),
@@ -217,7 +217,7 @@ impl FamilyLimiter {
                 }
                 Arc::clone(&slot.cv)
             };
-            let mut slots = self.inner.slots.lock().expect("family limiter mutex");
+            let mut slots = self.inner.slots.lock().unwrap_or_else(|e| e.into_inner());
             let (guard, _) = cv
                 .wait_timeout(slots, Duration::from_millis(500))
                 .expect("family limiter condvar");
@@ -236,12 +236,12 @@ impl FamilyLimiter {
         caller: Option<&str>,
         caller_cap: Option<usize>,
     ) -> Option<FamilyGuard> {
-        let mut slots = self.inner.slots.lock().expect("family limiter mutex");
+        let mut slots = self.inner.slots.lock().unwrap_or_else(|e| e.into_inner());
         let mut caller_active = self
             .inner
             .caller_active
             .lock()
-            .expect("family limiter caller mutex");
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(cid) = caller {
             if let Some(cap) = caller_cap {
                 let active = caller_active.get(cid).copied().unwrap_or(0);
@@ -270,12 +270,12 @@ impl FamilyLimiter {
         caller_cap: Option<usize>,
     ) -> FamilyGuard {
         loop {
-            let mut slots = self.inner.slots.lock().expect("family limiter mutex");
+            let mut slots = self.inner.slots.lock().unwrap_or_else(|e| e.into_inner());
             let mut caller_active = self
                 .inner
                 .caller_active
                 .lock()
-                .expect("family limiter caller mutex");
+                .unwrap_or_else(|e| e.into_inner());
             let caller_full = match (caller, caller_cap) {
                 (Some(cid), Some(cap)) => caller_active.get(cid).copied().unwrap_or(0) >= cap,
                 _ => false,
@@ -326,7 +326,7 @@ impl FamilyLimiter {
         self.inner
             .caller_active
             .lock()
-            .expect("family limiter caller mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .get(caller)
             .copied()
             .unwrap_or(0)

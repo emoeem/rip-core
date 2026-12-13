@@ -1183,7 +1183,7 @@ impl StaticCatalogProvider {
     }
 
     fn lock(&self) -> MutexGuard<'_, ProviderInner> {
-        self.inner.lock().expect("capability provider mutex")
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// 指纹计算（F §5.1 公式）：sha256(canonical_json({bin_sha256, capset,

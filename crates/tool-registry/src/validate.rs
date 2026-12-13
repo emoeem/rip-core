@@ -912,10 +912,49 @@ fn rule4_runtime(
             }
             if allowlist_shape {
                 // 可执行路径唯一来源 = Manifest 固定绝对值（D3 否决 PATH 名称解析）。
-                if !binary.starts_with('/') {
-                    return Err(err4(format!(
-                        "runtime.binary {binary:?} must be an absolute path (`/` prefix) when native_rust allowlist pin/whitelist fields are present (RT-1 ADR D3)"
-                    )));
+                // BL-03：允许 `${VAR}` / `${VAR:-/abs}` 形态（清单不再绑死某台机器的目录），
+                // 但展开后仍必须绝对 —— 校验与执行面共用 pin::resolve_binary_path，
+                // 避免「登记面放行、派发面拒绝」两套口径。
+                crate::pin::resolve_binary_path(binary).map_err(err4)?;
+                // BL-03 钉值口径：sha256（缺省）或 version（系统工具）。
+                let runtime_value = Value::Object(runtime.clone());
+                match crate::pin::pin_kind_of(&runtime_value).map_err(err4)? {
+                    crate::pin::PinKind::Sha256 => {}
+                    crate::pin::PinKind::Version => {
+                        // 版本软钉：必须有可比对的版本号；同时不得再挂一个哈希（两种口径互斥，
+                        // 否则「到底信哪个」没有答案）。
+                        if runtime.contains_key("binary_sha256") {
+                            return Err(err4(
+                                "runtime.pin_kind=version 时不得同时给出 binary_sha256（两种钉值口径互斥，BL-03）"
+                                    .to_string(),
+                            ));
+                        }
+                        let ver = req_str(runtime, "binary_version").map_err(|_| {
+                            err4(
+                                "runtime.binary_version is required when pin_kind=version (BL-03)"
+                                    .to_string(),
+                            )
+                        })?;
+                        if ver.trim().is_empty() {
+                            return Err(err4(
+                                "runtime.binary_version must be non-empty when pin_kind=version (BL-03)"
+                                    .to_string(),
+                            ));
+                        }
+                        if let Some(v) = runtime.get("version_argv") {
+                            let arr = v.as_array().ok_or_else(|| {
+                                err4("runtime.version_argv must be an array".to_string())
+                            })?;
+                            if arr.iter().any(|i| {
+                                !i.is_string() || i.as_str().unwrap_or_default().is_empty()
+                            }) {
+                                return Err(err4(
+                                    "runtime.version_argv entries must be non-empty strings"
+                                        .to_string(),
+                                ));
+                            }
+                        }
+                    }
                 }
                 if let Some(v) = runtime.get("binary_sha256") {
                     let s = v.as_str().ok_or_else(|| {

@@ -15,9 +15,56 @@ pub fn sha256_hex(data: &[u8]) -> String {
     data_encoding::HEXLOWER.encode(&Sha256::digest(data))
 }
 
+/// 流式 SHA-256 累积器（分块喂入，不为大文件攒整份内存）。
+///
+/// 存在理由：`sha256_hex(&[u8])` 要求调用方先把全部字节读进内存，
+/// 对「清单驱动的任意文件哈希」（plugin-registry 的 checksums.sha256）
+/// 等于把文件大小变成内存占用。这里给出同一实现口径的分块版本。
+///
+/// 与 [`sha256_hex`] 输出等价（同一 RustCrypto sha2 0.10 + 同一 HEXLOWER 编码器）。
+#[derive(Debug, Default)]
+pub struct Sha256Stream {
+    hasher: Sha256,
+}
+
+impl Sha256Stream {
+    /// 新建空累积器。
+    pub fn new() -> Self {
+        Self {
+            hasher: Sha256::new(),
+        }
+    }
+
+    /// 喂入一段字节。
+    pub fn update(&mut self, chunk: &[u8]) {
+        self.hasher.update(chunk);
+    }
+
+    /// 收尾，返回 64 字符小写 hex。
+    pub fn finish(self) -> String {
+        data_encoding::HEXLOWER.encode(&self.hasher.finalize())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_matches_one_shot() {
+        // 分块喂入与一次性哈希必须逐字节一致（多块 + 空块边界）。
+        let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        let one_shot = sha256_hex(&data);
+        let mut s = Sha256Stream::new();
+        for chunk in data.chunks(7777) {
+            s.update(chunk);
+        }
+        s.update(b"");
+        assert_eq!(s.finish(), one_shot);
+
+        // 空输入与 sha256_hex(b"") 一致。
+        assert_eq!(Sha256Stream::new().finish(), sha256_hex(b""));
+    }
 
     #[test]
     fn fips_180_4_vectors() {

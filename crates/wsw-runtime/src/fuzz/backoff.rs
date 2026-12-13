@@ -81,7 +81,7 @@ impl BackoffGate {
             + 1;
         let delay = self.delay_for(streak, retry_after);
         if !delay.is_zero() {
-            let mut slot = self.not_before.lock().expect("backoff mutex");
+            let mut slot = self.not_before.lock().unwrap_or_else(|e| e.into_inner());
             let candidate = Instant::now() + delay;
             // 只推后不提前：并发在途的多个 429 取最保守的那个。
             let merged = match *slot {
@@ -108,7 +108,7 @@ impl BackoffGate {
         if self.max_delay_ms == 0 {
             return Duration::ZERO;
         }
-        let slot = self.not_before.lock().expect("backoff mutex");
+        let slot = self.not_before.lock().unwrap_or_else(|e| e.into_inner());
         match *slot {
             Some(at) => at.saturating_duration_since(Instant::now()),
             None => Duration::ZERO,

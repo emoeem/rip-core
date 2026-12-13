@@ -47,10 +47,158 @@ fn die_json(code: &str, message: &str) -> ! {
     std::process::exit(1);
 }
 
+/// BL-03 `rp-tool pin` 的单份清单结果。
+///
+/// 为什么回写用「按字段文本替换」而不是「解析—改值—整份重序列化」：
+/// 清单是给人读的声明面，整份重排会把一次 repin 变成几百行 diff，评审时
+/// 看不出「到底只改了哈希」。
+fn pin_one(manifest_path: &PathBuf, write: bool) -> Value {
+    let raw = match std::fs::read_to_string(manifest_path) {
+        Ok(t) => t,
+        Err(e) => {
+            return json!({"file": manifest_path.display().to_string(), "status": "error",
+                          "note": format!("read failed: {e}")})
+        }
+    };
+    let doc: Value = match serde_yaml_ng::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({"file": manifest_path.display().to_string(), "status": "error",
+                          "note": format!("parse failed: {e}")})
+        }
+    };
+    let runtime = doc.get("runtime").cloned().unwrap_or(Value::Null);
+    let name = doc
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| manifest_path.to_str().unwrap_or(""))
+        .to_string();
+    if runtime.get("type").and_then(Value::as_str) != Some("native_rust") {
+        return json!({"file": name, "status": "skip", "note": "runtime.type != native_rust"});
+    }
+    let Some(raw_binary) = runtime.get("binary").and_then(Value::as_str) else {
+        return json!({"file": name, "status": "skip", "note": "no runtime.binary"});
+    };
+    let binary = match tool_registry::pin::resolve_binary_path(raw_binary) {
+        Ok(p) => p,
+        Err(e) => return json!({"file": name, "status": "error", "note": e}),
+    };
+    let pin_kind = match tool_registry::pin::pin_kind_of(&runtime) {
+        Ok(k) => k,
+        Err(e) => return json!({"file": name, "status": "error", "note": e}),
+    };
+
+    match pin_kind {
+        tool_registry::pin::PinKind::Version => {
+            let argv: Vec<String> = runtime
+                .get("version_argv")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_else(|| vec!["--version".to_string()]);
+            let out = std::process::Command::new(&binary).args(&argv).output();
+            let text = match out {
+                Ok(o) => format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                ),
+                Err(e) => {
+                    return json!({"file": name, "status": "missing",
+                                  "note": format!("probe {binary} failed: {e}")})
+                }
+            };
+            // ProjectDiscovery 系工具打的是 `v1.9.0`，ptrace 系打 `9.1`；
+            // 统一剥掉前导 v 再判「是不是版本号」，否则 `v1.9.0` 会被当成普通单词跳过。
+            let actual = text.split_whitespace().find_map(|tok| {
+                let t = tok
+                    .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-')
+                    .trim_start_matches(['v', 'V']);
+                let mut chars = t.chars();
+                match chars.next() {
+                    Some(c) if c.is_ascii_digit() && t.contains('.') => Some(t.to_string()),
+                    _ => None,
+                }
+            });
+            let before = runtime
+                .get("binary_version")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let Some(actual) = actual else {
+                return json!({"file": name, "status": "unprobeable", "pin_kind": "version",
+                              "note": format!("no version token in probe output: {}",
+                                              text.lines().next().unwrap_or("").trim())});
+            };
+            let changed = before.as_deref() != Some(actual.as_str());
+            let mut wrote = false;
+            if write && changed {
+                wrote = rewrite_field(manifest_path, &raw, "binary_version", &actual);
+            }
+            json!({"file": name, "status": if changed { "drift" } else { "ok" },
+                   "pin_kind": "version", "binary": binary, "before": before,
+                   "after": actual, "written": wrote})
+        }
+        tool_registry::pin::PinKind::Sha256 => {
+            let actual = match tool_registry::pin::sha256_of_file(&binary) {
+                Ok(h) => h,
+                Err(e) => return json!({"file": name, "status": "missing", "note": e}),
+            };
+            let before = runtime
+                .get("binary_sha256")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let changed = before.as_deref() != Some(actual.as_str());
+            let mut wrote = false;
+            if write && changed {
+                wrote = if before.is_some() {
+                    rewrite_field(manifest_path, &raw, "binary_sha256", &actual)
+                } else {
+                    false
+                };
+            }
+            json!({"file": name, "status": if changed { "drift" } else { "ok" },
+                   "pin_kind": "sha256", "binary": binary, "before": before,
+                   "after": actual, "written": wrote})
+        }
+    }
+}
+
+/// 把清单里某个字符串字段的**值**就地替换（保持其余字节不动）。
+fn rewrite_field(path: &PathBuf, raw: &str, field: &str, new_value: &str) -> bool {
+    let needle = format!("\"{field}\"");
+    let Some(at) = raw.find(&needle) else {
+        return false;
+    };
+    let rest = &raw[at + needle.len()..];
+    let Some(colon) = rest.find(':') else {
+        return false;
+    };
+    let after_colon = &rest[colon + 1..];
+    let Some(q1_rel) = after_colon.find('"') else {
+        return false;
+    };
+    let after_q1 = &after_colon[q1_rel + 1..];
+    let Some(q2_rel) = after_q1.find('"') else {
+        return false;
+    };
+    let value_start = at + needle.len() + colon + 1 + q1_rel + 1;
+    let value_end = value_start + q2_rel;
+    let mut out = String::with_capacity(raw.len() + new_value.len());
+    out.push_str(&raw[..value_start]);
+    out.push_str(new_value);
+    out.push_str(&raw[value_end..]);
+    std::fs::write(path, out).is_ok()
+}
+
 fn usage_text() -> &'static str {
     "usage: rp-tool validate --manifest <path>\n       \
      rp-tool register --manifest <path> --db <path>\n       \
      rp-tool health --manifest <path> [--db <path>]\n       \
+     rp-tool pin (--manifest <path> | --manifest-dir <dir>) [--write]\n       \
      rp-tool reconcile --db <path> [--manifest-dirs <csv>] [--apply]\n       \
      rp-tool list --db <path>\n       \
      rp-tool get --db <path> <tool_id>\n       \
@@ -356,6 +504,48 @@ fn main() {
                     "items": tools,
                 })
             );
+        }
+        "pin" => {
+            // BL-03：把清单里的钉值重新对齐到磁盘上的真实二进制。
+            // 默认只报不写；`--write` 才按字段就地回写（diff 只有那一行）。
+            let write = rest.iter().any(|a| a == "--write");
+            let targets: Vec<PathBuf> = if let Some(dir) = flag_value("--manifest-dir") {
+                let mut out: Vec<PathBuf> = std::fs::read_dir(&dir)
+                    .unwrap_or_else(|e| die_json("read_dir_failed", &format!("{dir}: {e}")))
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        matches!(
+                            p.extension().and_then(|s| s.to_str()),
+                            Some("json") | Some("yaml") | Some("yml")
+                        )
+                    })
+                    .collect();
+                out.sort();
+                out
+            } else if let Some(m) = flag_value("--manifest") {
+                vec![PathBuf::from(m)]
+            } else {
+                usage()
+            };
+            let results: Vec<Value> = targets.iter().map(|p| pin_one(p, write)).collect();
+            let count = |s: &str| results.iter().filter(|r| r["status"] == s).count();
+            let (drift, missing, errors) = (count("drift"), count("missing"), count("error"));
+            let ok = drift == 0 && missing == 0 && errors == 0;
+            println!(
+                "{}",
+                json!({
+                    "ok": ok,
+                    "command": "pin",
+                    "write": write,
+                    "total": results.len(),
+                    "drift": drift,
+                    "missing": missing,
+                    "errors": errors,
+                    "items": results,
+                })
+            );
+            std::process::exit(if ok { 0 } else { 1 });
         }
         "get" => {
             let Some(db) = flag_value("--db") else {

@@ -142,16 +142,16 @@ impl Gateway {
         self.store.upsert_node(&node)?;
         self.probes
             .lock()
-            .expect("probe registry mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .insert(node.node_id.clone(), probe);
         let mut order = self
             .registration_order
             .lock()
-            .expect("registration order mutex");
+            .unwrap_or_else(|e| e.into_inner());
         if !order.contains(&node.node_id) {
             order.push(node.node_id.clone());
         }
-        let mut primary = self.primary_node.lock().expect("primary node mutex");
+        let mut primary = self.primary_node.lock().unwrap_or_else(|e| e.into_inner());
         if primary.is_none() {
             *primary = Some(node.node_id);
         }
@@ -163,7 +163,7 @@ impl Gateway {
         if !self
             .probes
             .lock()
-            .expect("probe registry mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .contains_key(node_id)
         {
             return Err(GatewayError::UnknownNode(node_id.to_string()));
@@ -172,11 +172,11 @@ impl Gateway {
             let mut order = self
                 .registration_order
                 .lock()
-                .expect("registration order mutex");
+                .unwrap_or_else(|e| e.into_inner());
             order.retain(|id| id != node_id);
             order.insert(0, node_id.to_string());
         }
-        *self.primary_node.lock().expect("primary node mutex") = Some(node_id.to_string());
+        *self.primary_node.lock().unwrap_or_else(|e| e.into_inner()) = Some(node_id.to_string());
         Ok(())
     }
 
@@ -184,7 +184,7 @@ impl Gateway {
     pub fn candidate_nodes(&self) -> Vec<String> {
         self.registration_order
             .lock()
-            .expect("registration order mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
 
@@ -193,7 +193,7 @@ impl Gateway {
         let primary = self
             .primary_node
             .lock()
-            .expect("primary node mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
             .ok_or(GatewayError::NoRunnerRegistered)?;
         self.store.health(&primary)
@@ -205,7 +205,7 @@ impl Gateway {
         let last = self
             .last_probe
             .lock()
-            .expect("last probe mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .get(node_id)
             .copied();
         if !heartbeat::due(last, self.probe_interval, Instant::now()) {
@@ -222,7 +222,7 @@ impl Gateway {
         let probe = self
             .probes
             .lock()
-            .expect("probe registry mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .get(node_id)
             .cloned()
             .ok_or_else(|| GatewayError::UnknownNode(node_id.to_string()))?;
@@ -232,7 +232,7 @@ impl Gateway {
             .record(node_id, health, outcome.version.as_deref())?;
         self.last_probe
             .lock()
-            .expect("last probe mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .insert(node_id.to_string(), Instant::now());
         Ok(health)
     }

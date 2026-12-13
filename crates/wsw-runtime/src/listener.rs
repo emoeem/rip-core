@@ -465,7 +465,7 @@ fn sweep_stale_captures(shared: &Arc<ListenerShared>) {
         let mut pending = shared
             .pending_captures
             .lock()
-            .expect("pending captures mutex");
+            .unwrap_or_else(|e| e.into_inner());
         pending.retain(|_, cap| {
             if now.saturating_sub(cap.started_ms()) >= 10_000 {
                 stale.push(std::sync::Arc::clone(cap));
@@ -750,7 +750,7 @@ impl WswListener {
             }
         }
         let _ = self.shutdown_tx.send(true);
-        let task = self.task.lock().expect("listener task mutex").take();
+        let task = self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(task) = task {
             let _ = task.await;
         }

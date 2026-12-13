@@ -9,6 +9,12 @@
       ]
     },
     {
+      "krate": "plugin-registry",
+      "axes": [
+        "unix"
+      ]
+    },
+    {
       "krate": "plugin-runtime",
       "axes": [
         "unix"

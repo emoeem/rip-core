@@ -1951,6 +1951,11 @@ fn di2_media_pixel_budget_exceeded_chain_fails_with_probe_evidence() {
     doc["runtime"]["binary_sha256"] = json!(tool_registry::hash::sha256_hex(
         &std::fs::read(&stub).unwrap()
     ));
+    // 真件是 pin_kind=version（系统 ffprobe）；harness 换成自持 stub，钉值随之改成
+    // 内容哈希 —— 两种口径互斥（BL-03），必须先把版本钉那几个键摘掉。
+    for k in ["pin_kind", "binary_version", "version_argv", "package"] {
+        doc["runtime"].as_object_mut().unwrap().remove(k);
+    }
     doc["runtime"]["argv_template"] = json!([]);
     doc["runtime"]
         .as_object_mut()

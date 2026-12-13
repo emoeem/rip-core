@@ -9,9 +9,9 @@ enabled: true
 # frp（内网穿透，最稳的长期隧道）
 
 > **先加载 VPS 配置**：本技能里所有 `$REDTEAM_VPS_HOST` / `$VPS_USER` 都来自本机配置，
-> 首次由 `bash $DSH_HOME/redteam/setup.sh` 写入 `$DSH_HOME/.env`。每条命令前先 source 一次：
+> 首次由 `bash ~/.dsh/redteam/setup.sh` 写入 `$DSH_HOME/.env`。每条命令前先 source 一次：
 > ```bash
-> set -a; . "$DSH_HOME/.env" 2>/dev/null || . "$HOME/.dsh/.env"; set +a
+> set -a; . "${HOME}/.dsh/.env" 2>/dev/null; set +a
 > VPS_USER="${REDTEAM_VPS_USER:-ubuntu}"; VPS="$REDTEAM_VPS_HOST"
 > ```
 > 没配过就跑一次 `setup.sh`（技能 `redteam-setup`），它同时会验证 SSH 连通性与载荷服务。
@@ -27,8 +27,8 @@ enabled: true
 
 | 文件 | 路径 | 用途 |
 | --- | --- | --- |
-| frps | `$DSH_HOME/redteam/toolkit/frp/frps` | VPS 上的服务端 |
-| frpc | `$DSH_HOME/redteam/toolkit/frp/frpc` | 目标上的客户端 |
+| frps | `frps`（`/usr/bin/frps`，v0.72.1） | VPS 上的服务端 |
+| frpc | `frpc`（`/usr/bin/frpc`，v0.72.1） | 目标上的客户端 |
 
 已同步到 VPS 载荷目录 `http://$REDTEAM_VPS_HOST:9100/`。VPS 上还有 `frps` 的配置样例。
 
@@ -37,7 +37,7 @@ enabled: true
 ```bash
 # 1) 上传并准备（本机 → VPS）
 scp -i $DSH_HOME/redteam/toolkit/vps/id_rsa \
-    $DSH_HOME/redteam/toolkit/frp/frps $VPS_USER@$REDTEAM_VPS_HOST:/root/frps
+    frps $VPS_USER@$REDTEAM_VPS_HOST:/root/frps
 
 # 2) 写配置（VPS 上）
 cat > /root/frps.toml <<'EOF'

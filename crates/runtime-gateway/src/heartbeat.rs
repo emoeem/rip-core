@@ -176,7 +176,10 @@ impl HeartbeatProbe for SwitchProbe {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let healthy = self.healthy.load(Ordering::SeqCst);
         let version = if healthy {
-            self.version.lock().expect("version mutex").clone()
+            self.version
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
         } else {
             None
         };

@@ -2547,6 +2547,7 @@ dependencies = [
 name = "plugin-registry"
 version = "0.2.0"
 dependencies = [
+ "database",
  "serde",
  "serde_json",
  "serde_yaml_ng",

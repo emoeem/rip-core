@@ -7,7 +7,9 @@ enabled: true
 generator: ingest-ckskills.py
 ---
 
-> 附属文件：`/home/emo/.dsh/redteam/skills-resources/hunt-clueboard/CLUEBOARD.template.md`
+> 附属模板：`$DSH_HOME/redteam/skills-resources/hunt-clueboard/CLUEBOARD.template.md`（已就位；同目录也有副本 `skills/CLUEBOARD.template.md`）。
+> 用法：`mkdir -p runs/<靶标>/clueboard && cp <模板> runs/<靶标>/clueboard/CLUEBOARD.md`，再照表填。
+> 模板八节：资产面 / 线索(假设) / **已否证(带否据)** / 已确认 / 攻击链进度 / 下一步候选 / 环境与脚本(限速观察+踩过的坑) / 变更日志。
 
 # hunt-clueboard — 当前目标线索板（工作记忆）
 

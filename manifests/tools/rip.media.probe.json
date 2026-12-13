@@ -9,7 +9,10 @@
   "runtime": {
     "type": "native_rust",
     "binary": "/usr/bin/ffprobe",
-    "binary_sha256": "f4e2aff7625377acff9642f614ff17888e598b57060d5e72ac5720631ae18776",
+    "pin_kind": "version",
+    "binary_version": "9.1",
+    "package": "ffmpeg-full",
+    "version_argv": ["-version"],
     "capability_ref": "media.ffprobe",
     "argv_template": [
       "-v",

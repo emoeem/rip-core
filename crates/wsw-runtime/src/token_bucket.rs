@@ -98,7 +98,7 @@ impl TokenBucket {
             return false;
         }
         let need = n as f64;
-        let mut st = self.state.lock().expect("token bucket mutex");
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         self.refill_locked(&mut st);
         if st.tokens + EPS >= need {
             st.tokens = (st.tokens - need).max(0.0);
@@ -120,7 +120,7 @@ impl TokenBucket {
             return Some(Duration::MAX);
         }
         let need = n as f64;
-        let mut st = self.state.lock().expect("token bucket mutex");
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         self.refill_locked(&mut st);
         let missing = need - st.tokens;
         if missing <= EPS {
@@ -140,7 +140,7 @@ impl TokenBucket {
 
     /// 当前可用令牌数（补算后；不阻塞，仅供观测/测试）。
     pub fn available(&self) -> f64 {
-        let mut st = self.state.lock().expect("token bucket mutex");
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         self.refill_locked(&mut st);
         st.tokens
     }

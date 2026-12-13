@@ -319,7 +319,7 @@ impl CallerRateTracker {
 
     /// 当前窗口内步数（窗口过期即复位清零）。
     fn count(&self) -> usize {
-        let mut start = self.window_start.lock().expect("rate tracker mutex");
+        let mut start = self.window_start.lock().unwrap_or_else(|e| e.into_inner());
         if start.elapsed().as_millis() as u64 >= self.window_ms {
             *start = Instant::now();
             self.steps.store(0, Ordering::SeqCst);
@@ -1727,7 +1727,7 @@ impl AgentLoop {
                 let queue = Arc::clone(&queue);
                 let out_tx = out_tx.clone();
                 scope.spawn(move || loop {
-                    let mut pending = queue.0.lock().expect("parallel dispatch queue mutex");
+                    let mut pending = queue.0.lock().unwrap_or_else(|e| e.into_inner());
                     let item = loop {
                         match pending.pop_front() {
                             Some(item) => break item,
@@ -1807,7 +1807,7 @@ impl AgentLoop {
                 }
                 let seq = steps.len() + ordinal;
                 {
-                    let mut q = queue.0.lock().expect("parallel dispatch queue mutex");
+                    let mut q = queue.0.lock().unwrap_or_else(|e| e.into_inner());
                     q.push_back(Some((ordinal, seq, (*step).clone())));
                     queue.1.notify_one();
                 }
@@ -1819,7 +1819,7 @@ impl AgentLoop {
             // 残余）按序留队不被执行（超帽/超预算步骤不执行），worker 取到
             // 毒丸即退出。
             {
-                let mut q = queue.0.lock().expect("parallel dispatch queue mutex");
+                let mut q = queue.0.lock().unwrap_or_else(|e| e.into_inner());
                 for _ in 0..parallelism {
                     q.push_back(None);
                 }

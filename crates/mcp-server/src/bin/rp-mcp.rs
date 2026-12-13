@@ -279,8 +279,7 @@ fn main() {
     if let Some(chan) = run_channel.as_ref().filter(|_| main_db.exists()) {
         match open_main_pool(&main_db) {
             Ok(pool) => {
-                match tool_registry::store::reconcile_manifests(&pool, &chan.manifest_dirs, false)
-                {
+                match tool_registry::store::reconcile_manifests(&pool, &chan.manifest_dirs, false) {
                     Ok(report) => {
                         for id in &report.unregistered {
                             eprintln!(

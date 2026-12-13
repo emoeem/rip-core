@@ -15,38 +15,38 @@ enabled: true
 
 | 工具 | 路径 | 版本 | 作用 |
 | --- | --- | --- | --- |
-| subfinder | `$DSH_HOME/redteam/toolkit/subfinder/subfinder` | v2.16.0 | 被动子域枚举（多源聚合） |
-| dnsx | `$DSH_HOME/redteam/toolkit/dnsx/dnsx` | v1.3.1 | 批量解析、DNS 爆破、泛解析过滤 |
-| naabu | `$DSH_HOME/redteam/toolkit/naabu/naabu` | v2.6.1 | 高速端口扫描（SYN 需 root，否则 `-scan-type c`） |
-| httpx | `$DSH_HOME/redteam/toolkit/httpx/httpx`（包装器 `~/.local/bin/pd-httpx`） | v1.12.0 | HTTP 存活/标题/技术栈/状态码 |
-| katana | ❌ 未安装（如需抓取用技能 `browser-automation`） | — | 爬虫抓页面与接口 |
-| ksubdomain | `$DSH_HOME/redteam/toolkit/ksubdomain/ksubdomain` | v0.7 | 无状态子域爆破（比 dnsx 爆破快） |
-| OneForAll | `$DSH_HOME/redteam/toolkit/oneforall/OneForAll-0.4.5/`（源码，需 `.venv`） | v0.4.5 | 子域收集全家桶（字典大，慢但全） |
+| subfinder | `subfinder`（`/usr/bin/subfinder`） | v2.17.0 | 被动子域枚举（多源聚合） |
+| dnsx | `dnsx`（`/usr/bin/dnsx`） | v1.3.1 | 批量解析、DNS 爆破、泛解析过滤 |
+| naabu | `naabu`（`/usr/bin/naabu`） | v2.8.0 | 高速端口扫描（SYN 需 root，否则 `-scan-type c`） |
+| httpx | `~/go/bin/httpx` | v1.13.1 | HTTP 存活/标题/技术栈/状态码 |
+| katana | `katana`（`/usr/bin/katana`） | v1.9.0 | 爬虫抓页面与接口 |
+| ksubdomain | `ksubdomain`（`/usr/bin/ksubdomain`） | — | 无状态子域爆破（比 dnsx 爆破快） |
+| OneForAll | ❌ 未安装 | — | 子域收集全家桶（字典大，慢但全） |
 
-> ⚠️ **`/usr/bin/httpx` 是 Python httpx 库的 CLI，不是 ProjectDiscovery 的**——必须用 `pd-httpx` 或绝对路径。
+> ⚠️ **`/usr/bin/httpx` 是 Python httpx 库的 CLI，不是 ProjectDiscovery 的**——必须用 `~/go/bin/httpx`。
+> 其余工具都在 `PATH` 里（`/usr/bin/`），直接敲名字即可，不要再拼 `~/.dsh/redteam/toolkit/...`（该目录已不存在，知识栈迁到 `rip-core/integrations/rtis/`）。
 
 ## 标准流水线
 
 ```bash
 mkdir -p runs
-TK=$DSH_HOME/redteam/toolkit
 D=example.com
 
 # ① 子域枚举（被动，多源）
-$TK/subfinder/subfinder -d $D -all -silent -o runs/subfinder-$D.txt
+subfinder -d $D -all -silent -o runs/subfinder-$D.txt
 # 补充：无状态爆破（有字典时）
-# $TK/ksubdomain/ksubdomain -d $D -f /usr/share/seclists/Discovery/DNS/subdomains-top1million-20000.txt
+# ksubdomain -d $D -f /usr/share/seclists/Discovery/DNS/subdomains-top1million-20000.txt
 
 # ② 泛解析过滤 + 解析存活（dnsx 会剔除泛解析噪声，这一步很关键）
-cat runs/subfinder-$D.txt | $TK/dnsx/dnsx -silent -a -resp -o runs/dnsx-$D.txt
+cat runs/subfinder-$D.txt | dnsx -silent -a -resp -o runs/dnsx-$D.txt
 awk '{print $1}' runs/dnsx-$D.txt | sort -u > runs/alive-domains-$D.txt
 
 # ③ 端口扫描（先 top100 快速过一遍，再对存活主机扫全端口）
-$TK/naabu/naabu -l runs/alive-domains-$D.txt -top-ports 100 -silent -o runs/naabu-$D.txt
+naabu -l runs/alive-domains-$D.txt -top-ports 100 -silent -o runs/naabu-$D.txt
 # 全端口（慢，确认在范围内再做）：-p - -rate 1000
 
 # ④ HTTP 存活与指纹（标题/状态码/技术栈/服务器）
-$TK/httpx/httpx -l runs/alive-domains-$D.txt -ports 80,443,8080,8443,8000,8888,9000 \
+~/go/bin/httpx -l runs/alive-domains-$D.txt -ports 80,443,8080,8443,8000,8888,9000 \
   -title -status-code -tech-detect -web-server -follow-redirects -silent \
   -json -o runs/httpx-$D.jsonl
 
@@ -67,14 +67,14 @@ PY
 
 ```bash
 # 只要子域
-$TK/subfinder/subfinder -d example.com -all -silent
+subfinder -d example.com -all -silent
 
 # 只要存活 URL（已有域名清单）
-pd-httpx -l domains.txt -silent -o alive.txt
+~/go/bin/httpx -l domains.txt -silent -o alive.txt
 
 # 只要端口（单 IP，全端口）
 nmap -sS -p- --min-rate 1000 -T4 1.2.3.4 -oX runs/nmap-1.2.3.4.xml   # 技能 active-scan
-$TK/naabu/naabu -host 1.2.3.4 -p - -rate 1000 -silent
+naabu -host 1.2.3.4 -p - -rate 1000 -silent
 ```
 
 ## 与其它技能的分工

@@ -370,6 +370,10 @@ pub struct DecisionInput<'a> {
     pub isolation_requirement: Option<IsolationRequirement>,
     /// trust 派生来源（D3 派生路径回显，如 "provenance.origin=opensource + binary_sha256 在位"）。
     pub trust_source: Option<&'a str>,
+    /// Manifest `runtime.pin_kind` 原文（`sha256` 缺省 / `version`；BL-03）。
+    pub pin_kind: Option<&'a str>,
+    /// Manifest `runtime.binary_version` 原文（pin_kind=version 时的钉值；BL-03）。
+    pub binary_version: Option<&'a str>,
     /// Manifest `runtime.capability_ref` 原文（在场时 R1 宿主能力闸生效）。
     pub capability_ref: Option<&'a str>,
     /// 目录条目事实（capability_ref 在场而本值为 None = 目录缺条目 → N7 拒绝）。
@@ -413,6 +417,8 @@ impl<'a> DecisionInput<'a> {
             dependency_complexity: None,
             isolation_requirement: None,
             trust_source: None,
+            pin_kind: None,
+            binary_version: None,
             capability_ref: None,
             capability: None,
             venv_declared: false,
@@ -1155,11 +1161,25 @@ fn admission_gaps_native(input: &DecisionInput, gaps: &mut Vec<String>) {
         )),
         None => gaps.push("runtime.binary 缺省：§3.1:69 固定可执行文件身份".to_string()),
     }
+    // pin_kind=version（系统工具，BL-03）：内容哈希不可用，改由版本号承载身份钉值；
+    // 两种口径互斥，版本钉在场时不再要求 64hex 哈希，但版本号必须非空。
+    let version_pinned = input.pin_kind == Some("version");
     match input.binary_sha256 {
+        Some(sha) if version_pinned => gaps.push(format!(
+            "pin_kind=version 时不得同时给出 binary_sha256（{sha:?}）：两种钉值口径互斥（BL-03）"
+        )),
         Some(sha) if is_sha256_hex(sha) => {}
         Some(sha) => gaps.push(format!(
             "runtime.binary_sha256 非 64hex 钉值（{sha:?}）：§3.1:68 SHA-256 发布校验"
         )),
+        None if version_pinned => {
+            if input.binary_version.map(str::trim).unwrap_or("").is_empty() {
+                gaps.push(
+                    "pin_kind=version 但 binary_version 缺省：§3.1:68 需可核验的版本钉值"
+                        .to_string(),
+                );
+            }
+        }
         None => gaps.push(
             "runtime.binary_sha256 缺钉值：§3.1:68 第三方需 SHA-256/发布校验信息".to_string(),
         ),

@@ -65,6 +65,8 @@ struct Facts {
     venv_declared: bool,
     binary_path: Option<String>,
     binary_sha256: Option<String>,
+    pin_kind: Option<String>,
+    binary_version: Option<String>,
     has_argv_or_subcommand: bool,
     has_budget: bool,
     permission_level: Option<String>,
@@ -85,10 +87,17 @@ fn extract_facts(manifest: &serde_json::Value) -> Facts {
         .map(str::to_string);
     let license_present = manifest["provenance"]["license"].as_str().is_some();
     let identity_pinned = match rtype.as_str() {
-        "native_rust" => runtime["binary_sha256"]
-            .as_str()
-            .map(is_sha256_hex)
-            .unwrap_or(false),
+        "native_rust" => {
+            runtime["binary_sha256"]
+                .as_str()
+                .map(is_sha256_hex)
+                .unwrap_or(false)
+                || (runtime["pin_kind"].as_str() == Some("version")
+                    && runtime["binary_version"]
+                        .as_str()
+                        .map(|v| !v.trim().is_empty())
+                        .unwrap_or(false))
+        }
         "podman_host" => runtime["image"]
             .as_str()
             .map(|img| {
@@ -109,8 +118,13 @@ fn extract_facts(manifest: &serde_json::Value) -> Facts {
         .map(str::to_string);
     let capability_ref = runtime["capability_ref"].as_str().map(str::to_string);
     let venv_declared = runtime.get("venv").map(|v| !v.is_null()).unwrap_or(false);
-    let binary_path = runtime["binary"].as_str().map(str::to_string);
+    // 与派发面同口径：`${VAR}` / `${VAR:-兜底}` 先展开再判绝对路径（BL-03）。
+    let binary_path = runtime["binary"]
+        .as_str()
+        .map(|raw| tool_registry::pin::expand_path(raw).unwrap_or_else(|_| raw.to_string()));
     let binary_sha256 = runtime["binary_sha256"].as_str().map(str::to_string);
+    let pin_kind = runtime["pin_kind"].as_str().map(str::to_string);
+    let binary_version = runtime["binary_version"].as_str().map(str::to_string);
     let has_argv_or_subcommand =
         runtime.get("argv_template").is_some() || runtime.get("subcommand").is_some();
     let resources = &manifest["resources"];
@@ -146,6 +160,8 @@ fn extract_facts(manifest: &serde_json::Value) -> Facts {
         venv_declared,
         binary_path,
         binary_sha256,
+        pin_kind,
+        binary_version,
         has_argv_or_subcommand,
         has_budget,
         permission_level,
@@ -210,6 +226,8 @@ fn to_input<'a>(
     d.vm_ready = false;
     d.binary_path = facts.binary_path.as_deref();
     d.binary_sha256 = facts.binary_sha256.as_deref();
+    d.pin_kind = facts.pin_kind.as_deref();
+    d.binary_version = facts.binary_version.as_deref();
     d.has_argv_or_subcommand = facts.has_argv_or_subcommand;
     d.has_budget = facts.has_budget;
     d.permission_level = facts.permission_level.as_deref();

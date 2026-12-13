@@ -9,7 +9,10 @@
  "runtime": {
   "type": "native_rust",
   "binary": "/usr/bin/naabu",
-  "binary_sha256": "75d05438add612a7d942369f96d692ca803dddaf5c2255d36f0297b5d4c0c6a1",
+  "pin_kind": "version",
+  "binary_version": "2.8.0",
+  "package": "naabu",
+  "version_argv": ["-version"],
   "argv_template": [
    "-host",
    "{{target}}",
