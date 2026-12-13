@@ -114,17 +114,23 @@ def main() -> int:
     # ---------- C2 八门 + 每门通过/不通过判据 ----------
     c2_bad = 0
     for g in GATES:
-        if not re.search(rf"^###\s+{g}\b", std, re.M):
+        m = re.search(rf"^###\s+{g}\b.*?(?=^### |^## )", std, re.S | re.M)
+        if not m:
             bad(f"C2 00 缺少硬门小节 `### {g}`")
             c2_bad += 1
-    if "通过判据" not in std:
-        bad("C2 00 没有「通过判据」表述")
-        c2_bad += 1
-    if "不通过判据" not in std:
-        bad("C2 00 没有「不通过判据」表述")
-        c2_bad += 1
+            continue
+        blk = m.group(0)
+        # 逐门判，而不是在全文里判一次：全文只要有一处「通过判据」，
+        # 某一道门的标签被改名也照样绿（A1-2 实测，修前 C2 就是绿的）。
+        # 通过侧用负向后顾排除「不通过判据」里的那一段。
+        if not re.search(r"(?<!不)通过判据", blk):
+            bad(f"C2 {g} 缺「通过判据」标签")
+            c2_bad += 1
+        if not re.search(r"不通过判据|一票否决", blk):
+            bad(f"C2 {g} 缺「不通过判据」标签")
+            c2_bad += 1
     if not c2_bad:
-        ok(f"C2 00 声明 {len(GATES)} 道硬门，含通过/不通过判据")
+        ok(f"C2 00 声明 {len(GATES)} 道硬门，每门含通过/不通过判据")
 
     # ---------- C3 白名单集合 == deny.toml ----------
     real = deny_allow()

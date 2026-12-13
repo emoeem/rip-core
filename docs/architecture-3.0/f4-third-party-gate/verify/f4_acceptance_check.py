@@ -92,11 +92,14 @@ def ac_a1() -> None:
         return
     for g in GATES:
         blk = re.search(rf"^### {g}\b.*?(?=^### |^## )", std, re.S | re.M).group(0)
-        if "通过判据" not in blk:
-            fail(f"a1 {g} 缺「通过判据」")
-        # 不通过判据：允许三种等价写法（不通过判据 / 一票否决 / 不通过）
-        if not any(k in blk for k in ("不通过判据", "一票否决", "不通过")):
-            fail(f"a1 {g} 缺「不通过判据」")
+        # 通过侧标签：`通过判据`，但**排除** `不通过判据` 里的那一段。
+        # 只做子串判断会漏 —— G3 的「通过判据」标签被改名后，
+        # 「不通过判据」里的「通过判据」仍会让子串判断为真（A1-2 假绿）。
+        if not re.search(r"(?<!不)通过判据", blk):
+            fail(f"a1 {g} 缺「通过判据」标签")
+        # 不通过侧：`不通过判据` 或 `一票否决` 均可（G2 用后者表述两条都不通过）
+        if not re.search(r"不通过判据|一票否决", blk):
+            fail(f"a1 {g} 缺「不通过判据」标签")
     # 白名单：取含「白名单」的表格行，反引号内的许可证集合必须与 deny.toml allow 完全相等
     rows = [l for l in std.splitlines() if l.startswith("| 白名单")]
     if not rows:
@@ -110,11 +113,19 @@ def ac_a1() -> None:
     s3 = section(std, "§3 排序分")
     if s3 and "同槽位" not in s3:
         fail("a1 §3 排序分未声明「仅用于同槽位二选一」")
-    # 判定流程图必须覆盖全部门
+    # 判定流程图必须覆盖全部门。
+    # 只看 §4 里第一个 ``` 代码块：代码块下方还有散文，散文里出现 `G7②` 之类的引用
+    # 会让「整节含 G7」为真，从而漏掉「图里那行被删了」的情况（A1-4 盲区）。
     s4 = section(std, "§4 判定流程")
-    miss = [g for g in GATES if g not in s4]
+    flow = ""
+    m = re.search(r"```[a-zA-Z]*\n(.*?)```", s4, re.S)
+    if m:
+        flow = m.group(1)
+    miss = [g for g in GATES if g not in flow]
     if not s4:
         fail("a1 缺 §4 判定流程图")
+    elif not flow:
+        fail("a1 §4 里找不到 ``` 流程图代码块")
     elif miss:
         fail(f"a1 §4 流程图未覆盖 {miss}")
     if not fails:
