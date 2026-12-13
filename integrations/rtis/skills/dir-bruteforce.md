@@ -18,7 +18,7 @@ enabled: true
 | --- | --- | --- | --- |
 | **feroxbuster** | `/usr/bin/feroxbuster` | 2.13.1 | Rust，递归爆破最强，自动跟随目录层级，**首选** |
 | **ffuf** | `/usr/bin/ffuf` | 2.1.0-dev | 最快、最灵活，支持多字典/vhost/参数 fuzz |
-| **dirsearch** | `$DSH_HOME/redteam/toolkit/dirsearch/dirsearch` | v0.5.0 | Python。`setup.sh` 不下载，需自行放到该路径 |
+| **dirsearch** | `dirsearch`（`/usr/bin/dirsearch`） | v0.5.0 | Python，已在 PATH |
 | **gobuster** | `/usr/bin/gobuster` | — | 轻量稳定，dir/dns/vhost 三模式 |
 
 ## 一、feroxbuster（首选：递归 + 自动过滤）
@@ -55,7 +55,7 @@ ffuf -u https://target/ -H "Host: FUZZ.example.com" \
 ## 三、dirsearch（字典全，适合补漏）
 
 ```bash
-$DSH_HOME/redteam/toolkit/dirsearch/dirsearch \
+dirsearch \
   -u https://target.example.com -e php,asp,aspx,jsp,zip,bak,txt,sql,json \
   --random-agent -t 30 --delay 0.1 --exclude-status 404 \
   -r -R 3 --format json -o runs/dirsearch-target.json

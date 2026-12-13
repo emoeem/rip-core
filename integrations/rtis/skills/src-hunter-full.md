@@ -8,13 +8,30 @@ enabled: true
 
 # src-hunter 完整知识库（决策层）
 
-插件自带的 `src-hunter` 技能是**精简副本（92 文件）**，只有 references 下的 md 与 4 个 json，**没有 h1-reports（3,030 份案例）与 playbook 子文件**。完整库在本机：
+插件自带的 `src-hunter` 技能是**精简副本（92 文件）**，只有 references 下的 md 与 4 个 json，**没有 h1-reports（3,030 份案例）与 playbook 子文件**。
 
-```
-/home/emo/.dsh/redteam/knowledge-sources/src-hunter-skill
+完整库的位置（按顺序探测，第一个存在的就用它）：
+
+```bash
+for d in \
+  "${DSH_HOME:-$HOME/.dsh}/redteam/knowledge-sources/src-hunter-skill" \
+  "$HOME/.dsh/knowledge-sources/src-hunter-skill" \
+  "/media/emo/code/pensting/knowledge-sources/src-hunter-skill"
+do [ -d "$d" ] && { echo "FOUND: $d"; break; }; done
 ```
 
-> HEAD `978b953`（`fix claude plugin packaging`），与 `github.com/MyuriKanao/src-hunter-skill` 上游最新一致。若该路径不存在：`git clone https://github.com/MyuriKanao/src-hunter-skill ~/.dsh/redteam/knowledge-sources/src-hunter-skill`。
+> **本机现状（2026-12-13 实测）**：上面三个路径**都不存在**——这份 3,030 案例库没有随仓库分发。
+> 想补齐（只用这一条命令，装到哪你自己定）：
+> ```bash
+> git clone https://github.com/MyuriKanao/src-hunter-skill \
+>   "${DSH_HOME:-$HOME/.dsh}/redteam/knowledge-sources/src-hunter-skill"
+> ```
+> 上游 HEAD `978b953`（`fix claude plugin packaging`）。
+>
+> **没有它也能干活**：本仓库的 125 个技能里已有 20+ 个 `hunt-*` 执行层 playbook
+> （`hunt-idor` / `hunt-ato` / `hunt-file-upload` / `hunt-business-logic` / `hunt-jwt-crypto` …），
+> 加上 RTIS 库里 14,904 条知识，足以覆盖绝大多数场景。
+> 本文件（决策层）的价值在**优先级与证据纪律**——这两节下面已内联，不依赖外部库。
 
 ---
 
@@ -66,7 +83,8 @@ enabled: true
 ## 四、检索配方（直接可用）
 
 ```bash
-R=/home/emo/.dsh/redteam/knowledge-sources/src-hunter-skill/references
+R="${SRC_HUNTER_ROOT:-${DSH_HOME:-$HOME/.dsh}/redteam/knowledge-sources/src-hunter-skill}/references"
+[ -d "$R" ] || { echo "src-hunter 案例库缺失，跳过本步，改用 hunt-* 技能"; }
 
 # 按漏洞类型找 playbook
 ls $R/playbooks            # 顶层：sqli/xss/rce/ssrf/... 

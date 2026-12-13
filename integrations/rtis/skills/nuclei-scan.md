@@ -16,7 +16,7 @@ enabled: true
 | 项 | 值 |
 | --- | --- |
 | 二进制 | `/usr/bin/nuclei`（v3.11.1） |
-| 模板库 | `~/.local/nuclei-templates`（**13,742 个模板**） |
+| 模板库 | `/usr/share/nuclei-templates`（**13,742 个模板**） |
 | 模板版本 | v10.4.9（更新于 2026-09-18） |
 | 配置 | `~/.config/nuclei/config.yaml`、`.templates-config.json` |
 
@@ -97,7 +97,7 @@ nuclei -l runs/alive-urls.txt -tags cve -tl
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | 一条不命中 | 目标不是 HTTP，或模板被 ignore | 加 `-tl` 看实际跑了哪些模板；确认协议 `-t http/` vs `network/` |
-| 大量 `could not resolve` | URL 清单里有死链 | 先用 `pd-httpx` 过滤存活：`pd-httpx -l all.txt -o alive-urls.txt -silent` |
+| 大量 `could not resolve` | URL 清单里有死链 | 先用 `~/go/bin/httpx` 过滤存活：`~/go/bin/httpx -l all.txt -o alive-urls.txt -silent` |
 | 命中一堆 low/info | severity 没限 | 演练加 `-severity critical,high,medium` |
 | 目标被打挂 | 并发过高 / 跑了 dos 模板 | 降 `-rl`/`-c`；确认 ignore 文件没被动过 |
 | 内网目标打不到 | 没走隧道 | 加 `-proxy socks5://127.0.0.1:<suo5端口>`（技能 `suo5-tunnel`） |

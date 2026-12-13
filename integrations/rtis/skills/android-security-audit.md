@@ -8,7 +8,11 @@ generator: ingest-ckskills.py
 ---
 
 
-> 资源目录（10 个文件）：`/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources`
+> 资源目录（10 个参考文档）：`$DSH_HOME/redteam/skills-resources/android-security-audit/resources/`
+> **本机现状（2026-12-13 实测）**：该目录**不存在**（`skills-resources/` 整个缺失），表里 10 个链接点不开。
+> 这 10 份是上游知识包的附件，不影响本技能主干（正文 996 行已覆盖全部判据与流程）。
+> 需要时按下面「参考资源」小节的方式补齐，或直接在无附件状态下按正文执行——
+> 正文对每个模块都给了判据、命令与 PoC 骨架，不依赖附件。
 
 # android-security-audit — Android APK 组件安全深度审计
 
@@ -52,20 +56,25 @@ generator: ingest-ckskills.py
 
 ## 📚 参考资源
 
-在进行特定模块审计前，**必须优先阅读**对应的参考指南（`/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/`）：
+参考资料（**可选**）：下面 10 份是上游知识包附件，本机当前缺失。审计前先探测一次：
 
-| 审计模块 | 参考文档 |
+```bash
+RES="${DSH_HOME:-$HOME/.dsh}/redteam/skills-resources/android-security-audit/resources"
+ls -1 "$RES" 2>/dev/null || echo "附件缺失：按正文执行，或从上游知识包补到 $RES"
+```
+
+| 审计模块 | 参考文档（缺失时可跳过，正文有等价内容） |
 |---|---|
-| 平台基础 | [Android平台概览.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android平台概览.md) |
-| 数据存储安全 | [Android数据存储.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android数据存储.md) |
-| 网络通讯安全 | [Android网络通讯.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android网络通讯.md) |
-| 加密与密钥管理 | [Android加密API.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android加密API.md) |
-| 平台 API 安全 | [Android平台API.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android平台API.md) |
-| 本地认证机制 | [Android本地认证.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android本地认证.md) |
-| 逆向与篡改防护 | [Android篡改和逆向工程.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android篡改和逆向工程.md) |
-| 反逆向防御 | [Android反逆向防御.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android反逆向防御.md) |
-| 代码质量与构建 | [Android代码质量和构建设置.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android代码质量和构建设置.md) |
-| 基础安全测试 | [Android基础安全测试.md](/home/emo/.dsh/redteam/skills-resources/android-security-audit/resources/Android基础安全测试.md) |
+| 平台基础 | [Android平台概览.md](Android平台概览.md) |
+| 数据存储安全 | [Android数据存储.md](Android数据存储.md) |
+| 网络通讯安全 | [Android网络通讯.md](Android网络通讯.md) |
+| 加密与密钥管理 | [Android加密API.md](Android加密API.md) |
+| 平台 API 安全 | [Android平台API.md](Android平台API.md) |
+| 本地认证机制 | [Android本地认证.md](Android本地认证.md) |
+| 逆向与篡改防护 | [Android篡改和逆向工程.md](Android篡改和逆向工程.md) |
+| 反逆向防御 | [Android反逆向防御.md](Android反逆向防御.md) |
+| 代码质量与构建 | [Android代码质量和构建设置.md](Android代码质量和构建设置.md) |
+| 基础安全测试 | [Android基础安全测试.md](Android基础安全测试.md) |
 
 ---
 

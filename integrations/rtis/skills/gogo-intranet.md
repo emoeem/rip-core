@@ -24,9 +24,8 @@ enabled: true
 ## 二进制
 
 ```
-本机 : $DSH_HOME/redteam/toolkit/gogo/gogo                （v2.15.0，4.3MB，自带 3138 条指纹）
-       $DSH_HOME/redteam/toolkit/gogo/gogo_windows_amd64.exe
-       $DSH_HOME/redteam/toolkit/gogo/gogo_linux_arm64
+本机 : gogo（/usr/bin/gogo，v2.15.0，自带 3138 条指纹）
+       仅 linux/amd64；Windows 与 ARM 变体未安装，需要时自行补
 VPS  : http://<你的VPS_IP>:9100/gogo                          （技能 vps-reverse-shell 的载荷目录）
 文档 : https://chainreactors.github.io/wiki/gogo/
 模板 : https://github.com/chainreactors/templates
@@ -35,7 +34,7 @@ VPS  : http://<你的VPS_IP>:9100/gogo                          （技能 vps-re
 curl -o gogo http://<你的VPS_IP>:9100/gogo && chmod +x gogo
 ```
 
-安装脚本不下载 gogo，需自行放到主文件路径。Windows 与 ARM 文件同样要自己补；当前平台只用上面的主文件。
+gogo 已在 PATH（`/usr/bin/gogo`）。Windows 与 ARM 变体未安装，需要时自行编译或下载后放 `~/bin`。
 
 **零依赖**：单个静态二进制，指纹与提取规则全部内置，Windows 2003 都能跑。**不需要**额外配置文件。
 
