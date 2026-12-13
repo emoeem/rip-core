@@ -110,7 +110,7 @@ impl RateWindow {
         if self.window_ms == 0 {
             return 0;
         }
-        let mut start = self.window_start.lock().expect("rate window mutex");
+        let mut start = self.window_start.lock().unwrap_or_else(|e| e.into_inner());
         if start.elapsed().as_millis() as u64 >= self.window_ms {
             *start = Instant::now();
             self.count.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -200,15 +200,18 @@ pub async fn run_job(
             if let Some(sha) = &brow.response_sha256 {
                 let uri = format!("wsw/{}/{}", &sha[..2], sha);
                 if let Ok(body) = wsw_message::cas::read_body(&opts.artifacts_root, &uri) {
-                    *baseline.lock().expect("baseline mutex") =
+                    *baseline.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some((brow.case_id.clone(), sha.clone(), body));
                 }
             }
         }
     }
     let sha_map: ShaMap = Arc::new(Mutex::new(HashMap::new()));
-    if let Some((_, bsha, _)) = baseline.lock().expect("baseline mutex").clone() {
-        sha_map.lock().expect("sha mutex").insert(bsha, ());
+    if let Some((_, bsha, _)) = baseline.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        sha_map
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(bsha, ());
     }
 
     // 入口态推进：QUEUED→RUNNING（started_at）/ PAUSED→RUNNING；
@@ -803,8 +806,8 @@ fn finalize_case(
             let mut diff_class: Option<String> = None;
             let mut similarity: Option<f64> = None;
             if let Some(sha) = &response_sha {
-                let mut cell = baseline.lock().expect("baseline mutex");
-                let mut map = sha_map.lock().expect("sha mutex");
+                let mut cell = baseline.lock().unwrap_or_else(|e| e.into_inner());
+                let mut map = sha_map.lock().unwrap_or_else(|e| e.into_inner());
                 match cell.as_ref() {
                     None => {
                         // 首个 RESPONDED case = baseline（D6 缺省面）；

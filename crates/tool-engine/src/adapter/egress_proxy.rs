@@ -137,7 +137,7 @@ static RUN_EVENTS: Mutex<BTreeMap<String, Vec<ProxyEvent>>> = Mutex::new(BTreeMa
 pub fn proxy_events(run_id: &str) -> Vec<ProxyEvent> {
     RUN_EVENTS
         .lock()
-        .expect("egress events mutex")
+        .unwrap_or_else(|e| e.into_inner())
         .get(run_id)
         .cloned()
         .unwrap_or_default()
@@ -215,7 +215,7 @@ impl EgressProxy {
     pub fn spawn_for_run(run_id: &str, allow: EgressAllowlist) -> std::io::Result<Self> {
         RUN_EVENTS
             .lock()
-            .expect("egress events mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .insert(run_id.to_string(), Vec::new());
         Self::spawn_inner(allow, Some(run_id.to_string()))
     }
@@ -269,7 +269,10 @@ impl EgressProxy {
 
     /// 本代理已记录事件快照。
     pub fn events(&self) -> Vec<ProxyEvent> {
-        self.events.lock().expect("egress events mutex").clone()
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 显式停机（Drop 语义等价；测试断言端口关闭用）。
@@ -282,12 +285,12 @@ impl EgressProxy {
 fn push_event(events: &Arc<Mutex<Vec<ProxyEvent>>>, run_id: &Option<String>, event: ProxyEvent) {
     events
         .lock()
-        .expect("egress events mutex")
+        .unwrap_or_else(|e| e.into_inner())
         .push(event.clone());
     if let Some(run_id) = run_id {
         if let Some(list) = RUN_EVENTS
             .lock()
-            .expect("egress events mutex")
+            .unwrap_or_else(|e| e.into_inner())
             .get_mut(run_id)
         {
             list.push(event);

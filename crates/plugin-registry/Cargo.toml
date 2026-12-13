@@ -20,3 +20,6 @@ tar = "0.4"
 # 2020-12 校验门面，P1-4 已 vendor）承担 v1.json 全文校验与 capability 内嵌
 # input/output Schema 文档校验；hash::sha256_hex 承担 checksums 与 lock 指纹。
 tool-registry = { workspace = true }
+# 流式 SHA-256 复用 database::hash::Sha256Stream（与 sha256_hex 同口径、同编码器）；
+# 不为「读大文件不攒内存」再手写一份哈希。
+database = { workspace = true }

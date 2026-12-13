@@ -542,10 +542,16 @@ fn dispatch_vocab_outside_rejected_by_resolver_gate() {
     );
 }
 
-/// 通道表外 native_rust 工具：不再被承载范围守卫拒绝，走通用 native 直派
-/// （Manifest 的 runtime.binary + argv_template 即完整 argv；本用例钉值齐备
-/// 但宿主无该二进制，因此在 PREPARING 阶段以 NATIVE_BINARY_MISSING 终止，
-/// 证明「已进入派发链」而不是被守卫挡在门外）。
+/// 通道表外 native_rust 工具：不再被承载范围守卫拒绝，走通用 native 直派。
+///
+/// 断言对象是**「进没进派发链」**，不是「二进制做了什么」：
+/// - `transcript` 必须出现 `PREPARING` —— 守卫拒绝根本到不了这一阶段；
+/// - `error.category` 必须是 `EXECUTION` 或 code 为 `NATIVE_BINARY_MISSING`
+///   —— 前者=已真跑到子进程（本机构建过 release 的情形），后者=宿主缺件
+///   （未构建的情形）。两者都只可能发生在「守卫已放行」之后。
+///
+/// 为什么不能钉一个固定 code：本机是否 `cargo build --release -p tool-engine`
+/// 过，会决定这个用例走哪条分支。断言写成固定值，换台机器结论就反了。
 #[test]
 fn native_rust_tool_outside_channel_table_dispatched_directly() {
     let fix = fixture("scope");
@@ -562,9 +568,20 @@ fn native_rust_tool_outside_channel_table_dispatched_directly() {
             "input": {"url": "http://example.com/", "allow_domain": ["example.com"]},
         }))
         .expect("direct native dispatch returns an envelope, not a guard rejection");
-    let code = out["error"]["code"].as_str().unwrap_or_default();
+
+    let transcript = out["transcript"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
+        .unwrap_or_default();
     assert!(
-        matches!(code, "NATIVE_BINARY_MISSING" | "NATIVE_IDENTITY_UNPINNED"),
-        "应进入 native 派发链并在 PREPARING 因宿主缺件终止，实际 code={code}"
+        transcript.contains(&"PREPARING"),
+        "必须走到 PREPARING（守卫放行），实际 transcript={transcript:?}"
+    );
+
+    let code = out["error"]["code"].as_str().unwrap_or_default();
+    let category = out["error"]["category"].as_str().unwrap_or_default();
+    assert!(
+        code == "NATIVE_BINARY_MISSING" || category == "EXECUTION",
+        "已进入派发链后应落在「缺件」或「真执行失败」，实际 code={code} category={category}"
     );
 }
