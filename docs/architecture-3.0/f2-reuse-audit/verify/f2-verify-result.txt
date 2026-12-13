@@ -1,0 +1,38 @@
+# F2 盘点检查器 · 当次执行结果
+# 生成时间：2026-12-13 15:17（测试工程师复验棒，C6 区间 start 加固后）
+# 命令：cd docs/architecture-3.0/f2-reuse-audit && python3 verify/f2_inventory_check.py
+
+[PASS] C1  9/9 类全部出现
+[PASS] C2  47 行结论值全部合法
+[PASS] C3  47 行 × 6 列；分层 {'L0': 8, 'L1': 15, 'L2': 17, 'L3': 7}
+[PASS] C4  4/4 项在 03 有 crate + file + 行
+[PASS] C5  27/27 项在 04 有判据
+[PASS] C7  18 个 F3-DEP 编号可解析，引用全部有效
+[PASS] C8  9 个 F3 键全部对齐；映射到本表 13 个真实键 + 1 个无对应项
+[PASS] C6  38 处 file:line 引用全部有效
+
+8/8 passed
+EXIT=0
+
+# ---------------------------------------------------------------
+# C6 区间 start 加固的变异负控（改动前 1 号变异是绿的 = 盲区）
+# ---------------------------------------------------------------
+# 负控 1（本次修的那条）：03-replacements.md  skill.rs:15-63 → :999999-63
+#   [FAIL] C6  03-replacements.md: crates/rtis-kit/src/skill.rs:999999-63 越界（文件 249 行）
+#   0/1 passed   EXIT=1        ← 加固前此处是 PASS，即盲区
+# 负控 2：03-replacements.md  deps.rs:347 → :99999（单行越界）
+#   [FAIL] C6  03-replacements.md: crates/plugin-runtime/src/deps.rs:99999 越界（文件 403 行）
+#   0/1 passed   EXIT=1
+# 负控 3：03-replacements.md  deps.rs:347 → nosuch.rs:347（文件不存在）
+#   [FAIL] C6  03-replacements.md: 文件不存在 crates/plugin-runtime/src/nosuch.rs
+#   0/1 passed   EXIT=1
+# 负控 4：03-replacements.md  skill.rs:15-63 → :63-15（start>end，两端各自合法）
+#   [FAIL] C6  03-replacements.md: crates/rtis-kit/src/skill.rs:63-15 越界（文件 249 行）
+#   0/1 passed   EXIT=1
+# 负控 5：01-inventory.md     pool.rs:1-15 → :99999-15（证明不只对 03 生效）
+#   [FAIL] C6  01-inventory.md: crates/database/src/pool.rs:99999-15 越界（文件 350 行）
+#   0/1 passed   EXIT=1
+# 负控 6：06-f3-key-alignment.md  native_rust.rs:1603 → :999999
+#   [FAIL] C6  06-f3-key-alignment.md: crates/tool-engine/src/adapter/native_rust.rs:999999 越界（文件 1885 行）
+#   0/1 passed   EXIT=1
+# 六次变异全部就地复原，复原后重跑 → 8/8 passed EXIT=0，git status 仅剩检查器一处改动。
