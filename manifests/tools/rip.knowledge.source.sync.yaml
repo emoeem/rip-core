@@ -13,7 +13,7 @@ description: "触发已安装知识插件的 update-check 与受控摄取（dry-
 runtime:
   type: "native_rust"
   binary: "/media/emo/code/pensting/rip-core/target/release/rp-plugin"
-  binary_sha256: "a19f194fa4f0adc71897ccbf7d869801ef6a7530bebf6278ff8ac1285e4ff4eb"
+  binary_sha256: "19868ae8b40ffff17a69d692137c174f8fbc1e5427db5147fb2a989d32f0eade"
   subcommand: "sync"
 input_schema:
   type: "object"
@@ -122,7 +122,7 @@ provenance:
   source_path: "crates/plugin-orchestrator/src/lib.rs"
   license: "repo-internal"
   dependencies:
-    - "rp-plugin 构建产物钉值：cargo build --offline --release -p plugin-orchestrator --bin rp-plugin → target/release/rp-plugin sha256_prefix a19f194fa4f0adc7（2026-12-01 sha256sum 实测；CLI 与 STIX ToolRun 编排在 plugin-orchestrator，摄取/同步逻辑在 plugin-runtime）"
+    - "rp-plugin 构建产物钉值：cargo build --offline --release -p plugin-orchestrator --bin rp-plugin → target/release/rp-plugin sha256_prefix 19868ae8b40ffff1（2026-12-13 sha256sum 实测（2026-12-01 旧值 a19f194f 已随构建漂移）；CLI 与 STIX ToolRun 编排在 plugin-orchestrator，摄取/同步逻辑在 plugin-runtime）"
   known_limits:
     - "不直写 SQLite：写面只有受控 Ingest API（SAVEPOINT dry-run）与 state 文件流水；候选映射走 resource-engine 受控方法"
     - "max_seconds 不可中断摄取（同步调用），超限计入 limits_exceeded 部分失败报告"

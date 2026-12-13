@@ -8,8 +8,8 @@
   "description": "页面捕获（Chromium headless CDP，chromiumoxide 0.9.1）：截图四模式（viewport/full_page/element/region）+ DOMSnapshot 结构化 JSON + 页面文本投影 + 网络请求摘要；产物落 tool_run/artifact/evidence 三既有表（evidence_type='screenshot'，M1 词表预埋面），run 归属 = native_rust Manifest 派发（Engine submit_correlated），不借 fuzz JobRunner",
   "runtime": {
     "type": "native_rust",
-    "binary": "/home/emo/rt3-target/release/rp-wsw-browser",
-    "binary_sha256": "a226fb56c8061eb16bf739f3213705fd8e2b32d4977c11b7ee97e8274f0a564e",
+    "binary": "/media/emo/code/pensting/rip-core/target/release/rp-wsw-browser",
+    "binary_sha256": "034d0eaa004982884081ea3b570c9f0228c736d52412b308cb6ec665416a2835",
     "subcommand": "capture",
     "argv_template": [
       "{{out_dir}}"

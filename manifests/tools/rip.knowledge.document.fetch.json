@@ -9,7 +9,7 @@
   "runtime": {
     "type": "native_rust",
     "binary": "/media/emo/code/pensting/rip-core/target/release/rp-knowledge-fetch",
-    "binary_sha256": "2729a81db0f7a08b71d54e9647fc95207cde51dc9a0619e1fe1a47bf023bda21",
+    "binary_sha256": "cc4ff84c05f97ec83b41ba2c517f8be305c3dbb1af887b504388ad2d72ff7ba8",
     "subcommand": "fetch"
   },
   "input_schema": {
@@ -151,7 +151,7 @@
     "source_path": "crates/tool-engine/src/document_fetch.rs",
     "license": "repo-internal",
     "dependencies": [
-      "rp-knowledge-fetch 构建产物钉值：CARGO_TARGET_DIR=/home/emo/rt3-target cargo build --offline --release -p tool-engine -p plugin-runtime --bins → target/release/rp-knowledge-fetch sha256_prefix 2729a81db0f7a08b（2026-11-22 sha256sum 实测；crates/tool-engine/src/document_fetch.rs，自研在仓）"
+      "rp-knowledge-fetch 构建产物钉值：CARGO_TARGET_DIR=/home/emo/rt3-target cargo build --offline --release -p tool-engine -p plugin-runtime --bins → target/release/rp-knowledge-fetch sha256_prefix cc4ff84c05f97ec8（2026-12-13 sha256sum 实测（2026-11-22 旧值 2729a81d 为 rt3-target 目录旧构建）；crates/tool-engine/src/document_fetch.rs，自研在仓）"
     ],
     "known_limits": [
       "传输面仅 http 明文（workspace 无 TLS 依赖栈）；https 按 scheme_unsupported 结构化拒绝",
