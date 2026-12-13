@@ -9,7 +9,10 @@
   "runtime": {
     "type": "native_rust",
     "binary": "/usr/bin/ffmpeg",
-    "binary_sha256": "d3acddf4bd443d06b02ff90ab574e889276ebbd1312f75bfd86d52552da164d8",
+    "pin_kind": "version",
+    "binary_version": "9.1",
+    "package": "ffmpeg-full",
+    "version_argv": ["-version"],
     "capability_ref": "media.ffmpeg",
     "argv_template": [
       "-hide_banner",

@@ -232,11 +232,32 @@ def gate_doc_ia(cwd: Path, env: dict, files: tuple[str, ...]) -> GateResult:
     return GateResult(5, name, False, code, out, findings)
 
 
+def gate_manifest_pin(cwd: Path, env: dict) -> GateResult:
+    """门禁⑦：native 清单钉值对账（A-03 / BL-03）。scripts/manifest_pin_check.py。
+
+    为什么是硬门禁：清单里写着的 sha256 / binary_version 与实际二进制不符时，
+    派发要么拒绝（哈希钉），要么静默跑在未审计的二进制上（版本钉），两种都不该
+    靠人记得去查。
+    """
+    name = "native 清单钉值对账"
+    script = cwd / "scripts" / "manifest_pin_check.py"
+    if not script.exists():
+        return GateResult(7, name, False, 2, "", ["scripts/manifest_pin_check.py 缺失"])
+
+    code, out = run([sys.executable, str(script)], cwd, env)
+    if code == 0:
+        return GateResult(7, name, True, 0, out, [])
+    findings = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(("DRIFT ", "VERSION_WARN "))]
+    if not findings:
+        findings = [out.strip().splitlines()[-1] if out.strip() else f"exit {code}（无输出）"]
+    return GateResult(7, name, False, code, out, findings[:40])
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="F6 硬门禁统一编排器（契约/依赖方向/独立构建/命名规范/文档结构）")
+    ap = argparse.ArgumentParser(description="F6 硬门禁统一编排器（契约/依赖方向/独立构建/命名规范/文档结构/清单钉值）")
     ap.add_argument("--json", action="store_true", help="机器可读输出")
-    ap.add_argument("--gate", type=int, choices=[1, 2, 3, 4, 5, 6], help="只跑指定门禁（默认 1-4+6；5 需显式指定）")
-    ap.add_argument("--with-ia", action="store_true", help="默认门禁 1-4+6 之外追加门禁⑤（文档结构规范）")
+    ap.add_argument("--gate", type=int, choices=[1, 2, 3, 4, 5, 6, 7], help="只跑指定门禁（默认 1-4+6+7；5 需显式指定）")
+    ap.add_argument("--with-ia", action="store_true", help="默认门禁 1-4+6+7 之外追加门禁⑤（文档结构规范）")
     ap.add_argument("--ia-files", nargs="+", default=list(DEFAULT_IA_FILES),
                     help="门禁⑤检查对象（默认三份对外交付文档）")
     ap.add_argument("--modules", nargs="+", default=list(DEFAULT_MODULES), help="门禁③覆盖的模块（默认 L1+L2 各一）")
@@ -255,12 +276,13 @@ def main() -> int:
         4: lambda: gate_naming(REPO_ROOT, env),
         6: lambda: gate_error_catalog(REPO_ROOT, env),
         5: lambda: gate_doc_ia(REPO_ROOT, env, tuple(args.ia_files)),
+        7: lambda: gate_manifest_pin(REPO_ROOT, env),
     }
 
     if args.gate:
         selected = [args.gate]
     else:
-        selected = [1, 2, 3, 4, 6] + ([5] if args.with_ia else [])
+        selected = [1, 2, 3, 4, 6, 7] + ([5] if args.with_ia else [])
     results: list[GateResult] = []
     for g in selected:
         results.append(gates[g]())

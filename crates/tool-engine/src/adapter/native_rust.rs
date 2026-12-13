@@ -229,8 +229,8 @@ impl PreparingReject {
 pub struct NativeAllowlist {
     /// 可执行文件绝对路径（唯一来源 = Manifest 固定值）。
     pub binary: PathBuf,
-    /// 64hex 全量钉值（执行面必填）。
-    pub binary_sha256: String,
+    /// 64hex 全量钉值；`pin_kind=version`（系统工具软钉）时为 None。
+    pub binary_sha256: Option<String>,
     /// wrapper exec 目标钉值（仅 wrapper 形态；C §5.1:270）。
     pub binary_target_sha256: Option<String>,
     /// Manifest 固定 subcommand（旧单值字段；无白名单时使用）。
@@ -371,29 +371,47 @@ impl NativeRustAdapter {
                 )
             })?;
         // 可执行路径唯一来源 = Manifest 固定绝对值（D3 否决 PATH 名称解析）。
-        if !binary.starts_with('/') {
-            return Err(PreparingReject::policy(
-                "NATIVE_ARGV_TEMPLATE_DENIED",
-                format!(
-                    "runtime.binary {binary:?} must be an absolute path (`/` prefix); PATH name resolution is rejected (RT-1 ADR D3)"
-                ),
-            ));
-        }
-        let binary_sha256 = runtime
-            .get("binary_sha256")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                PreparingReject::policy(
-                    "NATIVE_IDENTITY_UNPINNED",
-                    "runtime.binary_sha256 is required at dispatch (identity pin, RT-1 ADR D3)",
-                )
-            })?;
-        if !sha256_digest_ok(binary_sha256) {
-            return Err(PreparingReject::policy(
-                "NATIVE_IDENTITY_UNPINNED",
-                format!("runtime.binary_sha256 {binary_sha256:?} must be 64 lowercase hex"),
-            ));
-        }
+        // BL-03：允许 `${VAR}` / `${VAR:-/abs}`，展开后仍必须绝对；与登记面共用同一个函数。
+        let binary = tool_registry::pin::resolve_binary_path(binary).map_err(|e| {
+            PreparingReject::policy("NATIVE_ARGV_TEMPLATE_DENIED", format!("{e} (RT-1 ADR D3)"))
+        })?;
+        // BL-03 钉值口径：sha256（缺省）比哈希；version（系统工具）比版本号，不要求哈希在场。
+        let pin_kind = tool_registry::pin::pin_kind_of(runtime)
+            .map_err(|e| PreparingReject::policy("NATIVE_IDENTITY_UNPINNED", e))?;
+        let binary_sha256 = match pin_kind {
+            tool_registry::pin::PinKind::Version => {
+                // 版本钉必须有版本号可比；缺了就等于「什么都没钉」，直接拒绝。
+                let ver = runtime
+                    .get("binary_version")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if ver.trim().is_empty() {
+                    return Err(PreparingReject::policy(
+                        "NATIVE_IDENTITY_UNPINNED",
+                        "runtime.binary_version is required at dispatch when pin_kind=version (BL-03)",
+                    ));
+                }
+                None
+            }
+            tool_registry::pin::PinKind::Sha256 => {
+                let digest = runtime
+                    .get("binary_sha256")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        PreparingReject::policy(
+                            "NATIVE_IDENTITY_UNPINNED",
+                            "runtime.binary_sha256 is required at dispatch (identity pin, RT-1 ADR D3)",
+                        )
+                    })?;
+                if !sha256_digest_ok(digest) {
+                    return Err(PreparingReject::policy(
+                        "NATIVE_IDENTITY_UNPINNED",
+                        format!("runtime.binary_sha256 {digest:?} must be 64 lowercase hex"),
+                    ));
+                }
+                Some(digest.to_string())
+            }
+        };
         let binary_target_sha256 = match runtime.get("binary_target_sha256") {
             None => None,
             Some(v) => {
@@ -545,7 +563,7 @@ impl NativeRustAdapter {
         let result_mode = ResultMode::parse(runtime.get("result_mode").and_then(Value::as_str))?;
         Ok(NativeAllowlist {
             binary: PathBuf::from(binary),
-            binary_sha256: binary_sha256.to_string(),
+            binary_sha256,
             binary_target_sha256,
             subcommand_fixed,
             subcommands,
@@ -587,6 +605,24 @@ impl NativeRustAdapter {
                 ),
             ));
         }
+        // pin_kind=version（系统工具软钉）：不比哈希，只记录实测哈希供审计；
+        // 版本号由 rp-tool pin / manifest_pin_check.py 对账（系统升级不该让攻击面变红）。
+        let Some(pinned) = &allowlist.binary_sha256 else {
+            let bytes = std::fs::read(path).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    PreparingReject::policy(
+                        "NATIVE_PERMISSION_DENIED",
+                        format!("pinned binary {} read denied", path.display()),
+                    )
+                } else {
+                    PreparingReject::infra(format!(
+                        "pinned binary {} read failed: {e}",
+                        path.display()
+                    ))
+                }
+            })?;
+            return Ok(sha256_hex(&bytes));
+        };
         let bytes = std::fs::read(path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::PermissionDenied {
                 PreparingReject::policy(
@@ -598,13 +634,13 @@ impl NativeRustAdapter {
             }
         })?;
         let actual = sha256_hex(&bytes);
-        if actual != allowlist.binary_sha256 {
+        if &actual != pinned {
             return Err(PreparingReject::policy(
                 "NATIVE_IDENTITY_MISMATCH",
                 format!(
                     "pinned binary {} sha256 mismatch: pinned {}, measured {} (untrusted binary, RT-1 ADR D3)",
                     path.display(),
-                    allowlist.binary_sha256,
+                    pinned,
                     actual
                 ),
             ));
@@ -728,8 +764,11 @@ impl NativeRustAdapter {
             ));
         }
         // 钉值与目录身份互为二道校验（前缀级；全量等值由 probe 实测承载）。
-        if let Some(identity) = &cached.entry.binary_identity {
-            let pin_prefix = &allowlist.binary_sha256[..16];
+        // pin_kind=version 时没有哈希可对，目录身份校验跳过（版本对账由 pin 检查器承担）。
+        if let (Some(identity), Some(pinned)) =
+            (&cached.entry.binary_identity, &allowlist.binary_sha256)
+        {
+            let pin_prefix = &pinned[..16];
             if identity.sha256_prefix != pin_prefix {
                 return Err(PreparingReject::policy(
                     "NATIVE_IDENTITY_MISMATCH",

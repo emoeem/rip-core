@@ -53,6 +53,8 @@ pub(super) struct ResolverFacts {
     pub(super) venv_declared: bool,
     pub(super) binary_path: Option<String>,
     pub(super) binary_sha256: Option<String>,
+    pub(super) pin_kind: Option<String>,
+    pub(super) binary_version: Option<String>,
     pub(super) has_argv_or_subcommand: bool,
     pub(super) has_budget: bool,
     pub(super) permission_level: Option<String>,
@@ -114,8 +116,14 @@ pub(super) fn resolver_extract_facts(manifest: &Value) -> Result<ResolverFacts, 
         .and_then(Value::as_str)
         .map(str::to_string);
     let venv_declared = runtime.get("venv").map(|v| !v.is_null()).unwrap_or(false);
-    let binary_path = runtime
-        .get("binary")
+    // `${VAR}` / `${VAR:-fallback}` 先展开再做准入判定：清单不再绑死某台机器的目录，
+    // 展开失败（变量缺失且无兜底）时保留原文，让准入闸照实报「非绝对路径」。
+    let binary_path = runtime.get("binary").and_then(Value::as_str).map(|raw| {
+        tool_registry::pin::expand_path(raw).unwrap_or_else(|_| raw.to_string())
+    });
+    let pin_kind = runtime.get("pin_kind").and_then(Value::as_str).map(str::to_string);
+    let binary_version = runtime
+        .get("binary_version")
         .and_then(Value::as_str)
         .map(str::to_string);
     let binary_sha256 = runtime
@@ -157,6 +165,8 @@ pub(super) fn resolver_extract_facts(manifest: &Value) -> Result<ResolverFacts, 
         venv_declared,
         binary_path,
         binary_sha256,
+        pin_kind,
+        binary_version,
         has_argv_or_subcommand,
         has_budget,
         permission_level,
@@ -281,6 +291,8 @@ pub(super) fn resolver_build_input<'a>(
     d.vm_ready = false;
     d.binary_path = facts.binary_path.as_deref();
     d.binary_sha256 = facts.binary_sha256.as_deref();
+    d.pin_kind = facts.pin_kind.as_deref();
+    d.binary_version = facts.binary_version.as_deref();
     d.has_argv_or_subcommand = facts.has_argv_or_subcommand;
     d.has_budget = facts.has_budget;
     d.permission_level = facts.permission_level.as_deref();

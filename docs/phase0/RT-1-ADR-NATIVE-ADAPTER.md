@@ -143,3 +143,19 @@
 - 本 ADR 为 RT-1 实现批次的设计依据；实现任务书 = [RT-1-TASK.md](RT-1-TASK.md)（S1→S8 步骤与八项判据）。
 - 消费链：DI-1（Document Pack 原生首工具）消费本批 NativeRustAdapter + RT-0.5-F 契约，依赖链见 [DI-0-P34-PREMISE-REVISION-ADR.md](DI-0-P34-PREMISE-REVISION-ADR.md) §5。
 - 与 RT-3 的边界：Runtime Policy Resolver（信任档位判定）归 RT-3；本批 adapter 只落实「Manifest + capability 校验通过的原生档」，档位升级/拒绝判定（E §1 三档）在 RT-3 接入前由 Manifest permission_level + input 来源声明承载，本批不做风险分类。
+
+## 追补：钉值口径（A-03 / BL-03，2026-12-13）
+
+本文原写「`binary_sha256` 必填」，但实测该判据**从不与真实文件比对**：`validate.rs` 只查格式，
+于是清单可以长期钉着一个早已重建/不存在的哈希而全绿（F1 审计 D-1，A-03 复核 BL-03）。追补如下：
+
+- **`pin_kind`**（可选，缺省 `sha256`）：
+  - `sha256` —— 自研产物。`binary_sha256` 仍必填，且**必须**与真实文件一致；不符 = 硬失败。
+  - `version` —— 系统工具（发行版/包管理器提供）。此时 `binary_sha256` **禁止出现**，
+    改由 `binary_version`（必填）+ 可选 `version_argv`（缺省 `["--version"]`）承载；
+    版本不符只记**告警**——发行版升级不该让攻击面变红，否则真红会被习惯性忽略。
+    探针取不到版本号时回落到包管理器登记版本（`package` 字段）。
+- **`binary` 支持环境变量**：`${NAME}` / `${NAME:-绝对路径兜底}`。仓库约定变量为 `RP_REPO_ROOT`
+  （与 `rp-admin` / `rp-verify` 同义），展开后仍必须是绝对路径；`$NAME`、嵌套、未终止一律拒绝。
+- **机器判据**：`scripts/manifest_pin_check.py`（门禁⑦，已在 `scripts/verify_gates.py` 内）；
+  `rp-tool pin [--write]` 用于回写哈希/版本，避免人肉改 64hex。

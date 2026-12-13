@@ -8,8 +8,8 @@
   "description": "Use the pinned host Semgrep environment and local rules to analyze one staged Python source file; no remote rules or target scanning.",
   "runtime": {
     "type": "native_rust",
-    "binary": "/media/emo/code/pensting/rip-core/target/debug/rp-semgrep-guard",
-    "binary_sha256": "93472db4f2bd0d30f54f5785260f7f99fd8d74bed32d4985a9986a6c7a28470d",
+    "binary": "${RP_REPO_ROOT:-/media/emo/code/pensting/rip-core}/target/release/rp-semgrep-guard",
+    "binary_sha256": "e06fb7e30a993615f550a064196f36ca50ad8ef8555a1c6905ddf103ad854cb9",
     "capability_ref": "security.semgrep",
     "argv_template": [
       "--output",

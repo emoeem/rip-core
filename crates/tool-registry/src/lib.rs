@@ -20,6 +20,7 @@ pub mod error;
 pub mod hash;
 pub mod health;
 pub mod jsonschema_lite;
+pub mod pin;
 pub mod store;
 pub mod strict_json;
 pub mod validate;

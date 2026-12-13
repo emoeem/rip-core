@@ -8,7 +8,7 @@
   "description": "按已审核来源定点抓取文档正文（allowlist + 私网拒绝 + 重定向逐跳复核 + 哈希落库），只读 GET 无凭据",
   "runtime": {
     "type": "native_rust",
-    "binary": "/media/emo/code/pensting/rip-core/target/release/rp-knowledge-fetch",
+    "binary": "${RP_REPO_ROOT:-/media/emo/code/pensting/rip-core}/target/release/rp-knowledge-fetch",
     "binary_sha256": "cc4ff84c05f97ec83b41ba2c517f8be305c3dbb1af887b504388ad2d72ff7ba8",
     "subcommand": "fetch"
   },

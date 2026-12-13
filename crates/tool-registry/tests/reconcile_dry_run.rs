@@ -86,7 +86,12 @@ impl Fixture {
                 c.query_row(
                     "SELECT install_state, lifecycle FROM tool WHERE tool_id = ?1",
                     [id],
-                    |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+                    |r| {
+                        Ok((
+                            r.get::<_, Option<String>>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                        ))
+                    },
                 )
             })
             .unwrap_or_else(|e| panic!("state {id}: {e}"))
@@ -109,7 +114,8 @@ fn dry_run_reports_every_cell_and_writes_nothing() {
     let fix = fixture("dry");
     seed(&fix);
 
-    let out = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), false).expect("reconcile");
+    let out = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), false)
+        .expect("reconcile");
 
     assert!(!out.applied, "默认必须是 dry-run");
     assert_eq!(out.manifest_dirs, 1);
@@ -135,8 +141,10 @@ fn apply_writes_exactly_what_dry_run_reported() {
     let fix = fixture("apply");
     seed(&fix);
 
-    let dry = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), false).expect("dry");
-    let wet = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), true).expect("apply");
+    let dry = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), false)
+        .expect("dry");
+    let wet = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), true)
+        .expect("apply");
 
     // ① 报告逐格一致（applied 位除外）。
     assert!(wet.applied);
@@ -163,11 +171,13 @@ fn apply_is_idempotent() {
     let fix = fixture("idem");
     seed(&fix);
 
-    let first = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), true).expect("first");
+    let first = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), true)
+        .expect("first");
     assert_eq!(first.orphaned.len(), 1);
     assert_eq!(first.restored.len(), 1);
 
-    let second = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), true).expect("second");
+    let second = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), true)
+        .expect("second");
     assert!(
         second.orphaned.is_empty(),
         "已 ORPHANED+DISABLED 的行不重复计：{:?}",
@@ -189,7 +199,8 @@ fn deprecated_rows_are_terminal() {
     fix.insert_tool("rip.test.old", "DEPRECATED", None);
     fix.write_manifest("rip.test.old");
 
-    let out = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), true).expect("reconcile");
+    let out = reconcile_manifests(&fix.pool, std::slice::from_ref(&fix.manifest_dir), true)
+        .expect("reconcile");
     assert!(
         out.orphaned.is_empty(),
         "DEPRECATED 行不该被判成孤儿：{:?}",

@@ -9,7 +9,10 @@
   "runtime": {
     "type": "native_rust",
     "binary": "/usr/bin/trivy",
-    "binary_sha256": "4f285f999767068ece9be5a5d1dd3eabd8c523c632d0c185b13a194c637e7e4e",
+    "pin_kind": "version",
+    "binary_version": "0.77.0",
+    "package": "trivy",
+    "version_argv": ["--version"],
     "capability_ref": "security.trivy",
     "argv_template": [
       "config",
