@@ -1,0 +1,42 @@
+=== f2_inventory_check.py 全量运行 ===
+2026-12-13T14:44:49+08:00
+
+[PASS] C1  9/9 类全部出现
+[PASS] C2  47 行结论值全部合法
+[PASS] C3  47 行 × 6 列；分层 {'L0': 8, 'L1': 15, 'L2': 17, 'L3': 7}
+[PASS] C4  4/4 项在 03 有 crate + file + 行
+[PASS] C5  27/27 项在 04 有判据
+[PASS] C7  无伪编号引用
+[PASS] C6  32 处 file:line 引用全部有效
+
+7/7 passed
+
+=== 变异负控（每条检查）===
+C1:
+[FAIL] C1  九类注册类型齐备；缺 ['connector']
+C2:
+[FAIL] C2  结论值全部在封闭五值内（47 行）；越界 [('TBD', 'F2-L0-sqlite-migrate')]
+C3:
+[FAIL] C3  行数 46 != 47
+C4:
+[FAIL] C4  03 未提 petgraph
+C5:
+[FAIL] C5  04 缺 ['F2-L0-sqlite-pool']
+C6a:
+[FAIL] C6  01-inventory.md: crates/plugin-runtime/src/deps.rs:99999 越界（文件 403 行）
+C6b:
+[FAIL] C6  01-inventory.md: 文件不存在 crates/document-router/src/nosuch.rs
+C7:
+[FAIL] C7  00-index.md: 仍含 F3-DEP-
+
+=== 复原后全量 ===
+[PASS] C1  9/9 类全部出现
+[PASS] C2  47 行结论值全部合法
+[PASS] C3  47 行 × 6 列；分层 {'L0': 8, 'L1': 15, 'L2': 17, 'L3': 7}
+[PASS] C4  4/4 项在 03 有 crate + file + 行
+[PASS] C5  27/27 项在 04 有判据
+[PASS] C7  无伪编号引用
+[PASS] C6  32 处 file:line 引用全部有效
+
+7/7 passed
+EXIT=0
