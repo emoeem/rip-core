@@ -43,7 +43,14 @@ KINDS = [
 ]
 VERDICTS = {"已有依赖", "保留自研", "建议替换", "建议参考设计", "缺失"}
 LAYERS = ["L0", "L1", "L2", "L3"]
-DOCS = ["00-index.md", "01-inventory.md", "02-registry-kinds.md", "03-replacements.md", "04-self-built-rationale.md"]
+DOCS = [
+    "00-index.md",
+    "01-inventory.md",
+    "02-registry-kinds.md",
+    "03-replacements.md",
+    "04-self-built-rationale.md",
+    "06-f3-key-alignment.md",
+]
 
 # 候选 crate 名 → 03-replacements.md 里必须出现的四项
 REPLACEMENTS = {
@@ -242,13 +249,153 @@ def c7() -> None:
     )
 
 
+# ---------------------------------------------------------------- C8
+#
+# F3 在 f3-benchmark/01-matrix.md §3 自建了 9 个 `F2-*` 稳定键，并明确写
+# 「F2 产出盘点表后按同一键对齐一次」。本卡第一轮交付漏了这次对齐（见
+# 06-f3-key-alignment.md §3），C8 把它固化：
+#   1. 06 文档 §0 表里声明的 F3 键集合，必须与 F3 产物 §3 的键集合完全一致
+#      （F3 改键 → 本表过期 → 判红）；
+#   2. §0 每行「本表真实键」列里的每个 F2 键，必须在 01-inventory.md 真实存在；
+#   3. 允许「无对应项」，但该行必须在本文件 §2 给出理由（§2 标题含 `无对应项`）。
+F3_MATRIX_REL = "docs/architecture-3.0/f3-benchmark/01-matrix.md"
+# 严格形态：合规的键（全小写）
+F2_KEY_RE = re.compile(r"F2-L[0-3]-[a-z0-9-]+")
+# 宽松形态：任何看起来像 F2 键的 token（含非法大小写/字符）。用于「抓出写错的键」
+# ——如果只用严格正则，`F2-L1-NOSUCH` 这类写错会被静默忽略、判据失效（真实踩过）。
+F2_KEY_LOOSE_RE = re.compile(r"F2-L[0-3]-[A-Za-z0-9_-]+")
+
+
+def _find_parallel(rel: str) -> Path | None:
+    """在主仓或其并行 worktree 里找一份文件。"""
+    candidates = [REPO / rel]
+    for ancestor in [REPO, *REPO.parents]:
+        wt_root = ancestor / ".agents" / "worktrees"
+        if wt_root.is_dir():
+            candidates.extend(sorted(wt_root.glob(f"*/{rel}")))
+            break
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def _f3_declared_keys() -> set[str]:
+    """F3 §3 映射表里声明的 F2 键（只取该表体，不取正文散文）。"""
+    p = _find_parallel(F3_MATRIX_REL)
+    if p is None:
+        return set()
+    keys: set[str] = set()
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if line.startswith("| F3-DEP-"):
+            # 第 3 列就是 F2 键
+            cells = [c.strip().strip("`") for c in line.split("|")]
+            for c in cells:
+                if F2_KEY_RE.fullmatch(c):
+                    keys.add(c)
+    return keys
+
+
+def c8() -> None:
+    align = read("06-f3-key-alignment.md")
+    inv = read("01-inventory.md")
+    if not align:
+        check("C8", False, "缺 06-f3-key-alignment.md")
+        return
+
+    problems: list[str] = []
+
+    # --- 1. 解析 §0 结论表 ---
+    declared: dict[str, list[str]] = {}
+    none_rows: list[str] = []
+    for line in align.splitlines():
+        if not line.startswith("| `F2-"):
+            continue
+        cells = [c.strip() for c in line.split("|")]
+        cells = [c for c in cells if c != ""]
+        if len(cells) < 3:
+            continue
+        f3_key = cells[0].strip("`")
+        exists = cells[1]
+        real_cell = cells[2]
+        if "无对应项" in real_cell:
+            none_rows.append(f3_key)
+            continue
+        keys = F2_KEY_RE.findall(real_cell)
+        # 用宽松正则复检：任何 F2 形态的 token 都必须被严格正则完整覆盖，
+        # 否则说明写了不合规的键（大小写/字符），必须判红而不是静默跳过。
+        loose = F2_KEY_LOOSE_RE.findall(real_cell)
+        bad = [k for k in loose if not F2_KEY_RE.fullmatch(k)]
+        if bad:
+            problems.append(f"§0 {f3_key} 行含不合规键 {bad}")
+            continue
+        if not keys:
+            problems.append(f"§0 {f3_key} 行未给出可解析的真实键")
+            continue
+        declared[f3_key] = keys
+        if "❌" not in exists and "✅" not in exists:
+            problems.append(f"§0 {f3_key} 行缺少存在性标记")
+
+    if len(declared) + len(none_rows) != 9:
+        problems.append(f"§0 声明 {len(declared) + len(none_rows)} 个键，应为 9")
+
+    # --- 2. 真实键必须在盘点表存在 ---
+    for f3_key, keys in declared.items():
+        for k in keys:
+            if not re.search(rf"^\| {re.escape(k)} \|", inv, re.M):
+                problems.append(f"§0 {f3_key} → {k} 不在 01 盘点表")
+
+    # --- 2b. 若 §0 给了 `:NN` 行号，该行必须真的是这个键 ---
+    # （只校验「键存在」不够：行号漂了照样能过，等于证据失锚）
+    inv_lines = inv.splitlines()
+    for line in align.splitlines():
+        if not line.startswith("| `F2-"):
+            continue
+        cells = [c.strip() for c in line.split("|")]
+        cells = [c for c in cells if c != ""]
+        if len(cells) < 3:
+            continue
+        for m in re.finditer(r"`(F2-L[0-3]-[a-z0-9-]+)`（`:(\d+)`）", cells[2]):
+            key, ln = m.group(1), int(m.group(2))
+            actual = inv_lines[ln - 1] if 0 < ln <= len(inv_lines) else ""
+            if not actual.startswith(f"| {key} |"):
+                problems.append(f"§0 {cells[0].strip('`')} 声明 {key} 在 :{ln}，该行不是它")
+
+    # --- 3. 「无对应项」必须在 §2 有理由 ---
+    if none_rows and "无对应项" not in align.split("## 2.", 1)[-1]:
+        problems.append(f"{none_rows} 标了无对应项但 §2 没写理由")
+
+    # --- 4. 与 F3 产物键集合比对 ---
+    f3_keys = _f3_declared_keys()
+    if not f3_keys:
+        problems.append(f"找不到 F3 映射表（{F3_MATRIX_REL}），无法校验键集合")
+    else:
+        mine = set(declared) | set(none_rows)
+        if mine != f3_keys:
+            miss = sorted(f3_keys - mine)
+            extra = sorted(mine - f3_keys)
+            if miss:
+                problems.append(f"§0 漏 F3 键 {miss}")
+            if extra:
+                problems.append(f"§0 多出 F3 没有的键 {extra}")
+
+    total = sum(len(v) for v in declared.values())
+    check(
+        "C8",
+        not problems,
+        "; ".join(problems[:8])
+        if problems
+        else f"9 个 F3 键全部对齐；映射到本表 {total} 个真实键 + {len(none_rows)} 个无对应项",
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", help="只跑某条，如 C6")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
 
-    fns = {"C1": c1, "C2": c2, "C3": c3, "C4": c4, "C5": c5, "C7": c7}
+    fns = {"C1": c1, "C2": c2, "C3": c3, "C4": c4, "C5": c5, "C7": c7, "C8": c8}
     if a.only:
         if a.only == "C6":
             c6(a.verbose)

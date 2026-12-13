@@ -35,7 +35,8 @@
 | `03-replacements.md` | 4 个「建议替换」项的替换范围（crate + file + 行）+ 对已定契约的影响 | a3 |
 | `04-self-built-rationale.md` | 27 个「保留自研」项的判据：为什么换库会改契约 | a2 |
 | `05-evidence-log.md` | 取证台账：每条结论背后的可复跑命令与原始输出 | a1–a3 |
-| `verify/f2_inventory_check.py` | 机器检查器：a1/a2/a3 三条判据的可执行化 | a1–a3 |
+| `06-f3-key-alignment.md` | F3 `01-matrix.md` §3 的 9 个 `F2-*` 键 → 本表真实键的对齐（7 个原本对不上）+ `F2-L0-path` 的实测裁决 | a3 |
+| `verify/f2_inventory_check.py` | 机器检查器：a1/a2/a3 三条判据的可执行化（C1–C8） | a1–a3 |
 
 ## 2. 与既有文档的关系（不制造第二套事实）
 
@@ -83,4 +84,18 @@
 
 ## 5. 机器检查结果
 
-见 `verify/f2_inventory_check.py`（C1–C7），运行方式与实测输出记录在 `05-evidence-log.md` §6。
+见 `verify/f2_inventory_check.py`（C1–C8），运行方式与实测输出记录在 `05-evidence-log.md` §6。
+
+```
+$ python3 verify/f2_inventory_check.py
+[PASS] C1  9/9 类全部出现
+[PASS] C2  47 行结论值全部合法
+[PASS] C3  47 行 × 6 列；分层 {'L0': 8, 'L1': 15, 'L2': 17, 'L3': 7}
+[PASS] C4  4/4 项在 03 有 crate + file + 行
+[PASS] C5  27/27 项在 04 有判据
+[PASS] C7  18 个 F3-DEP 编号可解析，引用全部有效
+[PASS] C8  9 个 F3 键全部对齐；映射到本表 13 个真实键 + 1 个无对应项
+[PASS] C6  38 处 file:line 引用全部有效
+
+8/8 passed
+```

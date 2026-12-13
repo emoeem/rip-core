@@ -448,3 +448,117 @@ $ # 复原
 第二次跑 C3 负控时我只把行首 ID 改成 `F2-L3-OBS_X`，行还在，行数仍 47，所以 `[PASS]`。C3 判的是**行数**不是 ID 集合，必须真删一整行才触发。
 
 **教训**：变异负控出绿时，先怀疑自己的变异选错了对象（文件错、维度错），再怀疑判据失效。两次都是我的操作错，判据本身没问题。但反过来说——如果我没查实现就直接下结论「判据坏了」并去改检查器，就会把一条好的检查改成假的。
+
+## §6 全量检查器运行结果（C1–C8）
+
+```bash
+cd docs/architecture-3.0/f2-reuse-audit
+python3 verify/f2_inventory_check.py
+```
+
+实测输出：
+
+```
+[PASS] C1  9/9 类全部出现
+[PASS] C2  47 行结论值全部合法
+[PASS] C3  47 行 × 6 列；分层 {'L0': 8, 'L1': 15, 'L2': 17, 'L3': 7}
+[PASS] C4  4/4 项在 03 有 crate + file + 行
+[PASS] C5  27/27 项在 04 有判据
+[PASS] C7  18 个 F3-DEP 编号可解析，引用全部有效
+[PASS] C8  9 个 F3 键全部对齐；映射到本表 13 个真实键 + 1 个无对应项
+[PASS] C6  38 处 file:line 引用全部有效
+
+8/8 passed
+```
+
+（C6 排在末尾输出，因为它在 `main()` 里以 `c6(a.verbose)` 单独调用、不在 `fns` 字典里。）
+
+## §7 F3 键对齐：本卡欠 F3 的一次对齐（补做）
+
+F3（`REQ-2026-002-03`，并行 worktree）在 `docs/architecture-3.0/f3-benchmark/01-matrix.md` §3 开头原文声明：
+
+> `F2-<layer>-<slug>` 是本卡定义的**稳定键**。F2（`t-84e65879`）产出盘点表后按同一键对齐一次；若 F2 换了键名，以本表 `(crate, capability)` 二元组做对齐锚点，不依赖编号字面。
+
+**本卡第一轮交付漏了这次对齐**：`00-index.md` §2 只写了「F3 回答『有什么』，本卡回答『现在是什么』」，没有处理键名映射。这不是 F3 的问题——它把对齐责任明确交给了 F2。
+
+发现路径：F3 进入「待测试」后，其 a3 需要 F2 的键才能验证；按 F3 声明的键逐个 `grep` 才发现 9 个里 7 个对不上。
+
+```bash
+cd docs/architecture-3.0/f2-reuse-audit
+for k in F2-L1-chunking F2-L1-parse F2-L2-workflow F2-L1-embedding \
+         F2-L0-retry F2-L0-lock F2-L0-path F2-L1-retrieval F2-L1-stix; do
+  printf "%-20s %s\n" "$k" "$(grep -c "| $k |" 01-inventory.md)"
+done
+```
+
+实测（对齐前）：
+
+```
+F2-L1-chunking       1     ← 对得上
+F2-L1-embedding      1     ← 对得上
+F2-L1-parse          0
+F2-L2-workflow       0
+F2-L0-retry          0
+F2-L0-lock           0
+F2-L0-path           0
+F2-L1-retrieval      0
+F2-L1-stix           0
+```
+
+对齐结果写进 `06-f3-key-alignment.md`，9 个键映射到本表 **13 个真实键 + 1 个「无对应项」**，并新增 C8 固化。
+
+### §7.1 手写数字与实测不符，第二次犯同类错误
+
+`06-f3-key-alignment.md` 初稿我手写「映射到 11 个真实键」，机器复算是 **13**（`parse` 拆 3、`workflow` 拆 2、`retrieval` 拆 3 → 1+1+3+2+1+1+0+3+1=13）。按机器值改。
+
+这与 §5 记录的错误同类：**手写统计量必须由机器复算覆盖**，否则数字自己会漂。C8 的输出里直接打真实键计数，就是为了让这个数永远由机器给出。
+
+### §7.2 负控 A 第一次没变红：判据真漏了（与 §5.5 不同，这次是判据的问题）
+
+第一版 C8 用严格正则 `F2-L[0-3]-[a-z0-9-]+` 提取真实键。注入 `F2-L1-parse-dispatch` → `F2-L1-NOSUCH` 后**判据返回 PASS**，计数只是从 13 悄悄降到 12。
+
+根因：`NOSUCH` 含大写，严格正则匹配不到，该 token 被**静默忽略**——把写错的键当不存在，等于给错字开后门。
+
+修法：在严格正则之外再跑一遍宽松正则 `F2-L[0-3]-[A-Za-z0-9_-]+`，任何 F2 形态的 token 只要不被严格正则完整覆盖，直接判红（`含不合规键`）。修完重跑同一变异 → 红。
+
+四个负控实测（全部还原后复跑绿）：
+
+| 轮 | 注入 | 实测输出 |
+|---|---|---|
+| A | `F2-L1-parse-dispatch` → `F2-L1-NOSUCH` | `[FAIL] §0 F2-L1-parse 行含不合规键 ['F2-L1-NOSUCH']; §0 声明 8 个键，应为 9; §0 漏 F3 键 ['F2-L1-parse']` |
+| B | `F2-L1-chunking` → `F2-L1-nothere` | `[FAIL] §0 F2-L1-chunking → F2-L1-nothere 不在 01 盘点表` |
+| C | 删掉 `F2-L1-stix` 整行 | `[FAIL] §0 声明 8 个键，应为 9; §0 漏 F3 键 ['F2-L1-stix']` |
+| D | 「无对应项」行编 `F2-L0-phantom` | `[FAIL] §0 F2-L0-path → F2-L0-phantom 不在 01 盘点表` |
+
+**与 §5.5 的区别**：§5.5 两次是我变异选错对象（改错文件、改错维度），判据本身是好的；这次是判据的字符集盲区，**判据真的漏了**。两种情况的表象一样（都出绿），处理方式相反——所以出绿时必须先查实现再定性。
+
+**教训**：解析型判据的「抓不到」和「通过」长得一模一样。只测正例不够，必须测「错字也红」。
+
+## §8 给 F3-DEP-12 camino 的实测裁决（路径处理无隐患）
+
+F3 把 camino 标为「延后：仅当 F2 判『路径处理有隐患』时引入」。实测**无隐患**，故本表不为此新增能力项（`F2-L0-path` 无对应项）。
+
+```bash
+grep -rn "\.to_str()" --include=*.rs crates/ | grep -v "/tests/" | wc -l   # 53
+```
+
+53 处按失败模式分三类：
+
+| 形态 | 处数 | 非 UTF-8 时行为 |
+|---|---|---|
+| `and_then(|e| e.to_str())` | 45 | 返回 `None`，调用处判否 → **跳过** |
+| `ok_or_else(...)` | 4（1 处与 `and_then` 重叠） | 返回 `Err` → **报错** |
+| 其余（两者都无） | 5 | 逐条核实，均 fail-closed |
+
+复算：45 + 4 − 1 + 5 = 53 ✅
+
+「其余 5 处」逐条：
+
+1. `crates/tool-engine/src/adapter/native_rust.rs:1603` — `path.file_name()?.to_str()?.to_string()`，`?` 在 `filter_map` 内提前返回 `None`，该条目被跳过。
+2. `crates/tool-engine/src/bin/rp-semgrep-guard.rs:51` — 位于 `#[cfg(not(unix))]` 分支，Linux 不参与编译；实际走 `:46-48` 的 `OsStrExt::as_bytes()` 逐字节。
+3. `crates/tool-engine/src/bin/rp-semgrep-guard.rs:287` — `args[0].to_str() != Some("--output")`，命令行参数匹配，非路径。
+4. `crates/wsw-runtime/src/listener/handler.rs:736`、`:770` — `v.to_str().unwrap_or("<binary>")`，JSON 值展示，非路径。
+
+另有 40 处 `to_string_lossy()` 用于日志/JSON 输出，不参与文件定位与哈希。
+
+**结论**：路径处理在「失败即跳过或报错」形态下闭合，无「静默返回错误路径」的位置 → camino 无收益，`F3-DEP-12` 判不引入。
