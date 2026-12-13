@@ -5,7 +5,7 @@ name: CI
 # 二进制与已验收基线）；容器端到端按 V-9 保持受控环境执行（镜像属运行时数据）。
 # migrations/verify.py 不在 CI 内跑：它对账的源快照与 dryrun 库含生产衍生数据，不入库；
 # 该对账在本地执行并以 sources-snapshot manifest 为准。
-# P10-3/P10-4 门随 workspace 全量测试生效（rust job `cargo test --offline --workspace`）：
+# P10-3/P10-4 门随 workspace 全量测试生效（rust job `cargo test --offline --locked --workspace`）：
 # runtime-gateway multi_runner_failover（双 Runner 调度、主节点离线转投备用、恢复续跑）
 # 与 tool-engine security_matrix（T0/T1/T2 越界拒绝矩阵 + secrets 不泄露核查，D-TC-06）。
 # 性能基准（#[ignore] bench_assemble_latency / bench_dispatch_latency）按 P10-4 口径
@@ -274,8 +274,11 @@ jobs:
       - name: Core 独立消费者接入烟测
         run: bash scripts/core_external_consumer_smoke.sh
 
-      - name: 测试（离线 vendored）
-        run: cargo test --offline --workspace
+      - name: 测试（离线 vendored + 锁文件强制）
+        # BL-02：`--locked` 让「Cargo.lock 与成员清单不一致」在 CI 就红，而不是等到
+        # 干净 clone 的本地构建（历史事故：document-router 的 dev-dependency
+        # report-engine 未进锁文件，CI 无 --locked 一直绿，带 --locked 直接 exit 101）。
+        run: cargo test --offline --locked --workspace
 
       - name: clippy 零警告
         run: cargo clippy --offline --workspace --all-targets -- -D warnings

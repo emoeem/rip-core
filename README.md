@@ -45,7 +45,7 @@ integrations/rtis/         生产 rtis.py 的接入层与备份（RTIS_RESOLVER_
 ## 快速上手
 
 ```bash
-cargo test --offline --workspace          # Rust 全量测试
+cargo test --offline --locked --workspace   # Rust 全量测试（--locked 与 CI 同口径：锁文件不同步即红）
 cargo clippy --offline --workspace --all-targets -- -D warnings
 python3 -m unittest discover -s workers/python/tests   # worker 测试（无模型环境自动 skip）
 
