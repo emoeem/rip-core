@@ -4,7 +4,7 @@
 
 统计：**47 项** = `已有依赖` 8 · `保留自研` 27 · `建议替换` 4 · `建议参考设计` 3 · `缺失` 5。自研合计 34（27+4+3）。
 
-> **证据纪律**：本表所有「F3 已判 / F3 评估过」的引用已全部删除。`docs/architecture-3.0/audit-f3/` 实际只有两份 proposal（`proposal-A-registry-plane.md`、`proposal-B-files-first.md`），内容是注册面与文件优先的取舍，**不含任何依赖候选清单**。因此下文提到的每一个候选库，都是**本卡自己的建议**，标注为「待 F4 打分」，不作为既有结论引用。`10-reuse-candidate-matrix.md` 的 11 行结论才是既有事实，逐行对账见文末。
+> **证据纪律**：本表提到的每一个候选库，都是**本卡的独立技术判断**，标注为「待 F4 打分」。F3（`REQ-2026-002-03`，并行 worktree）确有依赖候选清单 `docs/architecture-3.0/f3-benchmark/06-ecosystem-candidates.md`（`F3-DEP-01` … `F3-DEP-18`），但本表**不把它当既有结论引用**：两卡判断口径不同，凡有分歧的地方（`petgraph` / `backon`）在下文逐条写明并保留分歧，交 F4 裁决。`10-reuse-candidate-matrix.md` 的表体 **10 行**结论才是既有事实，逐行对账见文末。
 
 ## L0 基础设施（8 项）
 
@@ -87,6 +87,6 @@
 | STIX mapping → Existing domain model; no direct platform import | POC after model definition | F2-L1-knowledge-graph | `保留自研` | 否（模型已定义，`export_approved_stix_objects` 已在） |
 | Graph database → PostgreSQL relational/recursive queries | Do not add before load proof | F2-L1-knowledge-graph | `保留自研` | 否 |
 | Mixed retrieval → Existing unified search/BM25/vector/RRF/MMR | Extend, do not replace | F2-L1-fts-bm25 + F2-L1-hybrid-fusion | `已有依赖` + `建议参考设计` | 否（Extend 与本表「保留实现 + 抄注册表形态」同义） |
-| **（本表新增 36 行）** | — | — | — | 扩写，非修订 |
+| **（本表新增 37 行）** | — | — | — | 扩写，非修订 |
 
 **修订计数 = 0。**

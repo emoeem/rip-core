@@ -39,15 +39,29 @@
 
 ## 2. 与既有文档的关系（不制造第二套事实）
 
-`docs/architecture-3.0/10-reuse-candidate-matrix.md` 有 11 行结论表。本卡**不替换它**，而是把它作为子集扩写：
+`docs/architecture-3.0/10-reuse-candidate-matrix.md` 共 14 行、表体 **10 行**结论（`wc -l` = 14，减标题、空行、表头、分隔行）。本卡**不替换它**，而是把它作为子集扩写：
 
-- 11 行中的 10 行在本盘点里逐行保留原结论（`Retain` → `保留自研`，`Extend, do not replace` → `保留自研`）。
+- 这 10 行在本盘点里逐行保留原结论（`Retain` → `保留自研`，`Extend, do not replace` → `保留自研`）。
 - 唯一需要澄清的是 **`Graph database | PostgreSQL relational/recursive queries | Do not add before load proof`**：本卡不提出任何图数据库候选，`knowledge_graph` 的实体/关系写入面判 `保留自研`，与「不引入图数据库」口径一致。
 - 结论：**0 条修订**。
 
 与 F3 的分工：F3 回答「同类项目/生态里有什么」，本卡回答「本仓每一项现在是自研还是依赖、要不要换」。
 
-> **更正（本次修订）**：上一版此处写「F3 的 6 条 `依赖` 候选（`text-splitter` / `calamine` / `petgraph` / `backon` / `fd-lock` / `lol_html`）」，并引用了 `F3-DEP-01…11` 这套编号。核实后：`docs/architecture-3.0/audit-f3/` 只有 `proposal-A-registry-plane.md`、`proposal-B-files-first.md`、两份 baseline json、`verify/`，**没有任何依赖候选清单，也没有 DEP-xx 编号**（`grep -rn "F3-DEP" docs/` 除本目录外为空）。那 6 个库名是**本卡自己的候选建议**，不是 F3 的结论。已从全部文档删除伪引用，候选一律标注「本卡建议，待 F4 打分」。
+> **更正（第二次修订，推翻了第一次修订的结论）**：第一次修订曾断言「`F3-DEP-xx` 是伪编号、F3 没有任何依赖候选清单」。**这个断言是错的，现已撤回。**
+>
+> 错因：F2 与 F3 是**并行 worktree**，各自跑在独立分支上。我只在自己分支（`task/REQ-2026-002-02-84e65879`）里 `ls docs/architecture-3.0/` 与 `grep -rn "F3-DEP" docs/`，看到只有 `audit-f3/`（`proposal-A-registry-plane.md`、`proposal-B-files-first.md`、两份 baseline json、`verify/`），就断定 F3 无候选清单。实际 F3 的产物在自己的分支上：
+>
+> ```bash
+> git worktree list | grep REQ-2026-002-03
+> # /media/emo/code/pensting/rip-core/.agents/worktrees/REQ-2026-002-03-3ee1eaf6  58910f1d
+> ls /media/emo/code/pensting/rip-core/.agents/worktrees/REQ-2026-002-03-3ee1eaf6/docs/architecture-3.0/f3-benchmark/
+> # 00-index.md 01-matrix.md 02-cognee.md 03-onyx.md 04-dify.md 05-ragflow.md
+> # 06-ecosystem-candidates.md 07-boundary-rules.md 08-evidence-log.md verify
+> ```
+>
+> `06-ecosystem-candidates.md` 里 `F3-DEP-01` … `F3-DEP-18` 全部真实存在。**教训：跨卡引用核实必须跨 worktree，只看自己分支会把并行的真实产物误判成伪造。**
+>
+> 本卡与 F3 的实质关系（诚实记录）：F3 判 `F3-DEP-03 petgraph` 与 `F3-DEP-07 backon` 为「**依赖**」，而本卡对同一两项判「倾向保留 / 倾向不实施」。两处分歧在 `03-replacements.md` §2.2、§2.3 已各有技术理由，并且 F3 对这两项的落点引用失准（详见 §2.2 与 §2.3 的「与 F3 裁决的差异」小节）。本卡不因 F3 判「依赖」就改判——分歧保留并写明，交 F4 打分裁决。
 
 ## 3. 结论词表（封闭五值）
 

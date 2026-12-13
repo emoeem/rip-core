@@ -42,7 +42,7 @@ $ grep -n "NoopTransport" crates/registry-plane/src/connector/mod.rs
 
 头注 `:14` 自己写明用途是「让契约测试与 a5 的 round-trip 断言可执行」。测试 `:425` 断言 `NoopTransport.execute(&e)` 回 `correlation.trace_id`。生产路径无任何真实传输实现。
 
-**判定**：按 a1 要求如实标注为「尚未实现」。`10-reuse-candidate-matrix.md` 无对应行（它是 F3 方案 A 的产物，不在 11 行表内），因此不涉及修订。
+**判定**：按 a1 要求如实标注为「尚未实现」。`10-reuse-candidate-matrix.md` 无对应行（其表体只有 10 行，且内容是平台核心能力复用，不含注册项级别的明细），因此不涉及修订。
 
 ### 2.2 `model_provider` —— 注册项无实现
 

@@ -144,6 +144,23 @@ assert!(!meta.contains_key("nested"));
 
 如果 F4 判「引 petgraph」，则 §2.2 的范围成立；如果 F4 判「不引」，替代方案是**把 `validate.rs` 的 dfs 抽成公共函数供 `deps.rs` 复用**，消除重复但零新增依赖。两条路都能解决「三处各自实现」的问题。
 
+### 2.5 与 F3 裁决的差异（保留分歧，交 F4）
+
+F3（`REQ-2026-002-03`，worktree `.agents/worktrees/REQ-2026-002-03-3ee1eaf6`）在 `docs/architecture-3.0/f3-benchmark/06-ecosystem-candidates.md` 对 `petgraph` 判「**依赖**」：
+
+> `| F3-DEP-03 | petgraph | 0.8.3 | MIT OR Apache-2.0 | 2025-09-30 | 680,857,497 | **依赖** | 图算法（拓扑序/环检测），替换 crates/workflow-engine/src/collab.rs:393-417 的递归 CTE + 深度帽 64 |`
+
+本卡**不同意这条落点**，实测依据：
+
+```bash
+$ sed -n '394p' crates/workflow-engine/src/collab.rs
+    fn check_dependency_chain(c: &rusqlite::Connection, dep: &str) -> Result<(), CollabError> {
+```
+
+该函数收 `&rusqlite::Connection`，函数体是一条 `WITH RECURSIVE chain(claim_id, dep, depth) AS (... WHERE chain.depth < 64) SELECT COALESCE(MAX(depth), 0) FROM chain`，判据 `if max_depth >= 64 { Err(CollabError::CycleDetected(...)) }`。**全程没有 Rust 侧图结构**：节点与边只存在于 SQLite 的 `task_claim` 表里，判环发生在 DB 执行器内。`petgraph` 要在内存图结构上跑，替换它意味着先把整张 `task_claim` 拉进内存重建图——那是架构改动（并且引入并发写入下内存快照与 DB 不一致的新问题），不是「换个库」。
+
+**分歧结论**：`petgraph` 的可换范围就是本卡 §2.1 表里的第 1、2 处（`deps.rs:347`、`validate.rs:279`），第 3 处（`collab.rs:394`）不可换。F3 把不可换的那一处当成替换目标，据此判「依赖」，技术前提不成立。至于第 1、2 处该不该换，本卡维持「倾向保留 / 抽公共自研函数」，理由见 §2.4；F4 若判引 `petgraph`，本卡接受，但范围仍是两处。
+
 ---
 
 ## 3. `backon` 替换 `BackoffGate`（F2-L2-retry-backoff）
@@ -194,6 +211,27 @@ assert!(!meta.contains_key("nested"));
 净减 20–30 行 vs 新增 1 个 vendor 依赖 + 3 个必须保留的自研接口。**本卡标 `建议替换` 是因为 `delay_for` 确实是通用退避算法（重复造轮子成立），但倾向「F4 打分后大概率不实施」。**
 
 如果 F4 判不实施，可做的零成本改进：把 `delay_for` 的 `shift` 封顶注释从「防溢出」补成「16 意味着 streak ≥ 17 时延迟恒等于 base × 65536，配合 `max_delay_ms` 实际上永远被 cap 截断」——即说明这个封顶在当前配置下是**不可达的防御**，避免后人误以为需要调它。
+
+### 3.5 与 F3 裁决的差异（保留分歧，交 F4）
+
+F3 在 `06-ecosystem-candidates.md` 对 `backon` 判「**依赖**」：
+
+> `| F3-DEP-07 | backon | 1.7.0 | Apache-2.0 | 2026-12-02 | 137,129,123 | **依赖** | 通用退避，替换 crates/wsw-runtime/src/fuzz/backoff.rs:150 的 fuzz 专用实现 |`
+
+本卡对「通用退避该用成熟库」这一**方向**没有异议（§3.3 已承认 `delay_for` 是重复造轮子），但 F3 给出的落点实测失准：
+
+```bash
+$ wc -l crates/wsw-runtime/src/fuzz/backoff.rs
+209 crates/wsw-runtime/src/fuzz/backoff.rs
+$ grep -n "mod tests" crates/wsw-runtime/src/fuzz/backoff.rs
+138:mod tests {
+$ sed -n '150p' crates/wsw-runtime/src/fuzz/backoff.rs
+        assert_eq!(g.delay_for(4, None), Duration::from_millis(500));
+```
+
+`:150` 落在 `mod tests` 内的 `exponential_growth_then_cap` 测试体里，是**测试断言**不是实现。真正实现在 `:54 delay_for`、`:75 on_limited`、`:107 remaining`、`:122 wait_ready`。
+
+**分歧结论**：方向一致（都认为 `delay_for` 可换），但 F3 的「替换 backoff.rs:150」若照字面执行会改到测试。实际可换范围只有 `delay_for` 的纯计算部分（约 18 行 match），`not_before` 合并 / `remaining()` / `wait_ready(cancel)` 三个接口 `backon` 不提供，必须自研保留（§3.3）。本卡维持「倾向不实施」：净减 20–30 行换一份 vendor 增量，且 4 条单测正在锁这些行为，替换的性价比不成立。F4 若判引 `backon`，范围以此为准。
 
 ---
 

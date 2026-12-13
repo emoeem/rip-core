@@ -14,7 +14,9 @@ C3 盘点表结构完整：47 行 × 6 列 × L0–L3 分层（a2）
 C4 「建议替换」四项在 03 里有 crate + file + 行（a3）
 C5 「保留自研」27 项在 04 里有判据（a2）
 C6 文档内所有 `crates/...rs:NNN` 引用真实存在且行号在文件内（全部）
-C7 无伪引用：不含未在仓库出现的编号体系（如 F3-DEP-xx）
+C7 跨卡编号引用必须可解析：文中出现的 F3-DEP-NN 必须在 F3 卡的真实产物
+   （docs/architecture-3.0/f3-benchmark/06-ecosystem-candidates.md，可能位于并行
+   worktree）里存在；无法解析的编号才是伪引用。
 """
 
 from __future__ import annotations
@@ -187,21 +189,57 @@ def c6(verbose: bool = False) -> None:
 
 
 # ---------------------------------------------------------------- C7
-FAKE_IDS = ["F3-DEP-", "F3-DEP0", "F2-DEP-"]
+#
+# 历史：C7 原本是「文档里禁止出现 F3-DEP-」——因为本卡第一版误以为这套编号
+# 是编造的。后来核实 F3-DEP-01..18 真实存在于并行 worktree 的
+# f3-benchmark/06-ecosystem-candidates.md（见 05-evidence-log.md §5.1）。
+# 于是 C7 从「禁止出现」改成「必须可解析」：引用允许存在，但每个编号都要能
+# 在 F3 的真实产物里找到，找不到才算伪引用。这样既不会拦下正确引用，也仍然
+# 能抓住真正编造的编号。
+F3_CANDIDATES_REL = "docs/architecture-3.0/f3-benchmark/06-ecosystem-candidates.md"
+F3_ID_RE = re.compile(r"F3-DEP-\d+")
+
+
+def _f3_candidate_ids() -> set[str]:
+    """收集 F3 真实产物里出现过的全部 F3-DEP-NN（含并行 worktree）。"""
+    found: set[str] = set()
+    candidates = [REPO / F3_CANDIDATES_REL]
+    # 本卡可能就住在 .agents/worktrees/<card>/ 里，此时 worktree 根下没有
+    # .agents/ 目录，需要沿父目录上溯找到主仓，再从主仓找并行 worktree。
+    for ancestor in [REPO, *REPO.parents]:
+        wt_root = ancestor / ".agents" / "worktrees"
+        if wt_root.is_dir():
+            candidates.extend(sorted(wt_root.glob(f"*/{F3_CANDIDATES_REL}")))
+            break
+    for p in candidates:
+        if p.is_file():
+            found |= set(F3_ID_RE.findall(p.read_text(encoding="utf-8")))
+    return found
 
 
 def c7() -> None:
-    """伪引用检查：这些编号在仓库其它文档里不存在，属于编造。"""
+    """跨卡编号可解析性：每个 F3-DEP-NN 引用都必须在 F3 产物里真实存在。"""
+    known = _f3_candidate_ids()
+    if not known:
+        check(
+            "C7",
+            False,
+            f"找不到 F3 候选清单（{F3_CANDIDATES_REL}，本仓与 .agents/worktrees/* 均无），"
+            "无法校验编号真实性",
+        )
+        return
     problems = []
     for name in DOCS:
         text = read(name)
-        for fake in FAKE_IDS:
-            if fake in text:
-                # 允许出现在「更正」段落里（明示删除过）
-                for line in text.splitlines():
-                    if fake in line and "更正" not in line and "伪引用" not in line and "已从全部文档删除" not in line:
-                        problems.append(f"{name}: 仍含 {fake}")
-    check("C7", not problems, "; ".join(problems[:6]) if problems else "无伪编号引用")
+        for line_no, line in enumerate(text.splitlines(), 1):
+            for ref in F3_ID_RE.findall(line):
+                if ref not in known:
+                    problems.append(f"{name}:{line_no} 引用 {ref} 不在 F3 产物里")
+    check(
+        "C7",
+        not problems,
+        "; ".join(problems[:6]) if problems else f"{len(known)} 个 F3-DEP 编号可解析，引用全部有效",
+    )
 
 
 def main() -> int:

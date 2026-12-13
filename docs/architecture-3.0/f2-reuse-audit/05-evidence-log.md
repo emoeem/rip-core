@@ -322,9 +322,129 @@ C7 检查 `F3-DEP-` / `F2-DEP-` 这类**在仓库其它文档里不存在的编�
 
 | 错误 | 事实 | 修正 |
 |---|---|---|
-| 引用 `F3-DEP-01…11` 作为 F3 的既有结论 | `docs/architecture-3.0/audit-f3/` 只有 `proposal-A-registry-plane.md`、`proposal-B-files-first.md`、`kernel-manifest-baseline.json`、`kernel-src-baseline.json`、`proposals/`、`verify/`。`grep -rn "F3-DEP" docs/` 除本目录外为空 | 删除全部伪引用，候选库标注「本卡建议，待 F4 打分」 |
+| 引用 `F3-DEP-01…11` 作为 F3 的既有结论 | **第一次修正的判断本身是错的**：F3 的编号真实存在，见 §5.1 | 见 §5.1（改为保留分歧，交 F4） |
 | 引用「F3 判 Cognee/Onyx/Dify 维度 1/4/12/13/14/18」 | 全仓 `grep -rln "Cognee\|Onyx\|Dify" docs/` 只命中 `SESSION-HANDOFF.md`、`AI-KNOWLEDGE-ARSENAL-READINESS-2026-11-27.md`、若干 nuclei JSON——没有「维度 1/4/12…」这套编号 | 删除 |
 | 引用「F2-DEP 裁决」与「§4.3 的替代路线」 | 本文档集里没有 `F2-DEP` 章节，`00-index.md` 也没有 §4.3 | 改为指向实际存在的 `04-self-built-rationale.md` §3 |
 | 统计写 `已有依赖 7 / 保留自研 26 / 缺失 6` | 机器复算为 `8 / 27 / 5`（§2.1） | 全部文档同步修正 |
 
 **教训**：盘点类文档的每一个计数、每一个编号引用，都必须有一条能复跑的命令支撑。手写汇总数会漂。这就是 C6 + C7 两条检查器存在的原因。
+
+### §5.1 第二次更正：第一次「伪编号」判定被推翻
+
+第一次修正时我断言「`F3-DEP-xx` 是伪编号、F3 没有依赖候选清单」，并据此把 6 个库名改标成「本卡自己的建议」。**这个断言错了，现已撤回。**
+
+错因是核查范围不够——我只在自己分支里查：
+
+```bash
+$ ls docs/architecture-3.0/            # 本卡 worktree
+# ... audit-f1 audit-f3 audit-f4 audit-f5 audit-f7 audit-f8 f2-reuse-audit
+$ grep -rn "F3-DEP" docs/              # 除本目录外为空
+```
+
+但 F2 与 F3 是**并行 worktree**，各自跑在独立分支上。F3 的产物在自己的分支：
+
+```bash
+$ git worktree list | grep REQ-2026-002-03
+/media/emo/code/pensting/rip-core/.agents/worktrees/REQ-2026-002-03-3ee1eaf6  58910f1d [task/REQ-2026-002-03-3ee1eaf6]
+$ ls /media/emo/code/pensting/rip-core/.agents/worktrees/REQ-2026-002-03-3ee1eaf6/docs/architecture-3.0/f3-benchmark/
+00-index.md  01-matrix.md  02-cognee.md  03-onyx.md  04-dify.md  05-ragflow.md
+06-ecosystem-candidates.md  07-boundary-rules.md  08-evidence-log.md  verify
+$ grep -oE 'F3-DEP-[0-9]+' .../06-ecosystem-candidates.md | sort -u | wc -l
+18
+```
+
+`F3-DEP-01` … `F3-DEP-18` 全部真实存在。18 条的裁决分布：**依赖 6**（text-splitter / calamine / petgraph / backon / fd-lock / lol_html）、**延后 3**（fastembed / camino / comrak 升级）、**拒绝 9**（sqlite-vec / usearch / oxigraph / fs2 / pulldown-cmark / scraper / tantivy / stix / fs4）。
+
+**教训（比 §5 那条更硬）**：跨卡引用核实必须跨 worktree。并行开发的另一张卡的产物不在你的分支上，`ls` 自己的目录看不到它，「查不到」不等于「不存在」。我把「我这边查不到」直接推成「对方编造」，这是核查方法上的越界——否定一个引用之前，必须先确认自己看过对方真正的落盘位置。
+
+### §5.2 撤回伪引用后，两处实质分歧仍保留
+
+F3 判 `F3-DEP-03 petgraph` 与 `F3-DEP-07 backon` 为「依赖」，本卡判「倾向保留 / 倾向不实施」。分歧不是靠「谁引用谁」解决的，各有实测理由：
+
+| 项 | F3 落点 | 本卡实测 | 处置 |
+|---|---|---|---|
+| `petgraph` | 「替换 `collab.rs:393-417` 的递归 CTE + 深度帽 64」 | `collab.rs:394 check_dependency_chain` 收 `&rusqlite::Connection`，判环在 SQL `WITH RECURSIVE ... WHERE chain.depth < 64` 内完成，**无 Rust 侧图结构**；换库需先把 `task_claim` 全量拉进内存重建图 | 该处不可换，详见 `03-replacements.md` §2.5。可换范围仅 `deps.rs:347`、`validate.rs:279` 两处 |
+| `backon` | 「替换 `backoff.rs:150` 的 fuzz 专用实现」 | `backoff.rs` 共 209 行，`:138` 起是 `mod tests`，`:150` 是 `assert_eq!(g.delay_for(4, None), ...)` 测试断言；实现在 `:54 / :75 / :107 / :122` | 方向一致但落点指向测试；可换范围仅 `delay_for` 纯计算段，详见 `03-replacements.md` §3.5 |
+
+两条分歧都写进正文并交 F4 打分裁决，不在文档里含糊带过。
+
+### §5.3 C7 因这次更正被重写（判据从「禁止出现」改为「必须可解析」）
+
+撤回伪引用后重跑检查器，C7 立刻报红：
+
+```
+[FAIL] C7  00-index.md: 仍含 F3-DEP-; 00-index.md: 仍含 F3-DEP-;
+           01-inventory.md: 仍含 F3-DEP-; 03-replacements.md: 仍含 F3-DEP-;
+           03-replacements.md: 仍含 F3-DEP-
+```
+
+这是判据本身错了，不是文档错了：C7 原逻辑是「文档里出现 `F3-DEP-` 就判红」（第一版以为这套编号是编造的）。既然编号真实存在，**正确的引用反被拦下**。
+
+改成「必须可解析」：文中每个 `F3-DEP-NN` 都要能在 F3 的真实产物里找到，找不到才算伪引用。
+
+```python
+F3_CANDIDATES_REL = "docs/architecture-3.0/f3-benchmark/06-ecosystem-candidates.md"
+F3_ID_RE = re.compile(r"F3-DEP-\d+")
+
+def _f3_candidate_ids() -> set[str]:
+    found: set[str] = set()
+    candidates = [REPO / F3_CANDIDATES_REL]
+    # 本卡可能就住在 .agents/worktrees/<card>/ 里，此时 worktree 根下没有
+    # .agents/ 目录，需要沿父目录上溯找到主仓，再从主仓找并行 worktree。
+    for ancestor in [REPO, *REPO.parents]:
+        wt_root = ancestor / ".agents" / "worktrees"
+        if wt_root.is_dir():
+            candidates.extend(sorted(wt_root.glob(f"*/{F3_CANDIDATES_REL}")))
+            break
+    for p in candidates:
+        if p.is_file():
+            found |= set(F3_ID_RE.findall(p.read_text(encoding="utf-8")))
+    return found
+```
+
+两处实现细节都是实测踩出来的：
+
+1. **找不到清单要判红，不能判绿**。第一版只查 `REPO / F3_CANDIDATES_REL`，在 worktree 里跑时该路径不存在，`known` 为空集，于是「所有引用都无效」或「无引用可查」都容易被写成静默通过。现在显式 `check("C7", False, "找不到 F3 候选清单…")`——**校验器读不到被校验对象时必须失败**，这是 fail-closed。
+2. **必须上溯找 `.agents/worktrees/`**。本卡 worktree 在 `.agents/worktrees/REQ-2026-002-02-84e65879/`，其自身根下没有 `.agents/`；`REPO.parents` 上溯才找到主仓，再 glob 到并行 worktree 的 F3 产物。
+
+改后实测：
+
+```
+[PASS] C7  18 个 F3-DEP 编号可解析，引用全部有效
+```
+
+### §5.4 判据重写后必须重做变异负控（否则是假绿）
+
+C7 判据变了，原来的变异用例（「追加 F3-DEP-07」）已不适用——`F3-DEP-07` 现在是合法引用，追加它当然不会红。**判据改了不重做负控，等于用旧证据给新代码背书。**
+
+新负控：编造一个不存在的编号。
+
+```
+$ printf '\n> 见 F3-DEP-99 的裁决。\n' >> 00-index.md
+[FAIL] C7  00-index.md:88 引用 F3-DEP-99 不在 F3 产物里
+$ # 复原
+[PASS] C7  18 个 F3-DEP 编号可解析，引用全部有效
+```
+
+同时把 C1–C6 全部重跑一遍，确认这次改动没碰坏别的判据（过程中我自己有两次变异选错了对象，记录在 §5.5）。
+
+| 检查 | 变异动作 | 实测输出 |
+|---|---|---|
+| C1 | `02-registry-kinds.md` 里 `` `connector` `` → `` `CONN_X` `` | `[FAIL] C1 九类注册类型齐备；缺 ['connector']` |
+| C2 | 首个结论单元格 → `` `TBD` `` | `[FAIL] C2 越界 [('TBD', 'F2-L0-sqlite-migrate')]` |
+| C3 | 真删 `F2-L3-observability` 整行 | `[FAIL] C3 行数 46 != 47` |
+| C4 | `03` 里 `petgraph` → `PETGRAPH_X` | `[FAIL] C4 03 未提 petgraph` |
+| C5 | `04` 里 `F2-L0-sqlite-pool` → `F2-L0-REMOVED` | `[FAIL] C5 04 缺 ['F2-L0-sqlite-pool']` |
+| C6a | `deps.rs:347` → `deps.rs:99999` | `[FAIL] C6 越界（文件 403 行）` |
+| C6b | `validate.rs:279` → `nosuch.rs:279` | `[FAIL] C6 文件不存在 crates/workflow-engine/src/nosuch.rs` |
+| C7 | 追加 `F3-DEP-99` | `[FAIL] 引用 F3-DEP-99 不在 F3 产物里` |
+
+全部复原后 `7/7 passed`。
+
+### §5.5 两次变异选错对象（记下来，因为它差点让我误判判据失效）
+
+第一次跑 C1 负控时我把 `` `connector` `` 改在 `01-inventory.md`，结果 `[PASS]`。当时第一反应是「C1 判据退化了」，查实现才发现 C1 读的是 `02-registry-kinds.md`——**我改错了文件**。改到正确文件后立刻判红。
+
+第二次跑 C3 负控时我只把行首 ID 改成 `F2-L3-OBS_X`，行还在，行数仍 47，所以 `[PASS]`。C3 判的是**行数**不是 ID 集合，必须真删一整行才触发。
+
+**教训**：变异负控出绿时，先怀疑自己的变异选错了对象（文件错、维度错），再怀疑判据失效。两次都是我的操作错，判据本身没问题。但反过来说——如果我没查实现就直接下结论「判据坏了」并去改检查器，就会把一条好的检查改成假的。
