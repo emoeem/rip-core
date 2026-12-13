@@ -25,7 +25,7 @@ F5 不重新评估任何上游结论，只做三件事：
 | `02-coverage-map.md` | 上游 → 清单 双向映射表；F1 九条缺陷、F2 四条替换、F4 五条引入的逐条落点；门禁覆盖对照 | a1 |
 | `03-gate-impact.md` | 每条判据挂到哪个门禁或探针；现有 6 道门禁的缺口；新增探针清单 | a2 |
 | `04-card-plan.md` | 开卡计划：新开需求编号、并入既有卡的条目、拆分顺序与依赖 | a3 |
-| `verify/f5_backlog_check.py` | 本清单的机器判据（`--all` 登记完整性 a1/a2/a3、`--selftest` 四条负控、`--probe` 运行时判据 BL-01/21/25、`--item BL-NN` 单条登记自检） | a1/a2/a3 |
+| `verify/f5_backlog_check.py` | 本清单的机器判据（`--all` 登记完整性 a1/a2/a3、`--selftest` 四条登记侧负控、`--probe` 运行时判据 BL-01/21/25、`--probe-selftest` 运行时判据的 7 负控 + 3 正控、`--item BL-NN` 单条登记自检） | a1/a2/a3 |
 | `verify/f5_qa_probe.py` | 评审侧非作者独立探针（23 条判据 + 4 条变异负控，不 import 作者检查器） | a1/a2/a3 交叉验证 |
 
 ## 读法

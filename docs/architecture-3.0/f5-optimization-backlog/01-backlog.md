@@ -18,7 +18,7 @@
 - **验收判据**：
   1. `python3 docs/architecture-3.0/f5-optimization-backlog/verify/f5_backlog_check.py --probe` → BL-01 为 `PASS`（**代码行**计数：`rp-mcp.rs` 里 `writable_file` 的代码行 = 0、`crates/mcp-server/tests/**/*.rs`（含子目录）里 `migrations/platform.db` 的代码行 = 0，基线 6 行 → 目标 0）。
   2. 负控（判据自身有辨别力）：`... --probe-selftest` → 正控 A（代码清零、仅留解释性注释 → 绿）与负控 B（往 `tests/common/mod.rs` 塞一行 → 红且点名子目录）必须同时通过。
-  3. **口径说明：`//` 之后不计**。用 `grep -n 'writable_file'` 判 0 行是错的 —— `grep` 不区分代码与注释，会连 `rp-mcp.rs` 里「只在主库已存在时对账：`Pool::open(writable_file)` 对不存在的路径会建库」这段解释一起要求删掉，等于让判据教下一个人把缺陷加回来。同理 `glob("*.rs")` 只扫顶层会漏 `tests/common/` 这类共享 fixture。不采用「起服务前后比对库 sha256」—— 那会让门禁自己写一次生产库。
+  3. **口径说明：注释不计，但字符串字面量里的 `//` 不是注释**。用 `grep -n 'writable_file'` 判 0 行是错的 —— `grep` 不区分代码与注释，会连 `rp-mcp.rs` 里「只在主库已存在时对账：`Pool::open(writable_file)` 对不存在的路径会建库」这段解释一起要求删掉，等于让判据教下一个人把缺陷加回来。同理 `glob("*.rs")` 只扫顶层会漏 `tests/common/` 这类共享 fixture。反过来，`line.split("//")` 一刀切也不行：`let u = "sqlite://./migrations/platform.db";` 会被整行当注释丢掉，判据从此看不见用 URL 形式藏起来的同一条路径（负控 I 专盯这一条）。正确口径是按 Rust 词法走：字面量**之外**的 `//` 才是注释起点，`'a` 生命周期不算字符字面量。不采用「起服务前后比对库 sha256」—— 那会让门禁自己写一次生产库。
 - **优先级**：P0
 - **来源**：`D-0`
 

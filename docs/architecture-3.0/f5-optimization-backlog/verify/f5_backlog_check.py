@@ -200,15 +200,53 @@ def check_a3(t: dict[str, str]) -> list[tuple[bool, str]]:
 # ---------------------------------------------------------------- 运行时判据
 
 
+def strip_comment(line: str) -> str:
+    """剔掉 Rust 行注释，但**保留字符串字面量里的 `//`**。
+
+    不能直接 `line.split("//", 1)[0]` —— 那会把
+    `let u = "sqlite://./migrations/platform.db";` 整行当注释丢掉，判据从此看不见
+    用 URL 形式藏起来的同一条生产库路径（v3 实测：这行被判绿）。这里按 Rust 的
+    字符串/字符字面量与转义走一遍，只有字面量**之外**的 `//` 才是注释起点。
+    """
+    i, n = 0, len(line)
+    in_str = in_char = False
+    while i < n:
+        c = line[i]
+        if in_str:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+        elif in_char:
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                in_char = False
+        elif c == '"':
+            in_str = True
+        elif c == "'":
+            # `'a` 生命周期不是字符字面量：只有 `'x'` / `'\n'` 这种才进 in_char
+            if i + 2 < n and (line[i + 2] == "'" or (line[i + 1] == "\\" and i + 3 < n)):
+                in_char = True
+        elif c == "/" and i + 1 < n and line[i + 1] == "/":
+            return line[:i]
+        i += 1
+    return line
+
+
 def code_lines(path: Path):
     """只出代码行：整行 `//` 注释与行内 `//` 之后的部分都剔掉。
 
     判据口径是「代码行」而不是「文本行」：解释性注释里提到 `writable_file` 或
     `migrations/platform.db` 不算残留 —— 否则判据会要求把「为什么不用它」的注释
     一起删掉，等于在教下一个人把缺陷加回来。
+
+    注释识别走 `strip_comment()`，字符串字面量里的 `//`（如 `sqlite://…`）不算注释。
     """
     for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        body = line.split("//", 1)[0]
+        body = strip_comment(line)
         if body.strip():
             yield i, body
 
@@ -408,6 +446,19 @@ def probe_selftest() -> list[tuple[bool, str]]:
     one_missing = ["| obj-01 | 不替换 | 有理由 |  |"] + filled[1:]
     res.append((not bl25(one_missing),
                 "探针负控 H：仅一行缺「上游出处」→ BL-25 必须红（只缺一列也要抓）"))
+
+    # 负控 I：同一条生产库路径藏在字符串字面量的 URL 里 → 必须红
+    # （v3 的 split("//") 实现会把它整行当注释丢掉，实测判绿）
+    url_form = dict(clean_tests)
+    url_form["zz_probe.rs"] = ['let u = "sqlite://./migrations/platform.db";']
+    res.append((not bl01(comment_rp, url_form),
+                "探针负控 I：`sqlite://./migrations/platform.db` 写在字符串字面量里 → BL-01 必须红（`//` 在字面量内不算注释）"))
+
+    # 正控 J：生命周期 `'a` 不是字符字面量，后面的 `//` 仍是注释 → 必须绿
+    lifetime = dict(clean_tests)
+    lifetime["zz_probe.rs"] = ["fn f<'a>(x: &'a str) -> &'a str { x } // migrations/platform.db"]
+    res.append((bl01(comment_rp, lifetime),
+                "探针正控 J：生命周期 `'a` 不误吞后续注释 → BL-01 必须绿（`//` 在字面量外仍是注释）"))
 
     return res
 
