@@ -200,26 +200,48 @@ def check_a3(t: dict[str, str]) -> list[tuple[bool, str]]:
 # ---------------------------------------------------------------- 运行时判据
 
 
-def strip_comment(line: str) -> str:
-    """剔掉 Rust 行注释，但**保留字符串字面量里的 `//`**。
+def strip_comment(line: str, block_depth: int = 0) -> tuple[str, int]:
+    """剔掉 Rust 注释，但**保留字符串字面量里的 `//`**。返回 (代码部分, 行末块注释深度)。
 
     不能直接 `line.split("//", 1)[0]` —— 那会把
     `let u = "sqlite://./migrations/platform.db";` 整行当注释丢掉，判据从此看不见
     用 URL 形式藏起来的同一条生产库路径（v3 实测：这行被判绿）。这里按 Rust 的
-    字符串/字符字面量与转义走一遍，只有字面量**之外**的 `//` 才是注释起点。
+    字符串/字符字面量与转义走一遍，只有字面量**之外**的注释起点才切。
+
+    两个方向都要管，缺一个就出错：
+    - **太松**（切多了）：字面量里的 `//` 被当注释 → 漏判（负控 I 盯这条）
+    - **太严**（切少了）：`/* … */` 块注释里的关键字被算代码 → 假红，实施者被迫
+      删掉「为什么不用它」的解释，等于教下一个人把缺陷加回来（正控 K 盯这条）
+
+    `block_depth` 是跨行块注释的深度（Rust 允许嵌套 `/* /* */ */`），由调用方
+    透传。`'a` 生命周期不是字符字面量，`'\n'` / `'/'` 才是。
     """
+    out: list[str] = []
     i, n = 0, len(line)
     in_str = in_char = False
     while i < n:
         c = line[i]
+        if block_depth:                       # 块注释里：只找 `*/` 与嵌套 `/*`
+            if c == "/" and i + 1 < n and line[i + 1] == "*":
+                block_depth += 1
+                i += 2
+                continue
+            if c == "*" and i + 1 < n and line[i + 1] == "/":
+                block_depth -= 1
+                i += 2
+                continue
+            i += 1
+            continue
         if in_str:
             if c == "\\":
+                out.append(line[i:i + 2])
                 i += 2
                 continue
             if c == '"':
                 in_str = False
         elif in_char:
             if c == "\\":
+                out.append(line[i:i + 2])
                 i += 2
                 continue
             if c == "'":
@@ -231,22 +253,29 @@ def strip_comment(line: str) -> str:
             if i + 2 < n and (line[i + 2] == "'" or (line[i + 1] == "\\" and i + 3 < n)):
                 in_char = True
         elif c == "/" and i + 1 < n and line[i + 1] == "/":
-            return line[:i]
+            return "".join(out), block_depth      # 行注释：整行剩余都丢掉
+        elif c == "/" and i + 1 < n and line[i + 1] == "*":
+            block_depth = 1
+            i += 2
+            continue
+        out.append(c)
         i += 1
-    return line
+    return "".join(out), block_depth
 
 
 def code_lines(path: Path):
-    """只出代码行：整行 `//` 注释与行内 `//` 之后的部分都剔掉。
+    """只出代码行：行注释、块注释与字符串之外的注释部分都剔掉。
 
     判据口径是「代码行」而不是「文本行」：解释性注释里提到 `writable_file` 或
     `migrations/platform.db` 不算残留 —— 否则判据会要求把「为什么不用它」的注释
     一起删掉，等于在教下一个人把缺陷加回来。
 
-    注释识别走 `strip_comment()`，字符串字面量里的 `//`（如 `sqlite://…`）不算注释。
+    注释识别走 `strip_comment()`：字符串字面量里的 `//`（如 `sqlite://…`）不算
+    注释，块注释（含跨行、嵌套）里的关键字也不算代码。两个方向各有负控/正控。
     """
+    depth = 0
     for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        body = strip_comment(line)
+        body, depth = strip_comment(line, depth)
         if body.strip():
             yield i, body
 
@@ -459,6 +488,29 @@ def probe_selftest() -> list[tuple[bool, str]]:
     lifetime["zz_probe.rs"] = ["fn f<'a>(x: &'a str) -> &'a str { x } // migrations/platform.db"]
     res.append((bl01(comment_rp, lifetime),
                 "探针正控 J：生命周期 `'a` 不误吞后续注释 → BL-01 必须绿（`//` 在字面量外仍是注释）"))
+
+    # 正控 K：单行块注释里的路径 → 必须绿（否则实施者被迫删解释）
+    block1 = dict(clean_tests)
+    block1["zz_probe.rs"] = ["/* 这里曾用 migrations/platform.db，已弃 */ let x = 1;"]
+    res.append((bl01(comment_rp, block1),
+                "探针正控 K：单行 `/* … */` 块注释里的路径 → BL-01 必须绿（块注释不算代码）"))
+
+    # 正控 L：跨行块注释（含嵌套）里的路径 → 必须绿
+    block2 = dict(clean_tests)
+    block2["zz_probe.rs"] = [
+        "/* 外层",
+        "   /* 内层 */ 仍然在注释里：migrations/platform.db",
+        "*/",
+        "let x = 1;",
+    ]
+    res.append((bl01(comment_rp, block2),
+                "探针正控 L：跨行且嵌套的块注释里的路径 → BL-01 必须绿（块注释可嵌套）"))
+
+    # 负控 M：块注释结束后同一行的真代码 → 必须红（不能把整行都当注释放过）
+    block3 = dict(clean_tests)
+    block3["zz_probe.rs"] = ["/* c */ repo_root().join(\"migrations/platform.db\")"]
+    res.append((not bl01(comment_rp, block3),
+                "探针负控 M：块注释之后的同行真代码 → BL-01 必须红（块注释只吃自己那一段）"))
 
     return res
 
