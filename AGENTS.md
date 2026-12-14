@@ -3,7 +3,7 @@
 任何智能体（zcode / Claude Code / Codex / Cursor / 其它）加载本仓库，按此文件行动。
 当前状态与里程碑全量记录见 `docs/SESSION-HANDOFF.md`；平台总览见 `README.md`。
 
-## 进门三件事
+## 进门四件事
 
 1. **先挂红队知识库**（本仓库自带，无任何外部依赖）：
 
@@ -23,6 +23,16 @@
 
 2. **接任务先看交接**：`docs/SESSION-HANDOFF.md` 是唯一权威状态源（M0-M8 全程记录）。
 3. **数据分级**：`knowledge.db`、`platform*.db`、凭据类证据一律不入 git（.gitignore 已配）。
+4. **写入纪律与状态记录**（2026-12-14 起工具侧强制一半）：
+   - `poc` 表只按 `code` 唯一、`code` 默认由标题生成 —— 换说法就是新行。所以
+     `poc add` 现在**先查重**：命中相似条目会返回 `needs_confirm + similar` 且不写库；
+     确认是新知识才 `--force`，确认是重复就用 `rt poc merge --id <keep> --drop <id>` 并掉。
+     写错/过期用 `rt poc delete --id <id> --reason <为什么>`（连带清负知识/关系/k_meta/两个 FTS）。
+   - 开工先 `rtis_task new`，每个攻击面收口补一条记录。状态只留在对话里，压缩一次就没了。
+   - 封死的面立刻写反知识 `rt poc negative`（目标/结论/实测回显/停止条件）；
+     近义结论会被拦下，同一条反知识就复用既有条目。
+   - 检索默认分层（verified/K2+ 进主榜，K0 折进 `alternatives`）；要平铺用 `include_unverified`。
+   - 细则见 `integrations/rtis/README.md` 的「写入纪律与清洗工具」。
 
 ## Runtime 原生优先与按需隔离（2026-11-18 起）
 

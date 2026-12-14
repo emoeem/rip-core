@@ -772,6 +772,45 @@ pub fn add_poc(data: &Map<String, Value>) -> Result<Map<String, Value>, String> 
             .optional()
             .map_err(|e| e.to_string())?
     };
+    // 写入前查重：`poc` 表只有 `UNIQUE(code)`，而 code 缺省是 slugify(title) ——
+    // 同一知识换个标题就是新行（实测 900487/900498/900540 是同一套 X-Enc-Key 协议三条）。
+    // 命中相似条目时**不写库**，把候选交回调用方确认；确认是新知识再带 force=true。
+    // 已存在同 code 的更新路径不拦：那是显式改同一条。
+    if existing.is_none() && truthy(data.get("force")) == 0 {
+        let comp = data.get("component").and_then(|v| v.as_str()).unwrap_or("");
+        let tags = {
+            let v = data.get("tags");
+            match v {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|x| x.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                _ => String::new(),
+            }
+        };
+        let similar = crate::poc_curate::find_similar(&conn, &title, comp, &tags, None, 3);
+        if !similar.is_empty() {
+            let mut out = Map::new();
+            out.insert("needs_confirm".into(), json!(true));
+            out.insert("warning".into(), json!("similar_existing"));
+            out.insert("code".into(), json!(code));
+            out.insert("title".into(), json!(title));
+            out.insert(
+                "similar".into(),
+                json!(similar.iter().map(|c| c.to_json()).collect::<Vec<_>>()),
+            );
+            out.insert(
+                "hint".into(),
+                json!(
+                    "确认是新知识：带 force=true 重写；是重复：用 `rt poc merge --id <keep> --drop <id>` 并掉"
+                ),
+            );
+            return Ok(out);
+        }
+    }
+
     let mut merged = existing.clone().unwrap_or_default();
     for k in POC_COLS {
         if let Some(v) = data.get(k) {

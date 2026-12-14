@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import signal
 import sys
 from pathlib import Path
@@ -30,7 +31,7 @@ MAX_TEXT_BYTES = 8 * 1024
 
 sys.path.insert(0, "/app/workers/python")
 
-MODEL_DIR = Path("/opt/models/bge-reranker-base-onnx")
+MODEL_DIR = Path(os.environ.get("RERANK_MODEL_DIR", "/opt/models/bge-reranker-base-onnx"))
 
 
 def _on_term(signum, _frame):

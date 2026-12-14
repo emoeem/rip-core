@@ -12,6 +12,7 @@
 //! {"cmd":"stats"}
 //! {"cmd":"explain","q":"图片上传"}      # 只看组划分，不检索
 //! {"cmd":"rebuild"}                     # 重建 poc_fts_v2（写完库/改分词后跑）
+//! {"cmd":"embed"}                       # 语义层：增量嵌入 poc → poc_embedding（--force 全量）
 //! {"cmd":"backfill","dry":true}         # P0-1：补 k_meta（dry 只统计）
 //! {"cmd":"sync","id":900083}            # P0-1：单条同步（rt.py 写完 poc 后回调这条）
 //! {"cmd":"gaps"}                        # P2-7：扫「有反知识语义但无 k_negative」的缺口
@@ -22,6 +23,9 @@
 //!
 //! `search` 默认走**分组融合排序**（`ranking::search_groups`）；`legacy:true` 退回
 //! 单条 bm25（`search_index`），仅用于对照基线——它在负样本上会返回无关条目。
+//!
+//! 语义检索：`poc_embedding` 表有数据时，`search` 默认把 BM25 分组结果与语义
+//! top-N 用 RRF 融合（`hybrid:false` 可关）；`rerank:true` 再调重排 worker。
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -55,8 +59,12 @@ fn main() {
         }
     };
 
-    // rebuild 需要写库；其余命令只读。用错模式会让只读副本上的 rebuild 静默失败。
-    let conn = if readonly && req["cmd"] != "rebuild" {
+    // rebuild / embed 需要写库；其余命令只读。用错模式会让只读副本上的 rebuild 静默失败。
+    let writes = matches!(
+        req["cmd"].as_str(),
+        Some("rebuild") | Some("embed") | Some("source-sync")
+    );
+    let conn = if readonly && !writes {
         Connection::open_with_flags(&kb, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
     } else {
         Connection::open(&kb)
@@ -78,7 +86,10 @@ fn main() {
         "backfill" => cmd_backfill(&conn, &req),
         "sync" => cmd_sync(&conn, &req),
         "rebuild" => cmd_rebuild(&conn),
+        "embed" => cmd_embed(&conn, &req, &kb),
         "stats" => cmd_stats(&conn),
+        "sources" => cmd_sources(&conn, &req),
+        "source-sync" => cmd_source_sync(&conn, &req),
         "explain" => {
             let q = req["q"].as_str().unwrap_or("");
             let syn = load_synonyms(&kb);
@@ -136,34 +147,235 @@ fn cmd_search_grouped(conn: &Connection, req: &Value, q: &str, limit: usize, kb:
             .as_f64()
             .unwrap_or(rtis_search::ranking::DEFAULT_TITLE_BONUS),
     };
-    match search_groups(conn, q, &syn, &cfg) {
-        Ok(hits) => {
-            let items: Vec<Value> = hits
-                .iter()
-                .map(|h| {
-                    json!({
-                        "id": h.poc_id,
-                        "score": round(h.score, 4),
-                        "coverage": round(h.coverage, 2),
-                        "title_coverage": round(h.title_coverage, 2),
-                        "groups": h.matched_groups,
-                    })
-                })
-                .collect();
-            json!({
-                "ok": true,
-                "q": q,
-                "mode": "grouped",
-                "terms": rtis_search::query_terms(q),
-                "groups": rtis_search::explain_groups(q, &syn)
-                    .into_iter()
-                    .map(|(n, _)| n)
-                    .collect::<Vec<_>>(),
-                "total": items.len(),
-                "items": items,
-            })
+    let bm25_hits = match search_groups(conn, q, &syn, &cfg) {
+        Ok(hits) => hits,
+        Err(e) => return json!({ "ok": false, "error": format!("检索失败: {e}") }),
+    };
+    let terms = rtis_search::query_terms(q);
+    let group_names: Vec<String> = rtis_search::explain_groups(q, &syn)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+
+    let hybrid = req["hybrid"].as_bool().unwrap_or(true) && !q.trim().is_empty();
+    let mut mode = "grouped".to_string();
+    let mut items = grouped_items(&bm25_hits);
+    let mut semantic_info: Value = Value::Null;
+
+    if hybrid {
+        let has_vectors = rtis_search::semantic::embedding_status(conn)
+            .ok()
+            .flatten()
+            .map(|(count, model)| count > 0 && !model.is_empty())
+            .unwrap_or(false);
+        if !has_vectors {
+            semantic_info = json!({ "status": "not_built" });
+        } else {
+            let min_score = req["min_score"]
+                .as_f64()
+                .map(|v| v as f32)
+                .unwrap_or(rtis_search::semantic::DEFAULT_MIN_SEMANTIC_SCORE);
+            let sem_limit = req["semantic_limit"]
+                .as_u64()
+                .map(|v| v as usize)
+                .unwrap_or((limit.max(20)) * 2);
+            match rtis_search::semantic::embed_query_at(Some(kb), q) {
+                Ok((query_vec, meta)) => {
+                    match rtis_search::semantic::semantic_scores(
+                        conn,
+                        &query_vec,
+                        &meta.model,
+                        sem_limit,
+                        min_score,
+                    ) {
+                        Ok(sem_hits) => {
+                            let mut fused =
+                                rtis_search::semantic::rrf_fuse(&bm25_hits, &sem_hits, limit);
+                            // P2-1：k_event 反馈在多路融合后同样乘一次（同层温和调整）。
+                            let fids: Vec<i64> = fused.iter().map(|f| f.poc_id).collect();
+                            if let Ok(mults) = rtis_search::feedback::event_multipliers(conn, &fids)
+                            {
+                                for f in fused.iter_mut() {
+                                    if let Some(m) = mults.get(&f.poc_id) {
+                                        f.rrf_score *= *m as f32;
+                                    }
+                                }
+                                fused.sort_by(|a, b| {
+                                    b.rrf_score
+                                        .partial_cmp(&a.rrf_score)
+                                        .unwrap_or(std::cmp::Ordering::Equal)
+                                        .then(a.poc_id.cmp(&b.poc_id))
+                                });
+                                fused.truncate(limit);
+                            }
+                            items = fused.iter().map(hybrid_item_json).collect();
+                            mode = "hybrid".to_string();
+                            semantic_info = json!({
+                                "model": meta.model,
+                                "dim": meta.dim,
+                                "backend": meta.backend,
+                                "candidates": sem_hits.len(),
+                            });
+                        }
+                        Err(e) => {
+                            semantic_info = json!({ "status": "unavailable", "error": format!("语义打分失败: {e}") });
+                        }
+                    }
+                }
+                Err(e) => {
+                    semantic_info = json!({ "status": "unavailable", "error": e });
+                }
+            }
         }
-        Err(e) => json!({ "ok": false, "error": format!("检索失败: {e}") }),
+    }
+
+    let mut rerank_info: Value = Value::Null;
+    if req["rerank"].as_bool().unwrap_or(false) && !items.is_empty() {
+        match rerank_items(conn, kb, q, &mut items, limit) {
+            Ok(count) => {
+                mode = format!("{mode}+rerank");
+                rerank_info = json!({ "status": "applied", "candidates": count });
+            }
+            Err(e) => {
+                rerank_info = json!({ "status": "unavailable", "error": e });
+            }
+        }
+    }
+
+    json!({
+        "ok": true,
+        "q": q,
+        "mode": mode,
+        "terms": terms,
+        "groups": group_names,
+        "total": items.len(),
+        "items": items,
+        "semantic": semantic_info,
+        "rerank": rerank_info,
+    })
+}
+
+fn grouped_items(hits: &[rtis_search::RankedHit]) -> Vec<Value> {
+    hits.iter()
+        .map(|h| {
+            json!({
+                "id": h.poc_id,
+                "score": round(h.score, 4),
+                "coverage": round(h.coverage, 2),
+                "title_coverage": round(h.title_coverage, 2),
+                "groups": h.matched_groups,
+                "source": "bm25",
+            })
+        })
+        .collect()
+}
+
+fn hybrid_item_json(it: &rtis_search::semantic::HybridItem) -> Value {
+    let coverage = it
+        .bm25
+        .as_ref()
+        .map(|h| round(h.coverage, 2))
+        .unwrap_or(0.0);
+    let title_coverage = it
+        .bm25
+        .as_ref()
+        .map(|h| round(h.title_coverage, 2))
+        .unwrap_or(0.0);
+    let groups = it
+        .bm25
+        .as_ref()
+        .map(|h| h.matched_groups.clone())
+        .unwrap_or_default();
+    let source = match (&it.bm25, it.semantic_score) {
+        (Some(_), Some(_)) => "both",
+        (Some(_), None) => "bm25",
+        _ => "semantic",
+    };
+    let mut obj = json!({
+        "id": it.poc_id,
+        "score": round(it.rrf_score as f64, 4),
+        "rrf_score": round(it.rrf_score as f64, 4),
+        "coverage": coverage,
+        "title_coverage": title_coverage,
+        "groups": groups,
+        "source": source,
+        "bm25_rank": it.bm25_rank,
+        "semantic_rank": it.semantic_rank,
+        "semantic_score": it.semantic_score.map(|s| round(s as f64, 4)),
+    });
+    if let Some(bm25) = &it.bm25 {
+        obj["bm25_score"] = json!(round(bm25.score, 4));
+    }
+    obj
+}
+
+/// 可选重排：取头部候选（最多 64 条）调 rerank worker，按重排分降序重排头部。
+fn rerank_items(
+    conn: &Connection,
+    kb: &Path,
+    q: &str,
+    items: &mut Vec<Value>,
+    limit: usize,
+) -> Result<usize, String> {
+    let candidate_count = items.len().min(limit.saturating_mul(2).max(20)).min(64);
+    if candidate_count == 0 {
+        return Ok(0);
+    }
+    let mut all = std::mem::take(items);
+    let tail = all.split_off(candidate_count);
+    let mut pairs: Vec<(String, String)> = Vec::with_capacity(all.len());
+    for item in &all {
+        let id = match item["id"].as_i64() {
+            Some(id) => id,
+            None => continue,
+        };
+        let text: String = conn
+            .query_row(
+                "SELECT COALESCE(title,'') || char(10) || COALESCE(description,'') || char(10) || \
+                        COALESCE(substr(content, 1, 2000), '') FROM poc WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        pairs.push((id.to_string(), text));
+    }
+    let scores = rtis_search::semantic::rerank_at(Some(kb), q, &pairs)?;
+    if scores.is_empty() {
+        *items = all;
+        items.extend(tail);
+        return Err("rerank worker 未返回分数".to_string());
+    }
+    let max_score = scores.values().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut head: Vec<(f32, usize, Value)> = all
+        .into_iter()
+        .enumerate()
+        .map(|(idx, mut item)| {
+            let key = item["id"]
+                .as_i64()
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            let score = scores.get(&key).copied().unwrap_or(max_score.min(0.0));
+            item["rerank_score"] = json!(round(score as f64, 4));
+            (score, idx, item)
+        })
+        .collect();
+    head.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    *items = head.into_iter().map(|(_, _, item)| item).collect();
+    items.extend(tail);
+    Ok(candidate_count)
+}
+
+/// 语义层回填/更新。
+fn cmd_embed(conn: &Connection, req: &Value, kb: &Path) -> Value {
+    let force = req["force"].as_bool().unwrap_or(false);
+    let limit = req["limit"].as_u64().map(|v| v as usize);
+    match rtis_search::semantic::embed_all(conn, Some(kb), force, limit) {
+        Ok(summary) => {
+            let mut obj = serde_json::to_value(&summary).unwrap_or_else(|_| json!({}));
+            obj["ok"] = json!(true);
+            obj
+        }
+        Err(e) => json!({ "ok": false, "error": format!("嵌入失败: {e}") }),
     }
 }
 
@@ -410,7 +622,75 @@ fn cmd_stats(conn: &Connection) -> Value {
             r.get(0)
         })
         .unwrap_or(-1);
-    json!({ "ok": true, "poc_total": poc_total, "indexed": indexed, "table": FTS_TABLE })
+    let embedding = match rtis_search::semantic::embedding_status(conn) {
+        Ok(Some((count, model))) => json!({ "count": count, "model": model }),
+        Ok(None) => json!({ "count": -1, "note": "poc_embedding 表不存在" }),
+        Err(e) => json!({ "error": e.to_string() }),
+    };
+    let stale_sources: Vec<Value> = rtis_search::sources::stale_sources(conn, None, 0)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| {
+            json!({
+                "source": s.source,
+                "last_synced": s.last_synced,
+                "age_days": s.age_days,
+            })
+        })
+        .collect();
+    json!({
+        "ok": true,
+        "poc_total": poc_total,
+        "indexed": indexed,
+        "table": FTS_TABLE,
+        "embedding": embedding,
+        "stale_sources": stale_sources,
+    })
+}
+
+/// 上游数据源新鲜度（P1-2）：读 k_source_sync 账本 + 回退 `poc.updated_at`。
+fn cmd_sources(conn: &Connection, req: &Value) -> Value {
+    let stale_after = req["stale_after_days"]
+        .as_i64()
+        .unwrap_or(rtis_search::sources::DEFAULT_STALE_AFTER_DAYS);
+    match rtis_search::sources::source_freshness(conn, req["now"].as_str(), stale_after) {
+        Ok(items) => {
+            let stale_count = items.iter().filter(|s| s.stale).count();
+            json!({
+                "ok": true,
+                "stale_after_days": stale_after,
+                "count": items.len(),
+                "stale_count": stale_count,
+                "items": items,
+            })
+        }
+        Err(e) => json!({ "ok": false, "error": format!("读取源新鲜度失败: {e}") }),
+    }
+}
+
+/// 记录一次成功同步（由 `scripts/rtis_source_refresh.py` 或人工在同步成功后调用）。
+fn cmd_source_sync(conn: &Connection, req: &Value) -> Value {
+    let source = req["source"].as_str().unwrap_or("").trim();
+    if source.is_empty() {
+        return json!({ "ok": false, "error": "source-sync 需要 source" });
+    }
+    let last_synced = req["last_synced"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(now_iso);
+    match rtis_search::sources::record_sync(
+        conn,
+        source,
+        &last_synced,
+        req["source_url"].as_str(),
+        req["pinned_ref"].as_str(),
+        req["note"].as_str(),
+    ) {
+        Ok(()) => json!({ "ok": true, "source": source, "last_synced": last_synced }),
+        Err(e) => json!({ "ok": false, "error": format!("写入同步账本失败: {e}") }),
+    }
 }
 
 fn round(v: f64, digits: u32) -> f64 {

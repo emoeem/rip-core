@@ -11,12 +11,19 @@
 //! 后召回从 11/11 掉到 10/11，就是长度归一化缺失导致的。bm25 把「长度归一」写进了
 //! 公式本身（`k1`/`b` 参数），不需要随语料分布重调。
 //!
-//! 保留在 Rust 侧的只有 bm25 不该管的业务权重：证据等级（K0~K4）、时效衰减、
-//! 已验证偏置。这些是知识层的领域语义，不是文本相关性。
+//! 业务权重（证据等级 K0~K4、时效衰减、已验证偏置）属于知识层的领域语义，不是文本
+//! 相关性 —— 但**本模块目前只实现了纯相关性排序**：`ranking.rs` 里没有 evidence_level
+//! 项（2026-12-14 核实：全仓 `evidence_level` 只出现在 `kmeta.rs` / `governance.rs`）。
+//! 想按证据等级收窄噪音，要么在 SQL 里按 `poc.verified` 过滤，要么在调用方（MCP 的
+//! `redteam_poc_search` 已按 verified/K2+ 分层，K0 折进 alternatives）做，别指望引擎。
+//! 这段注释以前写成「已保留在 Rust 侧」，与代码不符（doc-vs-code drift），一并改掉。
 
+pub mod feedback;
 pub mod governance;
 pub mod kmeta;
 pub mod ranking;
+pub mod semantic;
+pub mod sources;
 pub mod synonyms;
 pub mod tokenize;
 pub mod util;
@@ -24,6 +31,7 @@ pub mod util;
 pub use governance::{list_proposals, propose, review, scan_gaps, Gap, ReviewOutcome};
 pub use kmeta::{backfill, sync_k_meta, PocRow, SyncAction};
 pub use ranking::{explain_groups, search_groups, RankedHit, SearchConfig};
+pub use sources::{record_sync, source_freshness, stale_sources, SourceFreshness};
 pub use synonyms::Synonyms;
 pub use tokenize::{is_han, query_terms, segment};
 pub use util::{format_iso, now_iso_ms, now_iso_secs};

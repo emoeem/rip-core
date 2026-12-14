@@ -1,0 +1,69 @@
+[Unit]
+# RTIS 上游数据源刷新（P1-2）：拉上游快照 → 跑既有 build_*_package.py 重建知识包 →
+# 把 last_synced / pinned_ref 写进 knowledge.db 的 k_source_sync 账本（走 rtis-search
+# 的 source-sync 命令）。检索时 `sources` / `stats` 会把过期来源暴露出来。
+# 真正的 TODO 不是"有 timer"而是"装到机器上"：timer 只是制品，装上后 RPO/新鲜度
+# 才有意义；详见 docs/operations/SYSTEMD-DEPLOY.md。
+Description=RIP core RTIS 上游数据源刷新（快照 → 知识包 → k_source_sync 账本）
+Documentation=file:///srv/rip-core/docs/operations/SYSTEMD-DEPLOY.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rip
+Group=rip
+WorkingDirectory=/srv/rip-core
+EnvironmentFile=-/etc/rip/rip.env
+Environment=HOME=/var/lib/rip
+Environment=RTIS_DB=/srv/rip-core/integrations/rtis/knowledge.db
+Environment=RTIS_SEARCH_BIN=/srv/rip-core/target/release/rtis-search
+
+# rtis_source_refresh.py 的参数都在脚本 --help 里；所有源默认全跑（--only 可裁剪）。
+ExecStart=/usr/bin/python3 /srv/rip-core/scripts/rtis_source_refresh.py \
+    --db /srv/rip-core/integrations/rtis/knowledge.db \
+    refresh --json
+
+# 失败必须响：oneshot 失败会记成 systemd failed，不吞错。
+# cvelistV5 全量包约 700MB，首次冷缓存较慢；这是单次上限不是预期用时。
+TimeoutStartSec=3h
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+# /var/lib/rip：HOME 与 git 配置；target：缓存/知识包落地（manifest 指向 target/*-package）；
+# integrations/rtis：knowledge.db 的 k_source_sync 账本写入；nuclei 模板目录按部署可选。
+ReadWritePaths=/var/lib/rip
+ReadWritePaths=/srv/rip-core/target
+ReadWritePaths=/srv/rip-core/integrations/rtis
+ReadWritePaths=-/usr/share/nuclei-templates
+UMask=0077
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# 需要出网拉上游（git/HTTPS）；其余 unit 只用 AF_UNIX 是因为它们不联网。
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=2G
+TasksMax=64
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+[Install]
+WantedBy=timers.target

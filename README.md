@@ -1,9 +1,11 @@
 # RIP：Research Intelligence Platform
 
 把 ERI/RTIS 工具链（资源入库、仓库元数据、检索 Resolver、知识库 gate）重建为可商业化平台的
-工程线。当前状态：**RIP 2.0 十个阶段（Phase 0 到 10）全部交付收口**（工具契约与容器执行面 /
+工程线。当前状态：**RIP 2.0 十个阶段（Phase 0 到 10）已交付实现**（工具契约与容器执行面 /
 Tool Packs / Context Broker / Web 工作台 / 插件系统 / Agent Engine / Workflow Studio /
-MCP-REST-CLI 对外能力 / rmcp 官方 SDK 迁移 / 生态与发布合规），M8 切换生效在前（RTIS 生产
+MCP-REST-CLI 对外能力 / rmcp 官方 SDK 迁移 / 生态与发布合规）；**生产就绪度以
+[`docs/phase10/PRODUCTION-READINESS-MATRIX.md`](docs/phase10/PRODUCTION-READINESS-MATRIX.md)
+逐项审计为准：2026-12-11 快照 33 项中通过 4 / 部分完成 23 / 未做 6，尚未全部达到生产就绪**。M8 切换生效在前（RTIS 生产
 Resolve 路径默认走本平台统一库），Web 工作台以 systemd 用户服务常驻本机。阶段级记录见
 [`docs/README.md`](docs/README.md)。
 

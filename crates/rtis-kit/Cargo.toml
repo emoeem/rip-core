@@ -20,6 +20,8 @@ sha2 = { workspace = true }
 chrono = { workspace = true }
 rand = "=0.8.8"
 libc = "0.2"
+rmcp = { workspace = true }
+tokio = { workspace = true }
 
 [[bin]]
 name = "rtis-eri"
@@ -38,3 +40,7 @@ path = "src/bin/rtis_curate.rs"
 [[bin]]
 name = "rtis-task"
 path = "src/bin/rtis_task.rs"
+
+[[bin]]
+name = "rtis-mcp"
+path = "src/bin/rtis_mcp.rs"

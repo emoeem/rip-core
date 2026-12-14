@@ -273,15 +273,41 @@ fn merge_union(parent: &mut [usize], left: usize, right: usize) {
     }
 }
 
+/// Adapter handed to the shared `retrieval-fusion` primitive. Its fusion id is
+/// the cross-store group identity, so both channels' contributions land on the
+/// same group while the ranking mathematics stays in one crate.
+#[derive(Clone)]
+struct FusionEntry {
+    id: String,
+    hit: UnifiedHit,
+}
+
+impl retrieval_fusion::FusionHit for FusionEntry {
+    fn fusion_id(&self) -> &str {
+        &self.id
+    }
+    fn fusion_score(&self) -> f32 {
+        self.hit.score
+    }
+    fn set_fusion_score(&mut self, score: f32) {
+        self.hit.score = score;
+    }
+    fn set_fusion_source(&mut self) {}
+    fn fusion_text(&self) -> &str {
+        &self.hit.title
+    }
+}
+
 fn rrf_merge(
     pg_hits: Vec<UnifiedHit>,
     sqlite_hits: Vec<UnifiedHit>,
     limit: u32,
 ) -> Vec<UnifiedHit> {
-    let k = 60.0_f32;
-    let mut ranked = Vec::new();
-    for channel in [pg_hits, sqlite_hits] {
-        for (rank, mut hit) in channel.into_iter().enumerate() {
+    // Normalize source snapshots first: every hit carries at least its own
+    // snapshot before grouping.
+    let mut channels: Vec<Vec<UnifiedHit>> = Vec::with_capacity(2);
+    for mut channel in [pg_hits, sqlite_hits] {
+        for hit in &mut channel {
             if hit.sources.is_empty() {
                 hit.sources.push(UnifiedSource {
                     store: hit.store.clone(),
@@ -289,15 +315,22 @@ fn rrf_merge(
                     detail: hit.detail.clone(),
                 });
             }
-            ranked.push((hit, 1.0 / (k + rank as f32 + 1.0)));
         }
+        channels.push(channel);
     }
 
     // Union only across different stores. Multiple explicit source snapshots may
     // connect a KnowledgeCard to its SQLite projection without title-based guessing.
-    let mut parent: Vec<usize> = (0..ranked.len()).collect();
+    let flat: Vec<(usize, UnifiedHit)> = channels
+        .into_iter()
+        .enumerate()
+        .flat_map(|(channel_index, channel)| {
+            channel.into_iter().map(move |hit| (channel_index, hit))
+        })
+        .collect();
+    let mut parent: Vec<usize> = (0..flat.len()).collect();
     let mut key_hits: HashMap<String, Vec<(usize, String)>> = HashMap::new();
-    for (index, (hit, _)) in ranked.iter().enumerate() {
+    for (index, (_, hit)) in flat.iter().enumerate() {
         for key in canonical_merge_keys(hit) {
             if let Some(previous) = key_hits.get(&key) {
                 for (other_index, other_store) in previous {
@@ -312,60 +345,71 @@ fn rrf_merge(
                 .push((index, hit.store.clone()));
         }
     }
-
-    let roots: Vec<usize> = (0..ranked.len())
+    let roots: Vec<usize> = (0..flat.len())
         .map(|index| merge_root(&mut parent, index))
         .collect();
-    let mut groups: HashMap<usize, (f32, UnifiedHit, Vec<String>)> = HashMap::new();
-    for (index, (hit, contribution)) in ranked.into_iter().enumerate() {
+
+    let mut group_hits: HashMap<usize, UnifiedHit> = HashMap::new();
+    let mut group_keys: HashMap<usize, Vec<String>> = HashMap::new();
+    for (index, (_, hit)) in flat.iter().enumerate() {
         let root = roots[index];
-        let keys = canonical_merge_keys(&hit);
-        let entry = groups
-            .entry(root)
-            .or_insert_with(|| (0.0, hit.clone(), Vec::new()));
-        entry.0 += contribution;
-        entry.2.extend(keys);
-        for source in hit.sources {
-            if !entry
-                .1
-                .sources
-                .iter()
-                .any(|existing| existing.store == source.store && existing.id == source.id)
-            {
-                entry.1.sources.push(source);
+        let keys = canonical_merge_keys(hit);
+        if let Some(existing) = group_hits.get_mut(&root) {
+            for source in &hit.sources {
+                if !existing
+                    .sources
+                    .iter()
+                    .any(|s| s.store == source.store && s.id == source.id)
+                {
+                    existing.sources.push(source.clone());
+                }
             }
-        }
-        if entry.1.detail.get("identity").is_none() {
-            if let Some(identity) = hit.detail.get("identity") {
-                entry.1.detail["identity"] = identity.clone();
+            if existing.detail.get("identity").is_none() {
+                if let Some(identity) = hit.detail.get("identity") {
+                    existing.detail["identity"] = identity.clone();
+                }
             }
+        } else {
+            let mut merged = hit.clone();
+            merged.score = 0.0;
+            group_hits.insert(root, merged);
         }
+        group_keys.entry(root).or_default().extend(keys);
     }
 
-    let mut merged: Vec<(f32, String, UnifiedHit)> = groups
-        .into_values()
-        .map(|(score, mut hit, mut keys)| {
-            keys.sort();
-            keys.dedup();
-            let stable_key = keys
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| format!("source::{}::{}", hit.store, hit.id));
-            hit.score = score;
-            (score, stable_key, hit)
-        })
-        .collect();
-    merged.sort_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| a.2.store.cmp(&b.2.store))
-            .then_with(|| a.2.id.cmp(&b.2.id))
-    });
-    merged
-        .into_iter()
-        .take(limit as usize)
-        .map(|(_, _, hit)| hit)
-        .collect()
+    // Stable group key doubles as the fusion identity prefix so the shared
+    // primitive's deterministic tie-break (id ascending) reproduces the
+    // previous (stable_key, store, id) ordering.
+    let mut fusion_groups: HashMap<usize, (String, UnifiedHit)> = HashMap::new();
+    for (root, hit) in group_hits {
+        let mut keys = group_keys.remove(&root).unwrap_or_default();
+        keys.sort();
+        keys.dedup();
+        let stable_key = keys
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| format!("source::{}::{}", hit.store, hit.id));
+        let fusion_id = format!("{}\u{1f}{}\u{1f}{}", stable_key, hit.store, hit.id);
+        fusion_groups.insert(root, (fusion_id, hit));
+    }
+
+    let mut fusion_channels: Vec<Vec<FusionEntry>> = vec![Vec::new(), Vec::new()];
+    for (index, (channel_index, _)) in flat.iter().enumerate() {
+        let root = roots[index];
+        let (fusion_id, merged) = &fusion_groups[&root];
+        fusion_channels[*channel_index].push(FusionEntry {
+            id: fusion_id.clone(),
+            hit: merged.clone(),
+        });
+    }
+    retrieval_fusion::reciprocal_rank_fusion(
+        &fusion_channels,
+        limit as usize,
+        retrieval_fusion::DEFAULT_RRF_K,
+    )
+    .into_iter()
+    .map(|entry| entry.hit)
+    .collect()
 }
 
 /// Attach immutable source snapshots to the PG hits in one read-only query. The

@@ -1,0 +1,17 @@
+[Unit]
+# RTIS 上游数据源刷新节拍（P1-2）：CISA KEV / CVE List V5 每日更新，
+# 每天跑一次即可；nuclei-templates、ATT&CK STIX 等变化较慢，跟着天级节拍走不会浪费。
+# 要改频率只改 OnCalendar，不要在文档里另写一个数字。
+Description=RIP core RTIS 上游数据源刷新节拍（每日）
+Documentation=file:///srv/rip-core/docs/operations/SYSTEMD-DEPLOY.md
+
+[Timer]
+# 错开备份/采样节拍，且避开整点（04:20）；随机抖动 5 分钟，多台机器不一起撞上游。
+OnCalendar=*-*-* 04:20:00
+Persistent=yes
+RandomizedDelaySec=300s
+AccuracySec=1min
+Unit=rp-rtis-refresh.service
+
+[Install]
+WantedBy=timers.target

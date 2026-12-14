@@ -3244,23 +3244,28 @@ dependencies = [
  "libc",
  "rand 0.8.8",
  "regex",
+ "rmcp",
  "rtis-search",
  "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]
 name = "rtis-search"
 version = "0.2.0"
 dependencies = [
+ "chrono",
  "jieba-rs",
  "regex",
+ "retrieval-fusion",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -4490,6 +4495,7 @@ dependencies = [
  "domain",
  "intel-db",
  "knowledge-orchestrator",
+ "retrieval-fusion",
  "search-engine",
  "serde",
  "serde_json",

@@ -7,6 +7,7 @@ members = [
     "crates/audit-engine",
     "crates/resource-engine",
     "crates/search-engine",
+    "crates/retrieval-fusion",
     "crates/unified-search",
     "crates/quality-engine",
     "crates/tool-registry",
@@ -39,7 +40,7 @@ members = [
     "crates/memory-plane",
     "tests",
 ]
-exclude = ["crates/retrieval-fusion", "crates/tool-state-machine", "crates/report-contract", "crates/runner-contracts"]
+exclude = ["crates/tool-state-machine", "crates/report-contract", "crates/runner-contracts"]
 
 [workspace.package]
 version = "0.2.0"

@@ -22,6 +22,8 @@ BACKUP_UNIT="containerfiles/systemd/rp-backup.service"
 BACKUP_TIMER="containerfiles/systemd/rp-backup.timer"
 SLO_UNIT="containerfiles/systemd/rp-slo.service"
 SLO_TIMER="containerfiles/systemd/rp-slo.timer"
+REFRESH_UNIT="containerfiles/systemd/rp-rtis-refresh.service"
+REFRESH_TIMER="containerfiles/systemd/rp-rtis-refresh.timer"
 PASS=0; FAIL=0
 ck() { if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); echo "[PASS] $1"; else FAIL=$((FAIL+1)); echo "[FAIL] $1 (期望=$2 实际=$3)"; fi; }
 ck_has() { if grep -qE "^$2=" "$UNIT"; then PASS=$((PASS+1)); echo "[PASS] $1"; else FAIL=$((FAIL+1)); echo "[FAIL] $1 (缺 $2=)"; fi; }
@@ -190,6 +192,45 @@ if [[ -f "${SLO_UNIT}" && -f "${SLO_TIMER}" ]]; then
     ck_not "($(basename "$f")) 不以 root 运行" "^User=root$"
     ck_not "($(basename "$f")) 无 capability" "AmbientCapabilities=CAP_"
     ck_not "($(basename "$f")) 不含明文令牌" "(TOKEN|PASSWORD|SECRET)="
+  done
+fi
+
+echo "== 8. RTIS 上游刷新单元（P1-2：快照 → 知识包 → k_source_sync 账本）"
+for f in "${REFRESH_UNIT}" "${REFRESH_TIMER}"; do
+  [[ -f "$f" ]] || { FAIL=$((FAIL+1)); echo "[FAIL] 缺少 $f"; }
+done
+if [[ -f "${REFRESH_UNIT}" && -f "${REFRESH_TIMER}" ]]; then
+  TMPC="$(mktemp -d /tmp/rp-rtis-refresh.XXXX)"
+  mkdir -p "${TMPC}/srv/rip-core/scripts" "${TMPC}/srv/rip-core/integrations/rtis" "${TMPC}/var/lib/rip"
+  : > "${TMPC}/srv/rip-core/scripts/rtis_source_refresh.py"
+  : > "${TMPC}/srv/rip-core/integrations/rtis/knowledge.db"
+  sed -e "s#/srv/rip-core#${TMPC}/srv/rip-core#g" -e "s#/var/lib/rip#${TMPC}/var/lib/rip#g" \
+      "${REFRESH_UNIT}" > "${TMPC}/rp-rtis-refresh.service"
+  sed -e "s#/srv/rip-core#${TMPC}/srv/rip-core#g" "${REFRESH_TIMER}" > "${TMPC}/rp-rtis-refresh.timer"
+  if systemd-analyze verify "${TMPC}/rp-rtis-refresh.service" "${TMPC}/rp-rtis-refresh.timer" >/dev/null 2>&1; then
+    ck "RTIS 刷新单元 verify 通过" "0" "0"
+  else
+    ck "RTIS 刷新单元 verify 通过" "0" "1"
+  fi
+  rm -rf "${TMPC}"
+
+  CKR_CAL="$(grep -E '^OnCalendar=' "${REFRESH_TIMER}" | head -1 | cut -d= -f2-)"
+  if [[ -n "${CKR_CAL}" ]] && systemd-analyze calendar "${CKR_CAL}" >/dev/null 2>&1; then
+    ck "RTIS 刷新 OnCalendar 可解析" "ok" "ok"
+  else
+    ck "RTIS 刷新 OnCalendar 可解析" "ok" "bad(${CKR_CAL})"
+  fi
+  ck_is_file "timer 指向 RTIS 刷新服务" "${REFRESH_TIMER}" "Unit" "rp-rtis-refresh.service"
+  ck_is_file "RTIS 刷新 Persistent=yes（停机补跑）" "${REFRESH_TIMER}" "Persistent" "yes"
+  if grep -q -- 'rtis_source_refresh.py' "${REFRESH_UNIT}" && grep -q -- 'refresh' "${REFRESH_UNIT}"; then
+    PASS=$((PASS+1)); echo "[PASS] ExecStart 调用 rtis_source_refresh.py refresh"
+  else
+    FAIL=$((FAIL+1)); echo "[FAIL] ExecStart 调用 rtis_source_refresh.py refresh"
+  fi
+  for f in "${REFRESH_UNIT}" "${REFRESH_TIMER}"; do
+    if grep -qE "^User=root$" "$f"; then FAIL=$((FAIL+1)); echo "[FAIL] ($(basename "$f")) 不以 root 运行"; else PASS=$((PASS+1)); echo "[PASS] ($(basename "$f")) 不以 root 运行"; fi
+    if grep -qE "AmbientCapabilities=CAP_" "$f"; then FAIL=$((FAIL+1)); echo "[FAIL] ($(basename "$f")) 无 capability"; else PASS=$((PASS+1)); echo "[PASS] ($(basename "$f")) 无 capability"; fi
+    if grep -qE "(TOKEN|PASSWORD|SECRET)=" "$f"; then FAIL=$((FAIL+1)); echo "[FAIL] ($(basename "$f")) 不含明文令牌"; else PASS=$((PASS+1)); echo "[PASS] ($(basename "$f")) 不含明文令牌"; fi
   done
 fi
 

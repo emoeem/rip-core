@@ -9,7 +9,13 @@
 //! rt poc update  [--id N] [--code V] [--verified] [--unverified] [--note T]
 //!                [--severity V] [--tags V] [--description V] [--usage V]
 //!                [--content-file F] [--json]
+//! rt poc delete  (--id N | --code V) --reason T [--json]
+//! rt poc merge   (--id N | --code V) --drop ID_OR_CODE[,ID_OR_CODE...] [--note T] [--json]
+//! rt poc negative [--target V] [--id N | --code V] --conclusion T
+//!                [--evidence V] [--stop V] [--not-applicable V] [--json]
 //! rt poc export-index [--out F] [--json]
+//! rt poc dedup-scan [--threshold 0.25] [--limit 200] [--write] [--json]
+//! rt poc dedup-queue [--status pending] [--limit 100] [--json]
 //! rt kb stats    [--json]
 //! rt skill list  [--role V] [--json]
 //! rt skill get   NAME [--json]
@@ -323,7 +329,40 @@ fn cmd_poc_add(a: &Args) -> Result<(), String> {
     if let Some(eng) = a.get("engagement") {
         map.entry("engagement".to_string()).or_insert(json!(eng));
     }
+    if a.has("force") {
+        map.insert("force".to_string(), json!(true));
+    }
     let res = poc::add_poc(&map)?;
+    if res
+        .get("needs_confirm")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
+    {
+        // 查重命中：没有写库。JSON 模式下把候选原样交回（MCP 侧据此提示、
+        // 需要时带 force 重写）；人读模式把候选摆出来。
+        let v = Value::Object(res.clone());
+        if a.has("json") {
+            emit_json(&v);
+        } else {
+            let sim = res
+                .get("similar")
+                .and_then(|x| x.as_array())
+                .cloned()
+                .unwrap_or_default();
+            println!("未写入：查重命中 {} 条疑似重复", sim.len());
+            for c in &sim {
+                println!(
+                    "  id={} score={} code={} title={}",
+                    c.get("id").and_then(|x| x.as_i64()).unwrap_or(0),
+                    c.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                    c.get("code").and_then(|x| x.as_str()).unwrap_or(""),
+                    c.get("title").and_then(|x| x.as_str()).unwrap_or("")
+                );
+            }
+            println!("hint: {}", s_of(&v, "hint"));
+        }
+        return Ok(());
+    }
     let v = Value::Object(res.clone());
     if a.has("json") {
         emit_json(&v);
@@ -427,6 +466,205 @@ fn cmd_poc_update(a: &Args) -> Result<(), String> {
 ///
 /// 内核（`search-engine`）只认这份文件的字段名，不再直读 `poc` / `k_meta`。
 /// 正文（`content` / `usage` / `verified_note`）不进导出，这是既有安全口径。
+fn cmd_poc_delete(a: &Args) -> Result<(), String> {
+    let reason = a.get("reason").unwrap_or_else(|| "manual".to_string());
+    let res = rtis_kit::poc_curate::delete_poc(a.int("id"), a.get("code").as_deref(), &reason)?;
+    let v = Value::Object(res.clone());
+    if a.has("json") {
+        emit_json(&v);
+        return Ok(());
+    }
+    println!(
+        "已删除 id={} code={}  title={}",
+        s_of(&v, "deleted"),
+        s_of(&v, "code"),
+        s_of(&v, "title")
+    );
+    if let Some(removed) = res.get("removed").and_then(|x| x.as_object()) {
+        let pairs: Vec<String> = removed
+            .iter()
+            .map(|(k, val)| format!("{k}={}", val.as_i64().unwrap_or(0)))
+            .collect();
+        println!("连带清理: {}", pairs.join(" "));
+    }
+    if let Some(f) = res.get("left_file").and_then(|x| x.as_str()) {
+        println!("正文文件未删（自行处置）: {f}");
+    }
+    Ok(())
+}
+
+/// `--drop` 用逗号分隔 id 或 code：`900496,900542` / `a,b`。
+fn parse_drops(raw: &str) -> Vec<(Option<i64>, Option<String>)> {
+    raw.split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| match s.parse::<i64>() {
+            Ok(n) => (Some(n), None),
+            Err(_) => (None, Some(s.to_string())),
+        })
+        .collect()
+}
+
+fn cmd_poc_merge(a: &Args) -> Result<(), String> {
+    let raw = a
+        .get("drop")
+        .ok_or("poc merge 需要 --drop ID_OR_CODE[,ID_OR_CODE...]")?;
+    let drops = parse_drops(&raw);
+    let note = a.get("note").unwrap_or_else(|| "manual merge".to_string());
+    let res =
+        rtis_kit::poc_curate::merge_pocs(a.int("id"), a.get("code").as_deref(), &drops, &note)?;
+    let v = Value::Object(res.clone());
+    if a.has("json") {
+        emit_json(&v);
+        return Ok(());
+    }
+    let kept = res.get("kept").cloned().unwrap_or(Value::Null);
+    println!(
+        "已合并：keep id={} code={}",
+        kept.get("id").and_then(|x| x.as_i64()).unwrap_or(0),
+        kept.get("code").and_then(|x| x.as_str()).unwrap_or("")
+    );
+    if let Some(list) = res.get("merged").and_then(|x| x.as_array()) {
+        for c in list {
+            println!(
+                "  <- 已并掉 id={} code={}",
+                c.get("id").and_then(|x| x.as_i64()).unwrap_or(0),
+                c.get("code").and_then(|x| x.as_str()).unwrap_or("")
+            );
+        }
+    }
+    Ok(())
+}
+
+fn cmd_poc_negative(a: &Args) -> Result<(), String> {
+    let conclusion = a
+        .get("conclusion")
+        .ok_or("poc negative 需要 --conclusion（结论：别这么判）")?;
+    let target = a.get("target").unwrap_or_default();
+    let res = rtis_kit::poc_curate::add_negative(rtis_kit::poc_curate::NegativeInput {
+        target: &target,
+        conclusion: &conclusion,
+        evidence: a.get("evidence").as_deref().unwrap_or(""),
+        stop_conditions: a.get("stop").as_deref().unwrap_or(""),
+        not_applicable_when: a.get("not-applicable").as_deref().unwrap_or(""),
+        id: a.int("id"),
+        code: a.get("code").as_deref(),
+        force: a.has("force"),
+    })?;
+    let v = Value::Object(res.clone());
+    if a.has("json") {
+        emit_json(&v);
+        return Ok(());
+    }
+    println!(
+        "{}negative_id={} -> poc id={} code={}",
+        if res
+            .get("duplicated")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false)
+        {
+            "已存在，未重复写："
+        } else {
+            "已写入："
+        },
+        s_of(&v, "negative_id"),
+        s_of(&v, "poc_id"),
+        s_of(&v, "code")
+    );
+    if res
+        .get("created_holder")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
+    {
+        println!("（新建了容器条目：{}）", s_of(&v, "title"));
+    }
+    Ok(())
+}
+
+/// 存量重复扫描（P1-3）：默认只读扫描，`--write` 才把结果写进审查队列；不自动合并。
+fn cmd_poc_dedup_scan(a: &Args) -> Result<(), String> {
+    let db = rtis_kit::paths::kb_path();
+    let conn = if a.has("write") {
+        rusqlite::Connection::open(&db).map_err(|e| format!("打开 {} 失败: {e}", db.display()))?
+    } else {
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("打开 {} 失败: {e}", db.display()))?
+    };
+    let threshold = a
+        .get("threshold")
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(rtis_kit::poc_curate::SIMILAR_MIN_SCORE);
+    let limit = a
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(200);
+    let pairs = rtis_kit::poc_curate::scan_duplicates(&conn, threshold, limit)?;
+    let queued = if a.has("write") {
+        let run_id = format!("dedup-scan-{}", rtis_search::util::now_iso_ms());
+        rtis_kit::poc_curate::enqueue_duplicates(&conn, &pairs, &run_id)?
+    } else {
+        0
+    };
+    let out = json!({
+        "ok": true,
+        "threshold": threshold,
+        "count": pairs.len(),
+        "queued": queued,
+        "merged": 0,
+        "pairs": pairs.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
+    });
+    if a.has("json") {
+        emit_json(&out);
+        return Ok(());
+    }
+    println!(
+        "存量重复候选 {} 对（阈值 {:.2}，仅审查、不自动合并）",
+        pairs.len(),
+        threshold
+    );
+    for p in pairs.iter().take(50) {
+        let shared = if p.shared_tokens.is_empty() {
+            String::new()
+        } else {
+            format!(" 共享词元: {}", p.shared_tokens.join(","))
+        };
+        println!(
+            "  [{:.2}] {} {}  <->  {} {}{}",
+            p.score, p.a_id, p.a_title, p.b_id, p.b_title, shared
+        );
+    }
+    if pairs.len() > 50 {
+        println!("  …其余 {} 对用 --json 查看", pairs.len() - 50);
+    }
+    if queued > 0 {
+        println!("新入审查队列 {queued} 条（rt poc dedup-queue 查看）");
+    }
+    Ok(())
+}
+
+fn cmd_poc_dedup_queue(a: &Args) -> Result<(), String> {
+    let db = rtis_kit::paths::kb_path();
+    let conn =
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| format!("打开 {} 失败: {e}", db.display()))?;
+    let status = a.get("status").unwrap_or_else(|| "pending".to_string());
+    let limit = a
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(100);
+    let items = rtis_kit::poc_curate::list_dedup_queue(&conn, &status, limit)?;
+    let out = json!({ "ok": true, "status": status, "count": items.len(), "items": items });
+    if a.has("json") {
+        emit_json(&out);
+        return Ok(());
+    }
+    println!("去重审查队列 status={} 共 {} 条", status, items.len());
+    for it in &items {
+        println!("  {}", it);
+    }
+    Ok(())
+}
+
 fn cmd_poc_export_index(a: &Args) -> Result<(), String> {
     let conn = poc::connect()?;
     match a.get("out") {
@@ -915,6 +1153,17 @@ fn usage() -> String {
   rt poc update  [--id N] [--code V] [--verified] [--unverified] [--note T]
                  [--severity V] [--tags V] [--description V] [--usage V]
                  [--content-file F] [--json]
+  rt poc delete  (--id N | --code V) --reason T [--json]
+                 硬删除一条（连带 fts/v2/k_meta/k_negative/k_relation；正文文件不删）
+  rt poc merge   (--id N | --code V) --drop ID_OR_CODE[,ID_OR_CODE...] [--note T] [--json]
+                 把 --drop 指定的条目并入 keep，迁移引用后删除被并行
+  rt poc negative [--target V] [--id N | --code V] --conclusion T
+                 [--evidence V] [--stop V] [--not-applicable V] [--json]
+                 写一条反知识（目标+结论+实测回显），没有现成条目时建「反知识：<target>」容器
+  rt poc dedup-scan [--threshold 0.25] [--limit 200] [--write] [--json]
+                 存量重复扫描：只出候选清单/审查队列，不自动合并（--write 才入队）
+  rt poc dedup-queue [--status pending] [--limit 100] [--json]
+                 查看去重审查队列（k_dedup_queue）
   rt poc export-index [--out F] [--json]
                  导出中性检索投影（元数据 only，不含正文），供内核构建索引
   rt kb stats    [--json]
@@ -947,6 +1196,11 @@ fn main() -> ExitCode {
         ("poc", "add") => cmd_poc_add(&a),
         ("poc", "use") => cmd_poc_use(&a),
         ("poc", "update") => cmd_poc_update(&a),
+        ("poc", "delete") => cmd_poc_delete(&a),
+        ("poc", "merge") => cmd_poc_merge(&a),
+        ("poc", "negative") => cmd_poc_negative(&a),
+        ("poc", "dedup-scan") => cmd_poc_dedup_scan(&a),
+        ("poc", "dedup-queue") => cmd_poc_dedup_queue(&a),
         ("poc", "export-index") => cmd_poc_export_index(&a),
         ("kb", "stats") => cmd_kb_stats(&a),
         ("skill", "list") => cmd_skill_list(&a),

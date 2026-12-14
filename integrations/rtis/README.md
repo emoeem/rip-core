@@ -44,8 +44,43 @@ target/debug/rtis-task task new --objective "..." --target example.com   # 任�
 } } }
 ```
 
-工具面：`redteam_poc_search` / `redteam_poc_get` / `redteam_poc_add` / `redteam_poc_use` /
-`redteam_poc_update` / `redteam_skill_list` / `redteam_skill_get` / `rtis_task` / `rtis_knowledge`。
+工具面（14 个）：`redteam_poc_search` / `redteam_poc_get` / `redteam_poc_add` /
+`redteam_poc_delete` / `redteam_poc_merge` / `redteam_poc_add_negative` / `redteam_poc_use` /
+`redteam_poc_update` / `redteam_kb_stats` / `redteam_skill_list` / `redteam_skill_get` /
+`rtis_knowledge` / `rtis_governance` / `rtis_task`。
+
+### 写入纪律与清洗工具（2026-12-14 起）
+
+`poc` 表只有 `UNIQUE(code)`，而 `code` 缺省是 `slugify(title)` —— 同一套知识换个标题就是新行。
+所以写入口现在**先查重**：
+
+| 场景 | 行为 |
+|---|---|
+| `redteam_poc_add` 命中相似条目 | 返回 `{written:false, needs_confirm:true, similar:[{id,score,title}]}`，**不写库**；确认是新知识再带 `force:true` |
+| `redteam_poc_add_negative` 命中近义结论 | 同上（`warning:"similar_negative"`）；同一条反知识就复用既有条目 |
+| 已确认重复 | `redteam_poc_merge`（`id`/`code` 是保留侧，`drop` 是并掉侧）：k_negative/k_version/k_event 改挂、k_relation 复制、hit_count 相加、verified 取或、tags 取并集、重建索引 |
+| 写错/过期 | `redteam_poc_delete`：连带清 k_negative/k_relation/k_meta/两个 FTS，写 `k_version` 墓碑；正文文件保留 |
+
+相似度用的是 `component + 技术标识 + 中文 bigram` 组合分（阈值 0.25，共享 ≥2 个技术标识再加 0.10）；
+换说法的中文同义条目能抓到（实测 900487/900498/900540 三条 X-Enc-Key 知识互为候选 0.81/0.46/0.36），
+纯语义改写抓不到 —— 那部分靠人用 `poc merge` 收。CLI 同名子命令：`rt poc delete|merge|negative`。
+
+### 检索分层（为什么不再平铺 14k 条）
+
+全库 14928 条里 K0（未验证）占 14291、已验证只有 341 —— 平铺返回时噪音把手工条目挤走。
+`redteam_poc_search` 现在**分层返回**：`verified=1` 或证据等级 K2+ 进 `items`（主榜），
+其余折进 `alternatives`（最多 5 条，`alternatives_count` 是全量数）；主榜为空时才退为未验证结果，
+并在 `tier_note` 里写明。同层内用 `hit_count` 做微调（`+0.02*ln(1+hits)`），不颠覆相关性。
+想回到平铺：`include_unverified:true`。
+
+### 上游数据源刷新（P1-2）
+
+`scripts/rtis_source_refresh.py`（仓库根）负责「上游快照 → 知识包 → k_source_sync 账本」：
+`refresh`（默认全跑，`--only` 裁剪）/ `check`（看新鲜度表，`--fail-on-stale` 可当门禁）/
+`record`（手动记一次同步）。定时单元是 `containerfiles/systemd/rp-rtis-refresh.{service,timer}`
+（每天 04:20；部署见 `docs/operations/SYSTEMD-DEPLOY.md` §7），写账本走
+`rtis-search` 的 `source-sync` 命令。查新鲜度：`rtis-search sources`（或 MCP `redteam_kb_stats`
+的 `stale_sources`）；超过 `--stale-after-days`（默认 30）返回 `stale: true`。
 
 ## 环境变量（全部可选，默认即自包含）
 
@@ -64,7 +99,12 @@ target/debug/rtis-task task new --objective "..." --target example.com   # 任�
 ## 纪律（继承自 dsh 时代，继续生效）
 
 - 动手前先 `redteam_poc_search`（或 `rt poc search`）；命中即取全文照做。
+- 开工先 `rtis_task new`（任务状态机），每个攻击面收口时补一条记录 —— 别把状态只留在对话里，
+  压缩一次就没了（实测 71 条漏洞、4 次误判、3 段封死结论都是对话里丢的）。
+- 封死的面立刻写反知识：`redteam_poc_add_negative`（目标 / 结论 / 实测回显 / 停止条件）。
+  负知识不写，下一个人（或下一次自己）会把同一个面重打一遍。
 - 写入只走 `rt`（或 MCP 工具转调）；`k_event` 是 append-only 遥测。
+- 写入前查重是**工具**的事（见上），但 `force:true` 是你的责任：只在你确认「这确实是新知识」时用。
 - 任何 key/凭据不进仓库：FOFA_KEY 等一律环境变量；`knowledge.db` 不入 git。
 - `engagements/<slug>/assets.db` 是每靶标事实库（运行时生成，gitignore）。
 

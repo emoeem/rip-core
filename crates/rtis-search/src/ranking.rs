@@ -171,6 +171,16 @@ pub fn search_groups(
         })
         .collect();
 
+    // P2-1：k_event 轻量反馈乘数（没有事件的条目/表缺失时保持不变）。
+    let ids: Vec<i64> = hits.iter().map(|h| h.poc_id).collect();
+    if let Ok(mults) = crate::feedback::event_multipliers(conn, &ids) {
+        for h in hits.iter_mut() {
+            if let Some(m) = mults.get(&h.poc_id) {
+                h.score *= *m;
+            }
+        }
+    }
+
     hits.sort_by(rank_order);
     hits.truncate(cfg.limit);
     Ok(hits)

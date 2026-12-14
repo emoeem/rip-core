@@ -443,16 +443,22 @@ jobs:
       - name: 大文件治理基线工具回归（E9.1）
         run: python3 scripts/tests/test_file_size_audit.py
 
+      - name: A3 基线漂移检查（内核源码/清单快照与 HEAD 一致）
+        run: python3 scripts/a3_baseline_refresh.py --all --check
+
+      - name: RTIS 上游刷新作业回归（P1-2）
+        run: python3 scripts/tests/test_rtis_source_refresh.py
+
       - name: Kernel 类型泄漏扫描回归（E7.1）
         run: python3 scripts/tests/test_kernel_leak_scan.py
 
       - name: Kernel 类型泄漏扫描（契约面/领域层零 driver 依赖）
         run: python3 scripts/kernel_type_leak_scan.py --check
 
-      - name: 独立发布包离线构建（E8.5 路径 A：四个 exclude 包各自构建）
+      - name: 独立发布包离线构建（E8.5 路径 A：三个 exclude 包各自构建）
         run: |
           set -e
-          for crate in report-contract retrieval-fusion runner-contracts tool-state-machine; do
+          for crate in report-contract runner-contracts tool-state-machine; do
             echo "== $crate"
             ( cd "crates/$crate" && cargo check --all-targets )
           done

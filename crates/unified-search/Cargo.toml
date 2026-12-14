@@ -12,6 +12,7 @@ domain = { workspace = true }
 intel-db = { workspace = true }
 knowledge-orchestrator = { workspace = true }
 search-engine = { workspace = true }
+retrieval-fusion = { path = "../retrieval-fusion", version = "0.2.0" }
 database = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

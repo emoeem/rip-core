@@ -162,3 +162,33 @@ textfile collector 直接吃）。三条注意：
    不要为了看起来绿而加 `|| true`。
 3. **口径在 `docs/operations/SLO.md`**：target 是 PROVISIONAL，改阈值时同时改
    `docs/phase10/METRICS-AND-ALERTS.md` 里的告警规则。
+
+## 7. RTIS 上游数据源刷新单元（P1-2）
+
+`rp-rtis-refresh.service` + `rp-rtis-refresh.timer`：每天 04:20（Persistent=yes，
+抖动 5 分钟）跑一次 `scripts/rtis_source_refresh.py refresh --json`，拉上游快照 →
+调用 `scripts/security-intel/build_*_package.py` 重建知识包到 `target/*-package` →
+成功后把 `last_synced / source_url / pinned_ref` 写进
+`integrations/rtis/knowledge.db` 的 `k_source_sync` 账本（走 `rtis-search` 的
+`source-sync`，与检索/统计同一份实现）。检索侧 `sources` / `stats` 会暴露过期来源。
+
+```bash
+sudo install -m 0644 containerfiles/systemd/rp-rtis-refresh.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now rp-rtis-refresh.timer
+systemctl list-timers rp-rtis-refresh.timer --no-pager
+journalctl -u rp-rtis-refresh.service -n 30 --no-pager
+python3 scripts/rtis_source_refresh.py check --fail-on-stale   # 人怕读账本时直接看表
+```
+
+三条注意：
+
+1. **写权限**：服务以 `rip` 运行，需要能写 `/srv/rip-core/integrations/rtis/knowledge.db`
+   与 `/srv/rip-core/target`；nuclei 模板目录（默认 `/usr/share/nuclei-templates`）
+   非 git 时用 `nuclei -ut -ud <dir>` 更新，也要对该目录有写权限（没有就传可写的
+   `--nuclei-templates-dir` 指向一个 git checkout）。
+2. **失败不记账**：上游拉取或打包器失败时该源记为失败、不写 `k_source_sync`；
+   service 退出非 0 由 systemd 记 failed，不吞错。
+3. **是一次性的作业**：`--only nuclei,cisa-kev` 可只跑单个源；`cvelistV5` 全量包约
+   700MB，首次冷缓存慢属正常，单元里 `TimeoutStartSec=3h` 是上限不是预期。
+
