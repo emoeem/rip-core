@@ -61,3 +61,17 @@
 红队知识栈已从 `~/.dsh/redteam` 整体迁入 `integrations/rtis/`（默认路径全部自包含）。
 `~/.dsh/redteam` 冻结不再更新；全量备份 `~/backups/dsh-redteam-20261109-094341.tar.zst`。
 临时回旧布局：`RTIS_HOME=~/.dsh/redteam`。
+
+## Agent skills
+
+### Issue tracker
+
+Issue 与 spec 都放在 GitHub Issues（`emoeem/rip-core`，统一走 `gh` CLI；外部 PR 不当作需求入口）。See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+triage 五角色沿用默认标签串：`needs-triage` / `needs-info` / `ready-for-agent` / `ready-for-human` / `wontfix`；wayfinder 另有 `wayfinder:map` 与 `wayfinder:{research,prototype,grilling,task}`。See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+single-context —— 一个仓库共用一份根目录 `GLOSSARY.md`，架构决定放 `docs/adr/`。See `docs/agents/domain.md`.
