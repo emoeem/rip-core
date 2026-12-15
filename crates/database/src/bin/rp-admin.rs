@@ -136,8 +136,12 @@ fn run(mode: Mode) -> Result<(), String> {
         }
         Mode::Migrate { db, dir, check } => {
             let dir = dir.unwrap_or_else(|| PathBuf::from("migrations"));
-            let pool = database::Pool::open(database::PoolConfig::writable_file(&db))
-                .map_err(|e| format!("open db: {e}"))?;
+            let config = if check {
+                database::PoolConfig::readonly_file(&db)
+            } else {
+                database::PoolConfig::writable_file(&db)
+            };
+            let pool = database::Pool::open(config).map_err(|e| format!("open db: {e}"))?;
             let discovered = database::migrate::discover_migrations(&dir)
                 .map_err(|e| format!("discover {}: {e}", dir.display()))?;
             let current: i64 = pool
@@ -1167,23 +1171,20 @@ struct DrillReport {
 
 /// 备份恢复演练：备份 → 落地基线 primary → 破坏 primary → 恢复 → 完整性对账。
 ///
-/// 源库全程只读（`backup_to_archive` 内部只读打开），演练只在 `work` 目录内动文件。
+/// `work` 只指定父目录；清理和故障注入仅作用于本次创建的独立子目录。
 fn drill_backup(source: &Path, work: Option<&Path>, keep: bool) -> Result<DrillReport, String> {
     if !source.is_file() {
         return Err(format!("source db not found: {}", source.display()));
     }
-    let work_dir = match work {
-        Some(p) => p.to_path_buf(),
-        None => {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            std::env::temp_dir().join(format!("rp-drill-{}-{stamp}", std::process::id()))
-        }
-    };
-    std::fs::create_dir_all(&work_dir)
-        .map_err(|e| format!("create {}: {e}", work_dir.display()))?;
+    let parent = work
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+    let scratch = tempfile::Builder::new()
+        .prefix("rp-drill-")
+        .tempdir_in(&parent)
+        .map_err(|e| format!("create drill directory in {}: {e}", parent.display()))?;
+    let work_dir = scratch.path();
     let archive = work_dir.join("drill-archive.tar");
     let primary = work_dir.join("primary.db");
     let t_all = std::time::Instant::now();
@@ -1223,17 +1224,18 @@ fn drill_backup(source: &Path, work: Option<&Path>, keep: bool) -> Result<DrillR
         && version_after == backup.user_version
         && tables > 0;
 
-    if !keep {
-        let _ = std::fs::remove_dir_all(&work_dir);
-    }
+    let work_dir = if keep {
+        scratch.keep().display().to_string()
+    } else {
+        scratch
+            .close()
+            .map_err(|e| format!("clean drill directory: {e}"))?;
+        "(cleaned)".to_string()
+    };
 
     Ok(DrillReport {
         source_db: source.display().to_string(),
-        work_dir: if keep {
-            work_dir.display().to_string()
-        } else {
-            "(cleaned)".to_string()
-        },
+        work_dir,
         backup_ms,
         seed_ms,
         restore_ms,
@@ -1339,7 +1341,8 @@ mod drill_tests {
 
         // 先正常演练一次拿到归档，再把归档截断，验证恢复失败是显式错误而不是静默通过。
         let work = dir.join("work");
-        let _ = drill_backup(&db, Some(&work), true).expect("baseline drill");
+        let report = drill_backup(&db, Some(&work), true).expect("baseline drill");
+        let work = Path::new(&report.work_dir);
         let archive = work.join("drill-archive.tar");
         let bytes = std::fs::read(&archive).expect("read archive");
         std::fs::write(&archive, &bytes[..bytes.len() / 3]).expect("truncate");

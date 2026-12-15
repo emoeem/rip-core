@@ -798,6 +798,7 @@ const baseUiResources = {
     Scope: "Scope",
     "尚无 WebSocket 帧记录。启动已配置的捕获会话后，帧将显示在这里。":
       "No WebSocket frames recorded. Frames appear after a configured capture session starts.",
+    上一页: "Previous page",
     下一页: "Next page",
     帧详情: "Frame details",
     Payload: "Payload",
@@ -1347,6 +1348,7 @@ const baseUiResources = {
     Scope: "Scope",
     "尚无 WebSocket 帧记录。启动已配置的捕获会话后，帧将显示在这里。":
       "WebSocket フレームはありません。設定済みのキャプチャセッションを開始すると表示されます。",
+    上一页: "前のページ",
     下一页: "次のページ",
     帧详情: "フレーム詳細",
     Payload: "Payload",

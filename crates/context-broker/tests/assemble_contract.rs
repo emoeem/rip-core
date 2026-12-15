@@ -137,6 +137,159 @@ fn assemble_request(task: &str, text: &str) -> AssembleRequest {
     }
 }
 
+#[test]
+fn document_equal_excerpts_keep_distinct_source_versions() {
+    use resource_engine::sqlite::SqliteResourceRepository;
+    let pool = open_memory_pool();
+    let source = unique_source_id("library");
+    let excerpt = "orchard 灌溉时间表";
+    let mut items = Vec::new();
+    let mut bodies = std::collections::HashMap::new();
+    for (id, version, body) in [("doc-a", "v1", "Monday"), ("doc-b", "v2", "Tuesday")] {
+        items.push(candidate(
+            &source,
+            id,
+            ContextItemKind::Doc,
+            ContextLayer::L2,
+            excerpt,
+            Some(&database::sha256_hex(body.as_bytes())),
+            Some(version),
+            Some(&format!("library://{id}")),
+        ));
+        bodies.insert(id.to_owned(), body.to_owned());
+    }
+    let broker = Broker::new(
+        vec![Box::new(MockSource {
+            source_id: source,
+            items,
+            bodies,
+        })],
+        policy_for(8000),
+        load_intent_config(),
+        ManifestStore::new(pool.clone()),
+        None,
+    )
+    .with_evidence_store(SqliteResourceRepository::new(pool.clone()));
+    let context = broker
+        .assemble(&assemble_request("reading", "orchard"))
+        .unwrap();
+    assert_eq!(
+        context
+            .layers
+            .l2
+            .knowledge_summaries
+            .iter()
+            .filter(|s| s.summary == excerpt)
+            .count(),
+        1
+    );
+    let manifest = broker.manifest(&context.manifest_id).unwrap();
+    let snapshots = SqliteResourceRepository::new(pool)
+        .list_citation_evidence(&context.manifest_id)
+        .unwrap();
+    for (id, version, body) in [("doc-a", "v1", "Monday"), ("doc-b", "v2", "Tuesday")] {
+        let hash = database::sha256_hex(body.as_bytes());
+        let item = manifest
+            .items
+            .iter()
+            .find(|item| item.item_id == id)
+            .unwrap();
+        assert_eq!(item.ref_version.as_deref(), Some(version));
+        assert_eq!(item.content_hash.as_deref(), Some(hash.as_str()));
+        let citation = context.citations.iter().find(|c| c.item_id == id).unwrap();
+        assert_eq!(citation.version, item.ref_version);
+        assert_eq!(citation.content_hash, item.content_hash);
+        assert_eq!(
+            broker
+                .expand(&context.manifest_id, id)
+                .unwrap()
+                .content
+                .body,
+            body
+        );
+    }
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].excerpt, excerpt);
+    assert_eq!(
+        snapshots[0].excerpt_sha256,
+        database::sha256_hex(excerpt.as_bytes())
+    );
+    assert_ne!(
+        snapshots[0].content_sha256.as_deref(),
+        Some(snapshots[0].excerpt_sha256.as_str())
+    );
+}
+
+#[test]
+fn document_budget_includes_escaped_titles_citations_and_empty_excerpts() {
+    let source = unique_source_id("library");
+    let doc = |id: &str, summary: &str| {
+        let mut c = candidate(
+            &source,
+            id,
+            ContextItemKind::Doc,
+            ContextLayer::L2,
+            summary,
+            None,
+            Some("2026-12"),
+            Some(&format!("library://{id}")),
+        );
+        c.title = format!("orchard {id}");
+        c
+    };
+    // A title alone can exhaust the bucket, even after dropping its excerpt.
+    let mut huge = doc("a", "orchard schedule");
+    huge.title.push_str(&"\n\"".repeat(2200));
+    let mut huge_link = doc("b", "orchard calendar");
+    huge_link.reference.uri = Some(format!("library://{}", "长".repeat(2200)));
+    let mut ref_only = doc("c", &"orchard 灌溉\n".repeat(1200));
+    ref_only.title.push_str(&"\n\"".repeat(180));
+    let short = doc("d", "orchard schedule");
+    let broker = Broker::new(
+        vec![Box::new(MockSource {
+            source_id: source,
+            items: vec![huge, huge_link, ref_only, short],
+            bodies: Default::default(),
+        })],
+        policy_for(8000),
+        load_intent_config(),
+        ManifestStore::new(open_memory_pool()),
+        None,
+    );
+    let result = broker
+        .assemble(&assemble_request("ledger", "orchard"))
+        .unwrap();
+    let docs = &result.layers.l2.knowledge_summaries;
+    assert_eq!(docs.len(), 2);
+    assert!(docs
+        .iter()
+        .any(|d| d.item_id == "c" && d.summary.is_empty()));
+    assert!(docs
+        .iter()
+        .any(|d| d.item_id == "d" && d.summary == "orchard schedule"));
+    assert_eq!(result.budget_report.evicted.len(), 2);
+    let citations: Vec<_> = result
+        .citations
+        .iter()
+        .filter(|c| c.source.starts_with("mock-library-"))
+        .collect();
+    assert_eq!(citations.len(), 2);
+    let wire = serde_json::json!({"knowledge_summaries": docs, "citations": citations}).to_string();
+    let charged = result.budget_report.used.l2_knowledge;
+    assert_eq!(charged, context_broker::est_tokens(&wire));
+    assert!(charged <= result.budget_report.allocated.l2_knowledge);
+    let manifest = broker.manifest(&result.manifest_id).unwrap();
+    assert_eq!(
+        manifest
+            .items
+            .iter()
+            .filter(|i| i.layer == ContextLayer::L2)
+            .map(|i| i.est_tokens)
+            .sum::<i64>(),
+        charged as i64
+    );
+}
+
 // ---------------------------------------------------------------------------
 // 判据 1：两次装配两个 manifest_id、selection_hash 一致（开发库副本对账）
 // ---------------------------------------------------------------------------
@@ -357,6 +510,122 @@ fn p4_4_expand_logs_ref_event_and_deducts_l3_reserved() {
     let msg = err.to_string();
     assert!(msg.contains("l3_reserved"), "err: {msg}");
     assert!(msg.contains("fallback: read summary"), "err: {msg}");
+}
+
+#[test]
+fn expansion_uses_issued_budget_and_charges_concurrent_reads_once() {
+    struct ConcurrentSource {
+        inner: MockSource,
+        ready: std::sync::Barrier,
+    }
+
+    impl ContextSource for ConcurrentSource {
+        fn id(&self) -> &str {
+            self.inner.id()
+        }
+
+        fn candidates(
+            &self,
+            query: &context_broker::IntentQuery,
+            limit: usize,
+        ) -> Result<Vec<Candidate>, ContextBrokerError> {
+            self.inner.candidates(query, limit)
+        }
+
+        fn load(&self, reference: &ContentRef) -> Result<Content, ContextBrokerError> {
+            let content = self.inner.load(reference)?;
+            self.ready.wait();
+            Ok(content)
+        }
+    }
+
+    let pool = open_memory_pool();
+    let source_id = unique_source_id("orchard");
+    let writer = Broker::new(
+        vec![Box::new(MockSource {
+            source_id: source_id.clone(),
+            items: vec![
+                candidate(
+                    &source_id,
+                    "doc:1",
+                    ContextItemKind::Doc,
+                    ContextLayer::L2,
+                    "Orchard notebook",
+                    None,
+                    None,
+                    None,
+                ),
+                candidate(
+                    &source_id,
+                    "artifact:1",
+                    ContextItemKind::Artifact,
+                    ContextLayer::L3,
+                    "Orchard inventory",
+                    None,
+                    None,
+                    None,
+                ),
+            ],
+            bodies: Default::default(),
+        })],
+        policy_for(1200),
+        load_intent_config(),
+        ManifestStore::new(pool.clone()),
+        None,
+    );
+    let context = writer
+        .assemble(&assemble_request("orchard", "orchard"))
+        .unwrap();
+    let allocated = context.budget_report.allocated.l3_reserved;
+    let initial = context.budget_report.used.l3_reserved;
+    assert!(
+        initial > 0,
+        "the existing artifact reference also uses L3 budget"
+    );
+    let available = allocated - initial;
+    let tokens = allocated.div_ceil(2) + 1;
+    assert!(tokens <= available);
+
+    let reader = Broker::new(
+        vec![Box::new(ConcurrentSource {
+            inner: MockSource {
+                source_id,
+                items: Vec::new(),
+                bodies: std::collections::HashMap::from([(
+                    "doc:1".into(),
+                    "word".repeat(tokens as usize),
+                )]),
+            },
+            ready: std::sync::Barrier::new(2),
+        })],
+        policy_for(8000),
+        load_intent_config(),
+        ManifestStore::new(pool),
+        None,
+    );
+    let results = std::thread::scope(|scope| {
+        let first = scope.spawn(|| reader.expand(&context.manifest_id, "doc:1"));
+        let second = scope.spawn(|| reader.expand(&context.manifest_id, "doc:1"));
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    let expanded = results
+        .iter()
+        .find_map(|result| result.as_ref().ok())
+        .unwrap();
+    assert_eq!(expanded.remaining_l3, available - tokens);
+    let error = results
+        .iter()
+        .find_map(|result| result.as_ref().err())
+        .unwrap();
+    assert!(error.to_string().contains("l3_reserved"), "{error}");
+    assert_eq!(
+        reader
+            .store()
+            .expanded_tokens("default", &context.manifest_id)
+            .unwrap(),
+        tokens
+    );
 }
 
 // ---------------------------------------------------------------------------

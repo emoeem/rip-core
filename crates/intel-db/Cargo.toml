@@ -7,6 +7,7 @@ authors.workspace = true
 publish = false
 
 [dependencies]
+base64 = { workspace = true }
 domain = { workspace = true }
 database = { workspace = true }
 postgres = { workspace = true }
@@ -39,4 +40,3 @@ path = "src/bin/rp-batch-review.rs"
 [[bin]]
 name = "rp-db-migrate"
 path = "src/bin/rp-db-migrate.rs"
-

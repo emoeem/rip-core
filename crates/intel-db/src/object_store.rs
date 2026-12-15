@@ -5,6 +5,7 @@
 //! （完整性自证，12-STORAGE 第五节）。
 
 use crate::{IntelError, IntelResult};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// 存取结果（put 返回）。
@@ -90,6 +91,35 @@ impl LocalFsStore {
         }
         Ok(object_path(&self.root, content_hash))
     }
+
+    /// Read and verify an object, stopping if the on-disk bytes exceed the cap.
+    pub fn read_bounded(&self, storage_uri: &str, max_bytes: u64) -> IntelResult<Vec<u8>> {
+        self.read_verified(storage_uri, Some(max_bytes))
+    }
+
+    fn read_verified(&self, storage_uri: &str, max_bytes: Option<u64>) -> IntelResult<Vec<u8>> {
+        let hash = uri_to_hash(storage_uri)?;
+        let path = self.path_for(hash)?;
+        let content = if let Some(cap) = max_bytes {
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)?
+                .take(cap.saturating_add(1))
+                .read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > cap {
+                return Err(IntelError::Invalid(format!("object exceeds {cap} bytes")));
+            }
+            bytes
+        } else {
+            std::fs::read(path)?
+        };
+        let actual = sha256_hex(&content);
+        if actual != hash {
+            return Err(IntelError::Invalid(format!(
+                "object integrity mismatch: expected {hash}, got {actual}"
+            )));
+        }
+        Ok(content)
+    }
 }
 
 impl ObjectStore for LocalFsStore {
@@ -113,16 +143,7 @@ impl ObjectStore for LocalFsStore {
     }
 
     fn read(&self, storage_uri: &str) -> IntelResult<Vec<u8>> {
-        let hash = uri_to_hash(storage_uri)?;
-        let path = self.path_for(hash)?;
-        let content = std::fs::read(path)?;
-        let actual = sha256_hex(&content);
-        if actual != *hash {
-            return Err(IntelError::Invalid(format!(
-                "object integrity mismatch: expected {hash}, got {actual}"
-            )));
-        }
-        Ok(content)
+        self.read_verified(storage_uri, None)
     }
 
     fn exists(&self, storage_uri: &str) -> IntelResult<bool> {

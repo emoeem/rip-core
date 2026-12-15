@@ -35,7 +35,7 @@ subcommands:\n\
     新版本：旧版本转 SUPERSEDED（历史可访问）\n\
   delete-source --source S        删来源（引用计数 -1，对象账面保护）\n\
   soft-delete --document D        软删文档（可恢复）\n\
-  list [--workspace W] [--all]    文档列表（权限前置谓词示例面）\n\
+  list [--workspace W] [--all] [--limit 1..100] [--cursor C]    文档列表（分页模式只读）\n\
   show --document D               版本历史（含 SUPERSEDED）\n\
   parse --document D [--revision R] [--ocr] [--force] [--container] [--from-run WF_RUN] [--run-db P] [--manifest-dir D] [--timeout S]\n\
     解析管线宿主优先：detect 路由 -> Poppler/Tesseract/LibreOffice/Python Worker\n\
@@ -579,16 +579,31 @@ fn main() {
             Ok(serde_json::json!({ "deleted": true }))
         }
         "list" => {
-            let mut conn = pool.get()?;
-            run_migrations(&mut conn)?;
             let workspace = args
                 .flags
                 .get("workspace")
                 .cloned()
                 .unwrap_or_else(|| "default".to_string());
-            let items =
-                document_repo::list_documents(&pool, &workspace, args.flags.contains_key("all"))?;
-            Ok(serde_json::json!({ "items": items }))
+            let all = args.flags.contains_key("all");
+            let cursor = args.flags.get("cursor").map(String::as_str);
+            if args.flags.contains_key("limit") || cursor.is_some() {
+                let limit = args
+                    .flags
+                    .get("limit")
+                    .map_or("50", String::as_str)
+                    .parse()
+                    .map_err(|_| IntelError::Invalid("document limit must be 1..100".into()))?;
+                let page =
+                    document_repo::list_documents_page(&pool, &workspace, all, limit, cursor)?;
+                Ok(serde_json::json!(page))
+            } else {
+                {
+                    let mut conn = pool.get()?;
+                    run_migrations(&mut conn)?;
+                }
+                let items = document_repo::list_documents(&pool, &workspace, all)?;
+                Ok(serde_json::json!({ "items": items }))
+            }
         }
         "show" => {
             let document = domain::DocumentId::try_new(require_flag(&args, "document"))?;

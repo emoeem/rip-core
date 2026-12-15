@@ -1150,6 +1150,8 @@ export interface DocumentSummary {
 export interface DocumentList {
   items: DocumentSummary[];
   workspace: string;
+  has_more?: boolean;
+  next_cursor?: string | null;
 }
 
 export interface DocumentRevisionRow {
@@ -1174,11 +1176,17 @@ export interface DocumentImportOutcome {
   content_hash: string;
 }
 
+export function documentsPath(workspace: string, cursor?: string): string {
+  const query = new URLSearchParams({ workspace, limit: "50" });
+  if (cursor) query.set("cursor", cursor);
+  return `/api/documents?${query}`;
+}
+
 export async function fetchDocuments(
   workspace: string,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; cursor?: string } = {},
 ): Promise<DocumentList> {
-  return apiGet<DocumentList>(`/api/documents?workspace=${encodeURIComponent(workspace)}`, options);
+  return apiGet<DocumentList>(documentsPath(workspace, options.cursor), { signal: options.signal });
 }
 
 export async function fetchDocumentDetail(

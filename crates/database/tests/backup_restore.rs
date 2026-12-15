@@ -197,6 +197,81 @@ fn sha256_of(path: &Path) -> String {
 }
 
 #[test]
+fn snapshots_include_uncheckpointed_commits_for_every_sqlite_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.db");
+    let extra = dir.path().join("auxiliary.data");
+    let plain = dir.path().join("plain.db");
+    std::fs::write(&plain, b"not a database").unwrap();
+    let writers = [&main, &extra].map(|path| {
+        let c = rusqlite::Connection::open(path).unwrap();
+        c.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+            CREATE TABLE notes(value TEXT); INSERT INTO notes VALUES ('base');
+            PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO notes VALUES ('committed');",
+        )
+        .unwrap();
+        assert!(
+            std::fs::metadata(format!("{}-wal", path.display()))
+                .unwrap()
+                .len()
+                > 32
+        );
+        c
+    });
+    let archive = dir.path().join("snapshot.tar");
+    backup_to_archive(&main, &archive, &[extra, plain]).unwrap();
+    drop(writers);
+    verify_archive(&archive).unwrap();
+    let output = dir.path().join("restored");
+    let restored = output.join("primary.db");
+    restore_from_archive(&archive, &restored, Some(&output)).unwrap();
+    assert_eq!(
+        std::fs::read(output.join("plain.db")).unwrap(),
+        b"not a database"
+    );
+    for db in [restored, output.join("auxiliary.data")] {
+        let values: String = readonly(&db)
+            .with_conn(|c| {
+                c.query_row(
+                    "SELECT group_concat(value, ',' ORDER BY rowid) FROM notes",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(values, "base,committed", "{}", db.display());
+    }
+}
+
+#[test]
+fn failed_restore_keeps_original_files_and_cleans_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.db");
+    let dest = dir.path().join("target.db");
+    rusqlite::Connection::open(&main)
+        .unwrap()
+        .execute_batch("CREATE TABLE t(n INTEGER);")
+        .unwrap();
+    std::fs::write(&dest, b"old database bytes").unwrap();
+    let extra = dir.path().join("attachment.txt");
+    std::fs::write(&extra, b"new attachment bytes").unwrap();
+    let archive = dir.path().join("backup.tar");
+    backup_to_archive(&main, &archive, &[extra]).unwrap();
+    let blocked = dir.path().join("not-a-directory");
+    std::fs::write(&blocked, b"keep me").unwrap();
+    let entries = || std::fs::read_dir(dir.path()).unwrap().count();
+    let before = entries();
+    for _ in 0..2 {
+        verify_archive(&archive).unwrap();
+        assert!(restore_from_archive(&archive, &dest, Some(&blocked)).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old database bytes");
+        assert_eq!(std::fs::read(&blocked).unwrap(), b"keep me");
+        assert_eq!(entries(), before);
+    }
+}
+
+#[test]
 fn roundtrip_with_controlled_corruption_recovery() {
     let dir = tmp_dir("roundtrip");
     let db = dir.join("platform.db");

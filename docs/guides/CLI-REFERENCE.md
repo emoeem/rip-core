@@ -50,6 +50,7 @@
   rp-agent trace <run_id> --db /tmp/dev.db
   ~~~
 - 数据面：agent_run / agent_run_step / 013 三记忆表 / 014 控制行（迁移由 CLI 落，临时库即用即建）。
+- 费用控制与账本管理见[文档分页与模型费用](DOCUMENT-BUDGET.md#启用模型费用控制)。
 
 ### 3.2 rp-workflow（Workflow 定义与执行）
 
@@ -92,6 +93,7 @@
 ### 3.5 rp-context（Context Broker）
 
 - 子命令：`assemble`（按 task 装配）、`expand`（清单项展开）、`manifest-show`、`cache-stats`。
+- 选中文档的本地装配见[文档分页与模型费用](DOCUMENT-BUDGET.md#生成限额内的文档摘要)。
 - 例子：
   ~~~bash
   rp-context assemble --task-id <task_id> --text "研究意图" --db migrations/dev-p4.db --migrations-dir migrations

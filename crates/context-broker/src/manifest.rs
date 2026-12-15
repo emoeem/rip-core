@@ -12,11 +12,19 @@
 
 use crate::error::ContextBrokerError;
 use crate::{ContextItemKind, ContextLayer, InclusionForm, IntentStatus, RefEvent};
+use database::rusqlite::{params, Connection};
 use database::Pool;
 
 /// domain 词表解析错误到 rusqlite 行映射错误（query_row 闭包内使用）。
 fn row_err(e: domain::DomainError) -> database::rusqlite::Error {
     database::rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+}
+
+fn store_error(error: impl std::fmt::Display) -> ContextBrokerError {
+    ContextBrokerError::Source {
+        source: "manifest-store".into(),
+        reason: error.to_string(),
+    }
 }
 
 /// 清单头行（context_manifest 投影）。
@@ -141,6 +149,101 @@ pub trait ContextManifestStore: Send + Sync {
         workspace_id: &str,
         manifest_id: &str,
     ) -> Result<u64, ContextBrokerError>;
+
+    /// Charge an expansion against the issued manifest and return the remaining tokens.
+    /// The default supports serialized callers. Stores shared by concurrent writers
+    /// must override this method to check and append in one transaction.
+    fn charge_expansion(
+        &self,
+        manifest: &ManifestRow,
+        item_id: &str,
+        tokens: u64,
+    ) -> Result<u64, ContextBrokerError> {
+        let used = self.expanded_tokens(&manifest.workspace_id, &manifest.manifest_id)?;
+        let (remaining, details) = expansion_entry(manifest, item_id, used, tokens)?;
+        self.append_ref_event(
+            &manifest.workspace_id,
+            &manifest.manifest_id,
+            item_id,
+            RefEvent::Expanded,
+            &details,
+        )?;
+        Ok(remaining)
+    }
+}
+
+fn expansion_entry(
+    manifest: &ManifestRow,
+    item_id: &str,
+    previously_expanded: u64,
+    tokens: u64,
+) -> Result<(u64, String), ContextBrokerError> {
+    #[derive(serde::Deserialize)]
+    struct Breakdown {
+        l3_reserved: u64,
+    }
+
+    let allocated: Breakdown = serde_json::from_str(&manifest.budget_json).map_err(store_error)?;
+    let initial: Breakdown = serde_json::from_str(&manifest.totals_json).map_err(store_error)?;
+    let remaining = allocated
+        .l3_reserved
+        .saturating_sub(initial.l3_reserved)
+        .saturating_sub(previously_expanded);
+    let remaining_after = remaining.checked_sub(tokens).ok_or_else(|| {
+        ContextBrokerError::InvalidInput {
+            field: "l3_reserved".into(),
+            reason: format!("expand needs {tokens} tokens, only {remaining} remaining in l3_reserved; fallback: read summary of item {item_id:?}"),
+        }
+    })?;
+    let details = serde_json::json!({
+        "granted_tokens": tokens,
+        "remaining_after": remaining_after,
+        "policy_version": manifest.policy_version,
+    });
+    Ok((remaining_after, details.to_string()))
+}
+
+fn insert_ref_event(
+    connection: &Connection,
+    workspace_id: &str,
+    manifest_id: &str,
+    item_id: &str,
+    event: RefEvent,
+    detail_json: &str,
+) -> database::rusqlite::Result<i64> {
+    connection.execute(
+        "INSERT INTO context_ref_log (manifest_id, workspace_id, item_id, event, detail_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![manifest_id, workspace_id, item_id, event.as_str(), detail_json, domain::time::now_iso()],
+    )?;
+    Ok(connection.last_insert_rowid())
+}
+
+fn expanded_tokens_on(
+    connection: &Connection,
+    workspace_id: &str,
+    manifest_id: &str,
+) -> Result<u64, ContextBrokerError> {
+    #[derive(serde::Deserialize)]
+    struct Expansion {
+        granted_tokens: u64,
+    }
+    let mut query = connection
+        .prepare(
+            "SELECT detail_json FROM context_ref_log
+             WHERE manifest_id = ?1 AND workspace_id = ?2 AND event = 'EXPANDED'",
+        )
+        .map_err(store_error)?;
+    let mut rows = query
+        .query(params![manifest_id, workspace_id])
+        .map_err(store_error)?;
+    let mut total = 0u64;
+    while let Some(row) = rows.next().map_err(store_error)? {
+        let json: String = row.get(0).map_err(store_error)?;
+        let detail: Expansion = serde_json::from_str(&json).map_err(store_error)?;
+        total = total.saturating_add(detail.granted_tokens);
+    }
+    Ok(total)
 }
 
 /// 三表持久化门面（只追加；读回供对账与 expand 记账）。
@@ -236,24 +339,9 @@ impl ManifestStore {
     ) -> Result<i64, ContextBrokerError> {
         self.pool
             .with_conn(|c| {
-                c.execute(
-                    "INSERT INTO context_ref_log (manifest_id, workspace_id, item_id, event, detail_json, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    database::rusqlite::params![
-                        manifest_id,
-                        workspace_id,
-                        item_id,
-                        event.as_str(),
-                        detail_json,
-                        domain::time::now_iso(),
-                    ],
-                )?;
-                Ok::<i64, database::rusqlite::Error>(c.last_insert_rowid())
+                insert_ref_event(c, workspace_id, manifest_id, item_id, event, detail_json)
             })
-            .map_err(|e| ContextBrokerError::Source {
-                source: "manifest-store".to_string(),
-                reason: e.to_string(),
-            })
+            .map_err(store_error)
     }
 
     /// 读回清单头（对账与 expand 校验）。
@@ -390,19 +478,8 @@ impl ManifestStore {
         workspace_id: &str,
         manifest_id: &str,
     ) -> Result<u64, ContextBrokerError> {
-        let events = self.ref_events(workspace_id, manifest_id)?;
-        let mut total = 0u64;
-        for event in events {
-            if event.event == RefEvent::Expanded {
-                if let Ok(detail) = serde_json::from_str::<serde_json::Value>(&event.detail_json) {
-                    total += detail
-                        .get("granted_tokens")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(0);
-                }
-            }
-        }
-        Ok(total)
+        let conn = self.pool.get().map_err(store_error)?;
+        expanded_tokens_on(&conn, workspace_id, manifest_id)
     }
 }
 
@@ -463,5 +540,28 @@ impl ContextManifestStore for ManifestStore {
         manifest_id: &str,
     ) -> Result<u64, ContextBrokerError> {
         ManifestStore::expanded_tokens(self, workspace_id, manifest_id)
+    }
+
+    fn charge_expansion(
+        &self,
+        manifest: &ManifestRow,
+        item_id: &str,
+        tokens: u64,
+    ) -> Result<u64, ContextBrokerError> {
+        let mut conn = self.pool.get().map_err(store_error)?;
+        let tx = conn.transaction_immediate().map_err(store_error)?;
+        let used = expanded_tokens_on(&tx, &manifest.workspace_id, &manifest.manifest_id)?;
+        let (remaining, details) = expansion_entry(manifest, item_id, used, tokens)?;
+        insert_ref_event(
+            &tx,
+            &manifest.workspace_id,
+            &manifest.manifest_id,
+            item_id,
+            RefEvent::Expanded,
+            &details,
+        )
+        .map_err(store_error)?;
+        tx.commit().map_err(store_error)?;
+        Ok(remaining)
     }
 }

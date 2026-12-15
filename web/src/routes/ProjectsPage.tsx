@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { FolderKanban, Plus, Search, ArrowUpRight, Link2, RefreshCw } from "lucide-react";
-import { apiSend } from "../lib/api";
+import { apiSend, ApiError } from "../lib/api";
 import { useApi } from "../lib/hooks";
 import { EmptyPanel, ErrorPanel, PageHeader, SkeletonPanel, StatusBadge } from "../components/ui";
 import { translateUi } from "../i18n";
@@ -53,86 +54,93 @@ export function ProjectsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
+  const [manualSlug, setManualSlug] = useState<string | null>(null);
+  const slug =
+    manualSlug ??
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
   const [objective, setObjective] = useState("");
   const [summary, setSummary] = useState("");
   const [priority, setPriority] = useState("normal");
   const [taskId, setTaskId] = useState("");
   const [assetId, setAssetId] = useState("");
-  const [writeError, setWriteError] = useState("");
-  const [saving, setSaving] = useState(false);
   const listPath = `/api/projects?workspace_id=default&limit=100${status === "all" ? "" : `&status=${encodeURIComponent(status)}`}${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ""}`;
   const list = useApi<ProjectList>(listPath);
   const detail = useApi<ProjectDetail>(
     selectedId ? `/api/projects/${encodeURIComponent(selectedId)}?workspace_id=default` : null,
+    { keepPreviousData: false },
   );
-
-  const submitProject = async (event: FormEvent) => {
-    event.preventDefault();
-    setSaving(true);
-    setWriteError("");
-    try {
-      const created = await apiSend<Project>("POST", "/api/projects", {
+  const project = detail.data?.project;
+  const selected =
+    project?.project_id === selectedId && project.workspace_id === "default" ? project : null;
+  const detailError =
+    detail.error ??
+    (detail.data && !selected ? new ApiError(0, translateUi("项目详情与当前选择不符")) : null);
+  const link = useMutation({
+    mutationFn: async ({
+      id,
+      kind,
+      value,
+      invalidate,
+    }: {
+      id: string;
+      kind: "assets" | "tasks";
+      value: string;
+      invalidate: () => Promise<void>;
+    }) => {
+      await apiSend(
+        "POST",
+        `/api/projects/${encodeURIComponent(id)}/${kind}`,
+        kind === "tasks"
+          ? { task_id: value, role: "research" }
+          : { asset_id: value, role: "in_scope" },
+      );
+      await invalidate();
+      return kind === "tasks" ? translateUi("任务关联已提交") : translateUi("资产关联已提交");
+    },
+  });
+  const selectProject = (id: string) => {
+    setSelectedId(id);
+    setTaskId("");
+    setAssetId("");
+    link.reset();
+  };
+  const create = useMutation({
+    mutationFn: () =>
+      apiSend<Project>("POST", "/api/projects", {
         workspace_id: "default",
         name: name.trim(),
         slug: slug.trim().toLowerCase().replace(/\s+/g, "-"),
         objective: objective.trim(),
         summary: summary.trim(),
         priority,
-      });
-      setSelectedId(created.project_id);
+      }),
+    onSuccess: (created) => {
+      selectProject(created.project_id);
       setShowCreate(false);
       setName("");
-      setSlug("");
+      setManualSlug(null);
       setObjective("");
       setSummary("");
       setPriority("normal");
-      list.retry();
-    } catch (error) {
-      setWriteError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const linkTask = async (event: FormEvent) => {
+      return list.invalidate();
+    },
+  });
+  const saving = create.isPending || link.isPending;
+  const submitProject = (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedId || !taskId.trim()) return;
-    setSaving(true);
-    setWriteError("");
-    try {
-      await apiSend("POST", `/api/projects/${encodeURIComponent(selectedId)}/tasks`, {
-        task_id: taskId.trim(),
-        role: "research",
-      });
-      setTaskId("");
-      detail.retry();
-      setWriteError(translateUi("任务关联已提交"));
-    } catch (error) {
-      setWriteError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
+    if (!saving && name.trim() && slug.trim()) create.mutate();
   };
-
-  const linkAsset = async (event: FormEvent) => {
+  const submitLink = (event: FormEvent, kind: "tasks" | "assets") => {
     event.preventDefault();
-    if (!selectedId || !assetId.trim()) return;
-    setSaving(true);
-    setWriteError("");
-    try {
-      await apiSend("POST", `/api/projects/${encodeURIComponent(selectedId)}/assets`, {
-        asset_id: assetId.trim(),
-        role: "in_scope",
-      });
-      setAssetId("");
-      detail.retry();
-      setWriteError(translateUi("资产关联已提交"));
-    } catch (error) {
-      setWriteError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSaving(false);
-    }
+    const value = (kind === "tasks" ? taskId : assetId).trim();
+    if (!selected || detail.loading || detail.error || saving || !value) return;
+    link.mutate(
+      { id: selected.project_id, kind, value, invalidate: detail.invalidate },
+      { onSuccess: () => (kind === "tasks" ? setTaskId("") : setAssetId("")) },
+    );
   };
 
   if (list.loading && !list.data)
@@ -151,7 +159,6 @@ export function ProjectsPage() {
     );
 
   const projects = list.data?.items ?? [];
-  const selected = detail.data?.project;
 
   return (
     <div className="space-y-4">
@@ -194,17 +201,7 @@ export function ProjectsPage() {
                 required
                 maxLength={160}
                 value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (!slug)
-                    setSlug(
-                      e.target.value
-                        .toLowerCase()
-                        .trim()
-                        .replace(/[^a-z0-9]+/g, "-")
-                        .replace(/^-|-$/g, ""),
-                    );
-                }}
+                onChange={(e) => setName(e.target.value)}
                 placeholder={translateUi("例如：Linux 内核攻击面审查")}
               />
             </label>
@@ -213,10 +210,10 @@ export function ProjectsPage() {
               <input
                 className="input input-bordered input-sm w-full"
                 required
-                pattern="[a-z0-9-]+"
+                pattern="[a-z0-9\-]+"
                 maxLength={180}
                 value={slug}
-                onChange={(e) => setSlug(e.target.value)}
+                onChange={(e) => setManualSlug(e.target.value)}
                 placeholder="linux-kernel-review"
               />
             </label>
@@ -251,9 +248,9 @@ export function ProjectsPage() {
               />
             </label>
           </div>
-          {writeError ? (
+          {create.error ? (
             <p role="alert" className="mt-3 text-sm text-error">
-              {writeError}
+              {create.error.message}
             </p>
           ) : null}
           <div className="mt-4 flex justify-end">
@@ -345,8 +342,8 @@ export function ProjectsPage() {
                           type="button"
                           className="text-left"
                           onClick={() => {
-                            setSelectedId(project.project_id);
-                            setWriteError("");
+                            if (selectedId !== project.project_id)
+                              selectProject(project.project_id);
                           }}
                         >
                           <span className="block font-medium hover:text-primary">
@@ -392,9 +389,9 @@ export function ProjectsPage() {
             <div className="p-4">
               <SkeletonPanel lines={4} />
             </div>
-          ) : detail.error ? (
+          ) : detailError ? (
             <div className="p-4">
-              <ErrorPanel error={detail.error} onRetry={detail.retry} />
+              <ErrorPanel error={detailError} onRetry={detail.retry} />
             </div>
           ) : selected ? (
             <div className="space-y-4 p-4">
@@ -431,7 +428,7 @@ export function ProjectsPage() {
                 <h4 className="mb-2 text-xs font-semibold text-muted">
                   {translateUi("关联研究任务")} · {detail.data?.tasks.length ?? 0}
                 </h4>
-                <form onSubmit={linkTask} className="flex gap-2">
+                <form onSubmit={(event) => submitLink(event, "tasks")} className="flex gap-2">
                   <input
                     className="input input-bordered input-sm min-w-0 flex-1"
                     value={taskId}
@@ -442,7 +439,7 @@ export function ProjectsPage() {
                   <button
                     type="submit"
                     className="btn btn-outline btn-sm"
-                    disabled={saving || !taskId.trim()}
+                    disabled={saving || detail.loading || !taskId.trim()}
                   >
                     <Link2 className="h-4 w-4" />
                     {translateUi("关联")}
@@ -464,7 +461,7 @@ export function ProjectsPage() {
                 <h4 className="mb-2 text-xs font-semibold text-muted">
                   {translateUi("关联研究资产")} · {detail.data?.assets.length ?? 0}
                 </h4>
-                <form onSubmit={linkAsset} className="flex gap-2">
+                <form onSubmit={(event) => submitLink(event, "assets")} className="flex gap-2">
                   <input
                     className="input input-bordered input-sm min-w-0 flex-1"
                     value={assetId}
@@ -475,7 +472,7 @@ export function ProjectsPage() {
                   <button
                     type="submit"
                     className="btn btn-outline btn-sm"
-                    disabled={saving || !assetId.trim()}
+                    disabled={saving || detail.loading || !assetId.trim()}
                   >
                     <Link2 className="h-4 w-4" />
                     {translateUi("关联")}
@@ -490,9 +487,9 @@ export function ProjectsPage() {
                   </div>
                 ))}
               </div>
-              {writeError ? (
+              {link.error || link.data ? (
                 <p role="status" className="text-xs text-muted">
-                  {writeError}
+                  {link.error?.message ?? link.data}
                 </p>
               ) : null}
               <a

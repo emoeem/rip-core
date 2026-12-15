@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """F6 硬门禁统一编排器（不实现任何检查逻辑，只串接 F2/F4 的既有检查器）。
 
-四道默认门禁（REQ-2026-001-06，任一不通过不允许合并）：
+涉及 Cargo 的门禁①③先用 metadata --offline --locked 校验工作区锁，失败立即停止。
+默认门禁（REQ-2026-001-06，任一不通过不允许合并）：
   门禁① 模块间接口契约测试 —— 复用 F2 的 `cargo run -p knowledge-contracts --bin check_contracts`。
   门禁② 依赖方向静态检查 —— 复用 F4 的 `scripts/arch_dep_check.py`。
   门禁③ 单模块可独立构建与独立测试 —— 对指定的 L1/L2 模块逐 `cargo build/test -p <crate>`。
@@ -32,7 +33,7 @@
     python3 scripts/verify_gates.py --gate 2        # 只跑门禁②
     python3 scripts/verify_gates.py --gate 4        # 只跑门禁④（命名规范）
     python3 scripts/verify_gates.py --gate 5        # 只跑门禁⑤（文档结构规范）
-    python3 scripts/verify_gates.py --with-ia       # 门禁①-④ + 门禁⑤
+    python3 scripts/verify_gates.py --with-ia       # 默认门禁 + 门禁⑤
     python3 scripts/verify_gates.py --gate 5 --ia-files docs/README.md   # 门禁⑤指向指定文档
     python3 scripts/verify_gates.py --modules knowledge-contracts tool-registry  # 门禁③覆盖模块
     python3 scripts/verify_gates.py --target-dir /path/to/target  # 共享编译缓存
@@ -96,19 +97,19 @@ class GateResult:
     findings: list[str] = field(default_factory=list)  # 定位信息（file:line / 契约条目 / 违规边）
 
 
-def run(cmd: list[str], cwd: Path, env: dict) -> tuple[int, str]:
-    """运行命令，返回 (退出码, 合并输出)。stdout 与 stderr 都捕获，定位信息常在 stderr。"""
+def run(cmd: list[str], cwd: Path, env: dict, *, stderr_only: bool = False) -> tuple[int, str]:
+    """返回退出码与合并输出。metadata 丢弃大型 JSON，只保留诊断。"""
     try:
         proc = subprocess.run(
             cmd,
             cwd=cwd,
             env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stdout=subprocess.DEVNULL if stderr_only else subprocess.PIPE,
+            stderr=subprocess.PIPE if stderr_only else subprocess.STDOUT,
             text=True,
             timeout=1800,
         )
-        return proc.returncode, proc.stdout
+        return proc.returncode, proc.stderr if stderr_only else proc.stdout
     except FileNotFoundError as e:
         return 2, f"编排器错误：命令不存在 {cmd[0]}（{e}）"
     except subprocess.TimeoutExpired:
@@ -119,7 +120,7 @@ def gate_contracts(cwd: Path, env: dict) -> GateResult:
     """门禁①：契约测试。cargo run -p knowledge-contracts --bin check_contracts。"""
     cmd = [
         "cargo", "run", "-p", "knowledge-contracts",
-        "--bin", "check_contracts", "--offline",
+        "--bin", "check_contracts", "--offline", "--locked",
     ]
     code, out = run(cmd, cwd, env)
     findings = [l for l in out.splitlines() if l.strip() and not l.startswith("   Compiling") and not l.startswith("    Finished") and not l.startswith("     Running")]
@@ -163,7 +164,7 @@ def gate_independent_build(cwd: Path, env: dict, modules: tuple[str, ...]) -> Ga
     lines: list[str] = []
     ok_all = True
     for m in modules:
-        bcmd = ["cargo", "build", "-p", m, "--offline"]
+        bcmd = ["cargo", "build", "-p", m, "--offline", "--locked"]
         bcode, bout = run(bcmd, cwd, env)
         lines.append(f"$ {' '.join(bcmd)}  -> exit {bcode}")
         if bcode != 0:
@@ -171,7 +172,7 @@ def gate_independent_build(cwd: Path, env: dict, modules: tuple[str, ...]) -> Ga
             failures.append(f"[{m}] build 失败：{bout.strip().splitlines()[-1] if bout.strip() else '无输出'}")
             lines.append(bout)
             continue
-        tcmd = ["cargo", "test", "-p", m, "--offline"]
+        tcmd = ["cargo", "test", "-p", m, "--offline", "--locked"]
         tcode, tout = run(tcmd, cwd, env)
         lines.append(f"$ {' '.join(tcmd)}  -> exit {tcode}")
         if tcode != 0:
@@ -284,6 +285,13 @@ def main() -> int:
     else:
         selected = [1, 2, 3, 4, 6, 7] + ([5] if args.with_ia else [])
     results: list[GateResult] = []
+    if {1, 3}.intersection(selected):
+        cmd = ["cargo", "metadata", "--offline", "--locked", "--format-version", "1"]
+        code, out = run(cmd, REPO_ROOT, env, stderr_only=True)
+        if code:
+            results.append(GateResult(0, "Cargo.lock 离线预检", False, code, out,
+                                      [" ".join(cmd), *out.splitlines()]))
+            selected = []
     for g in selected:
         results.append(gates[g]())
 

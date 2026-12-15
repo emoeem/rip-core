@@ -11,7 +11,7 @@
 | 范围 | 载体 | 说明 |
 | --- | --- | --- |
 | 平台主库（platform.db 等） | `rp-admin backup` Online Backup API 快照 | 源库只读打开零写入，WAL 一致快照 |
-| 附加文件（rip-data/tool-runs.db 等） | `--extra FILE`（可多个） | 逐成员 sha256 入 manifest |
+| 附加文件（rip-data/tool-runs.db 等） | `--extra FILE`（可多个） | 按文件头识别 SQLite 并生成在线快照；普通附件暂存后原样打包。逐成员 sha256 入 manifest |
 | Artifact 与插件安装目录（rip-data/artifacts、rip-data/plugins） | rip-data 树随附打包 | 运行时数据不入库（.gitignore），备份时另行打包目录 |
 | FTS 索引（/tmp/idx.db 等派生物） | 不备份 | 可由 `rp-search-index build` 全量重建（第五节） |
 
@@ -37,7 +37,7 @@ chmod 600 backups/*.tar backups/*.tar.gz     # 备份含业务数据，最小必
 ~~~bash
 target/debug/rp-admin verify-archive --archive backups/p10-backup.tar
 # 输出 JSON 回显 manifest 的 db_sha256/size/user_version，校验 tar 成员完整
-# 与源库 sha256 对账一致（sha 不同 = 库在备份后有写入，重备）
+# 清单哈希对应归档内的快照，不要求与在线源库文件逐字节相同。
 ~~~
 
 ## 四、恢复命令（离线契约：目标库不应有活跃写入方）
@@ -46,10 +46,12 @@ target/debug/rp-admin verify-archive --archive backups/p10-backup.tar
 target/debug/rp-admin restore --archive backups/p10-backup.tar \
   --db migrations/platform.db --extras-out /tmp/extras-out
 # 解包校验（逐成员 sha256/尺寸/integrity_check/user_version）后原子替换目标库；
-# extras 落 /tmp/extras-out（按原相对路径），手工放回 rip-data/ 对应位置
+# extras 落 /tmp/extras-out（按文件名），手工放回 rip-data/ 对应位置
 ~~~
 
-恢复是整库原子替换：先校验全部成员 sha256 与完整性，再替换；校验不过不落盘。
+恢复前关闭目标库及 SQLite 附件的所有连接。程序先校验归档，再在各目标目录暂存新文件并为旧文件建立硬链接（目标文件系统须支持）。暂存成功后才逐个替换；提交中途遇到 I/O 错误会尝试回滚。若提示 `rollback incomplete`，按报错列出的恢复目录处理，先别重试。多文件恢复不保证在断电或进程强制退出时原子完成。
+
+`rp-admin drill-backup --db PATH --work DIR` 仅在 `DIR` 下的独立子目录演练，原有文件保持原样。加 `--keep` 时，报告中的 `work_dir` 指向保留的子目录。
 
 ## 五、恢复后对账（纪律：恢复前后计数一致才算恢复完成）
 
@@ -100,5 +102,5 @@ target/debug/rp-admin reten-archive --db migrations/platform.db \
    该脚本在 fresh clone 环境 FAIL 属预期（fresh clone 用本文第二至五节命令序列 +
    ETL dryrun 库演练，见第七行第二行）。
 2. Online Backup API 快照对同刻多库（platform.db + tool-runs.db）非跨库一致快照：
-   两者各自一致，跨库事务边界外的写入窗口由 extras sha256 对账兜底。
+    两者各自一致。若业务需要同一时点的跨库快照，请在整个备份期间暂停相关写入；哈希仅验证归档内容的完整性。
 3. 备份文件不入仓库（.gitignore + DOC-STANDARD 无生产数据入库纪律）；令牌与密钥永不入备份文档。

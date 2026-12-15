@@ -178,7 +178,7 @@ export function GlobalSearchPalette({ onClose }: { onClose: () => void }) {
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.isComposing) {
         event.preventDefault();
         onClose();
       }
@@ -231,11 +231,7 @@ export function GlobalSearchPalette({ onClose }: { onClose: () => void }) {
         className="search-panel"
         onKeyDown={(event) => {
           trapFocusWithin(panelRef.current, event.nativeEvent);
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onClose();
-            return;
-          }
+          if (event.nativeEvent.isComposing || !(event.target instanceof HTMLInputElement)) return;
           if (event.key === "ArrowDown") {
             event.preventDefault();
             setActiveIndex((index) => Math.min(index + 1, Math.max(result.hits.length - 1, 0)));

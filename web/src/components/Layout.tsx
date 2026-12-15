@@ -799,65 +799,57 @@ export function Layout() {
           />
         ) : null}
 
-        {activityOpen && !immersive ? (
-          <PersistentShellSplit
-            orientation="vertical"
-            storageKey="rip_shell_activity_height_v1"
-            firstSize={76}
-            firstMin={45}
-            secondMin={20}
-            separatorLabel={t("shell.resizeActivity")}
-            first={
-              <div className="shell-workarea">
-                {wideShell && inspectorOpen ? (
-                  <PersistentShellSplit
-                    orientation="horizontal"
-                    storageKey="rip_shell_inspector_width_v1"
-                    firstSize={72}
-                    firstMin={55}
-                    secondMin={22}
-                    separatorLabel={t("shell.resizeInspector")}
-                    first={
-                      <main className={"shell-center layout-" + layoutMode}>
-                        <ErrorBoundary key={location.pathname} scope="route">
-                          <Outlet />
-                        </ErrorBoundary>
-                      </main>
-                    }
-                    second={
-                      <InspectorPanel
-                        open
-                        sections={inspectorSections}
-                        label={t("shell.inspector")}
-                      />
-                    }
-                    className="inspector-split"
-                  />
-                ) : (
-                  <>
-                    <main className={"shell-center layout-" + layoutMode}>
-                      <ErrorBoundary key={location.pathname} scope="route">
-                        <Outlet />
-                      </ErrorBoundary>
-                    </main>
-                    {inspectorOpen && !wideShell ? (
-                      <button
-                        type="button"
-                        className="inspector-backdrop"
-                        aria-label={t("shell.closeInspector")}
-                        onClick={() => setInspectorOpen(false)}
-                      />
-                    ) : null}
+        <PersistentShellSplit
+          orientation="vertical"
+          storageKey="rip_shell_activity_height_v1"
+          firstSize={76}
+          firstMin={45}
+          secondMin={20}
+          separatorLabel={t("shell.resizeActivity")}
+          first={
+            <div className="shell-workarea">
+              <PersistentShellSplit
+                orientation="horizontal"
+                storageKey="rip_shell_inspector_width_v1"
+                firstSize={72}
+                firstMin={55}
+                secondMin={22}
+                separatorLabel={t("shell.resizeInspector")}
+                first={
+                  <main className={"shell-center layout-" + layoutMode}>
+                    <ErrorBoundary key={location.pathname} scope="route">
+                      <Outlet />
+                    </ErrorBoundary>
+                  </main>
+                }
+                second={
+                  wideShell && inspectorOpen && !immersive ? (
                     <InspectorPanel
-                      open={inspectorOpen}
+                      open
                       sections={inspectorSections}
                       label={t("shell.inspector")}
                     />
-                  </>
-                )}
-              </div>
-            }
-            second={
+                  ) : null
+                }
+                className={wideShell ? "inspector-split" : ""}
+              />
+              {inspectorOpen && !wideShell && !immersive ? (
+                <button
+                  type="button"
+                  className="inspector-backdrop"
+                  aria-label={t("shell.closeInspector")}
+                  onClick={() => setInspectorOpen(false)}
+                />
+              ) : null}
+              <InspectorPanel
+                open={inspectorOpen && !wideShell && !immersive}
+                sections={inspectorSections}
+                label={t("shell.inspector")}
+              />
+            </div>
+          }
+          second={
+            activityOpen && !immersive ? (
               <div className="activity-dock-region">
                 <div
                   className="activity-dock-bar"
@@ -889,84 +881,33 @@ export function Layout() {
                   label={t("shell.activity")}
                 />
               </div>
-            }
-          />
-        ) : (
-          <>
-            <div className="shell-workarea">
-              {wideShell && inspectorOpen && !immersive ? (
-                <PersistentShellSplit
-                  orientation="horizontal"
-                  storageKey="rip_shell_inspector_width_v1"
-                  firstSize={72}
-                  firstMin={55}
-                  secondMin={22}
-                  separatorLabel={t("shell.resizeInspector")}
-                  first={
-                    <main className={"shell-center layout-" + layoutMode}>
-                      <ErrorBoundary key={location.pathname} scope="route">
-                        <Outlet />
-                      </ErrorBoundary>
-                    </main>
-                  }
-                  second={
-                    <InspectorPanel
-                      open
-                      sections={inspectorSections}
-                      label={t("shell.inspector")}
-                    />
-                  }
-                  className="inspector-split"
-                />
-              ) : (
-                <>
-                  <main className={"shell-center layout-" + layoutMode}>
-                    <ErrorBoundary key={location.pathname} scope="route">
-                      <Outlet />
-                    </ErrorBoundary>
-                  </main>
-                  {inspectorOpen && !wideShell && !immersive ? (
-                    <button
-                      type="button"
-                      className="inspector-backdrop"
-                      aria-label={t("shell.closeInspector")}
-                      onClick={() => setInspectorOpen(false)}
-                    />
-                  ) : null}
-                  <InspectorPanel
-                    open={inspectorOpen && !immersive}
-                    sections={inspectorSections}
-                    label={t("shell.inspector")}
-                  />
-                </>
-              )}
+            ) : null
+          }
+        />
+        {!immersive && !activityOpen ? (
+          <div
+            className="activity-dock-bar"
+            role="region"
+            aria-label={t("shell.activityCollapsed")}
+          >
+            <div className="activity-dock-context">
+              <PanelBottom className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t("shell.activityCollapsed")}</span>
+              <span className="activity-dock-hint">{t("shell.activityHint")}</span>
             </div>
-            {!immersive ? (
-              <div
-                className="activity-dock-bar"
-                role="region"
-                aria-label={t("shell.activityCollapsed")}
-              >
-                <div className="activity-dock-context">
-                  <PanelBottom className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t("shell.activityCollapsed")}</span>
-                  <span className="activity-dock-hint">{t("shell.activityHint")}</span>
-                </div>
-                <button
-                  type="button"
-                  className="activity-dock-toggle"
-                  aria-label={t("shell.openActivity")}
-                  aria-expanded="false"
-                  title={t("shell.openActivity")}
-                  onClick={() => setActivityOpen(true)}
-                >
-                  <span>{t("shell.openActivity")}</span>
-                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            ) : null}
-          </>
-        )}
+            <button
+              type="button"
+              className="activity-dock-toggle"
+              aria-label={t("shell.openActivity")}
+              aria-expanded="false"
+              title={t("shell.openActivity")}
+              onClick={() => setActivityOpen(true)}
+            >
+              <span>{t("shell.openActivity")}</span>
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
       </div>
       {searchOpen ? <GlobalSearchPalette onClose={closeSearch} /> : null}
     </div>

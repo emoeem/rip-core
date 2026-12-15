@@ -8,7 +8,7 @@
  *  - staleTime = 0：每次挂载都重取（原实现组件本地态无跨挂载缓存）；
  *  - retry = false：无自动重试（原实现只有手动 retry 回调）；
  *  - 窗口聚焦/网络恢复不触发重取（原实现无此监听）；
- *  - 路径切换时旧数据留屏（keepPreviousData，原 SWR「旧数据留屏」语义）；
+ *  - 路径切换默认旧数据留屏，详情等按资源隔离的查询可关闭；
  *  - 身份变更事件（rip:identity）令全部在屏查询失效重取（原 reloadKey 语义）；
  *  - 非 ApiError 的抛出统一包成 ApiError(0, ...)（原 catch 分支同口径）。 */
 
@@ -32,6 +32,9 @@ export interface UseApiOptions<T> {
   /** 注入的取数器；不传则用默认 apiGet。传内联函数不会触发重取（重取只看
    *  queryKey，fetcher 不进依赖）。 */
   fetcher?: Fetcher<T>;
+  keepPreviousData?: boolean;
+  /** URL 未包含的隔离维度，例如工作区。 */
+  scope?: string;
   /** 轮询间隔毫秒（P5-6 Activity 面：活跃验证计划跟随后端收敛）。缺省不
    *  轮询（P5-1 既有调用面行为不变）。 */
   refetchIntervalMs?: number;
@@ -51,8 +54,9 @@ export function useApi<T>(path: string | null, options: UseApiOptions<T> = {}) {
     return () => window.removeEventListener(IDENTITY_EVENT, onIdentity);
   }, [queryClient]);
 
+  const queryKey = options.scope === undefined ? ["api", path] : ["api", path, options.scope];
   const query = useQuery<T, ApiError>({
-    queryKey: ["api", path],
+    queryKey,
     enabled: path !== null,
     // path 为 null 时 queryFn 不会执行，?? "" 仅为类型收窄。
     queryFn: async ({ signal }) => {
@@ -66,7 +70,7 @@ export function useApi<T>(path: string | null, options: UseApiOptions<T> = {}) {
           : new ApiError(0, String(requestError));
       }
     },
-    placeholderData: keepPreviousData,
+    placeholderData: options.keepPreviousData === false ? undefined : keepPreviousData,
     staleTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -83,6 +87,8 @@ export function useApi<T>(path: string | null, options: UseApiOptions<T> = {}) {
     /** 有在途请求即 loading：首取、换路径、retry、失效重取全部覆盖（原
      *  实现 loading 的四个来源一致）。 */
     loading: query.isFetching,
+    /** 写入完成后按提交时的键刷新，避免后续选择改变重取目标。 */
+    invalidate: () => queryClient.invalidateQueries({ queryKey, exact: true }),
     retry: () => {
       void query.refetch();
     },

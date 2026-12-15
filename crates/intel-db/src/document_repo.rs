@@ -8,6 +8,7 @@
 
 use crate::object_store::ObjectStore;
 use crate::{new_entity_id, IntelError, IntelResult, PgPool};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use domain::{DocumentId, DocumentRevisionId, DocumentVisibility, SourceRecordId};
 
 /// 导入输入（magic bytes 检测在调用面完成，本层只收事实值）。
@@ -327,18 +328,99 @@ pub fn list_documents(
     workspace_id: &str,
     include_deleted: bool,
 ) -> IntelResult<Vec<DocumentSummary>> {
+    Ok(query_documents(pool, workspace_id, include_deleted, None, None)?.items)
+}
+
+/// A bounded window of documents, newest first.
+#[derive(Debug, serde::Serialize)]
+pub struct DocumentPage {
+    /// Only the requested rows, without the look-ahead row.
+    pub items: Vec<DocumentSummary>,
+    /// Whether the same query has another page.
+    pub has_more: bool,
+    /// Opaque cursor scoped to this workspace and deletion filter.
+    pub next_cursor: Option<String>,
+}
+
+// Keep the native timestamp, not the second-precision display field. Storing
+// both parts of the key also permits deleting the last row between requests.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PageKey {
+    scope: String,
+    created: std::time::SystemTime,
+    id: String,
+}
+
+fn page_scope(workspace: &str, all: bool) -> String {
+    database::sha256_hex(format!("doc-page-v1:{all}:{workspace}").as_bytes())
+}
+
+/// Read 1..=100 documents by keyset. A cursor is a position, not a permission.
+pub fn list_documents_page(
+    pool: &PgPool,
+    workspace_id: &str,
+    include_deleted: bool,
+    limit: usize,
+    cursor: Option<&str>,
+) -> IntelResult<DocumentPage> {
+    if !(1..=100).contains(&limit) {
+        return Err(IntelError::Invalid("document limit must be 1..100".into()));
+    }
+    let key = cursor
+        .map(|s| {
+            let invalid = || IntelError::Invalid("invalid document cursor".into());
+            if s.len() > 2048 {
+                return Err(invalid());
+            }
+            let bytes = URL_SAFE_NO_PAD.decode(s).map_err(|_| invalid())?;
+            let key: PageKey = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            if key.scope != page_scope(workspace_id, include_deleted)
+                || key.id.is_empty()
+                || key.id.contains('\0')
+            {
+                return Err(invalid());
+            }
+            Ok(key)
+        })
+        .transpose()?;
+    query_documents(pool, workspace_id, include_deleted, Some(limit), key)
+}
+
+fn query_documents(
+    pool: &PgPool,
+    workspace_id: &str,
+    include_deleted: bool,
+    limit: Option<usize>,
+    key: Option<PageKey>,
+) -> IntelResult<DocumentPage> {
     let mut conn = pool.get()?;
-    let rows = conn.query(
+    let fetch = limit.map(|n| n as i64 + 1);
+    let mut rows = conn.query(
         "SELECT d.document_id, d.title, d.document_type, d.sha256, d.file_size, d.workspace_id,
                 d.visibility, d.lifecycle_status, d.created_at,
-                (SELECT COUNT(*) FROM source_records s WHERE s.content_hash = d.sha256) AS source_count,
+                (SELECT COUNT(*) FROM source_records s WHERE s.workspace_id = d.workspace_id AND s.content_hash = d.sha256) AS source_count,
                 (SELECT COUNT(*) FROM document_revisions r WHERE r.document_id = d.document_id) AS revision_count
          FROM documents d
          WHERE d.workspace_id = $1 AND ($2 OR d.lifecycle_status = 'ACTIVE')
-         ORDER BY d.created_at DESC",
-        &[&workspace_id, &include_deleted],
+           AND ($3::timestamptz IS NULL OR (d.created_at,d.document_id) < ($3,$4))
+         ORDER BY d.created_at DESC, d.document_id DESC LIMIT $5",
+        &[&workspace_id, &include_deleted, &key.as_ref().map(|k| k.created),
+          &key.as_ref().map(|k| k.id.as_str()), &fetch],
     )?;
-    Ok(rows
+    let next_cursor = if let Some(n) = limit.filter(|n| rows.len() > *n) {
+        rows.truncate(n);
+        let anchor = &rows[n - 1];
+        let next = PageKey {
+            scope: page_scope(workspace_id, include_deleted),
+            created: anchor.try_get(8)?,
+            id: anchor.try_get(0)?,
+        };
+        let bytes = serde_json::to_vec(&next).map_err(|e| IntelError::Invalid(e.to_string()))?;
+        Some(URL_SAFE_NO_PAD.encode(bytes))
+    } else {
+        None
+    };
+    let items = rows
         .iter()
         .map(|r| {
             let ts: std::time::SystemTime = r.get(8);
@@ -356,7 +438,12 @@ pub fn list_documents(
                 revision_count: r.get(10),
             }
         })
-        .collect())
+        .collect();
+    Ok(DocumentPage {
+        items,
+        has_more: next_cursor.is_some(),
+        next_cursor,
+    })
 }
 
 // created_at 为 TIMESTAMPTZ：postgres crate 返回 SystemTime；转 RFC3339（UTC）。
@@ -453,6 +540,51 @@ pub fn object_ref_count(pool: &PgPool, content_hash: &str) -> IntelResult<Option
         &[&content_hash],
     )?;
     Ok(row.map(|r| r.get(0)))
+}
+
+/// A plain-text or Markdown document and the exact object for one revision.
+pub struct TextRevision {
+    pub title: String,
+    pub revision_id: DocumentRevisionId,
+    pub content_hash: String,
+    pub storage_uri: String,
+    pub size_bytes: u64,
+}
+
+/// Resolve a revision in the selected workspace. With no pin, select the
+/// current revision. Deleted and non-text documents are excluded in either mode.
+pub fn text_revision(
+    pool: &PgPool,
+    workspace: &str,
+    document_id: &DocumentId,
+    revision_id: Option<&DocumentRevisionId>,
+) -> IntelResult<TextRevision> {
+    let row = pool
+        .get()?
+        .query_opt(
+            "SELECT left(d.title, 512), r.revision_id, r.content_hash, o.storage_uri, o.size_bytes
+         FROM documents d JOIN document_revisions r USING (document_id)
+         JOIN content_objects o ON o.content_hash = r.content_hash
+         WHERE d.workspace_id = $1 AND d.document_id = $2 AND d.lifecycle_status = 'ACTIVE'
+           AND d.mime_type IN ('text/plain', 'text/markdown')
+           AND (($3::text IS NULL AND r.revision_status = 'CURRENT') OR r.revision_id = $3)",
+            &[
+                &workspace,
+                &document_id.as_str(),
+                &revision_id.map(DocumentRevisionId::as_str),
+            ],
+        )?
+        .ok_or_else(|| {
+            IntelError::Invalid(format!("text document revision unavailable: {document_id}"))
+        })?;
+    Ok(TextRevision {
+        title: row.try_get(0)?,
+        revision_id: DocumentRevisionId::try_new(row.try_get::<_, String>(1)?)?,
+        content_hash: row.try_get(2)?,
+        storage_uri: row.try_get(3)?,
+        size_bytes: u64::try_from(row.try_get::<_, i64>(4)?)
+            .map_err(|_| IntelError::Invalid("invalid document size".into()))?,
+    })
 }
 
 /// 内容哈希单点实现（CLI 与测试共用 object_store 实现）。

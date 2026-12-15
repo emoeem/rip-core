@@ -29,3 +29,6 @@ url = { workspace = true }
 [[bin]]
 name = "rp-agent"
 path = "src/bin/rp-agent.rs"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -38,11 +38,12 @@ export function PersistentShellSplit({
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const firstId = `shell-${id}-primary`;
   const secondId = `shell-${id}-secondary`;
-  const [initialSize] = useState(() => readSize(storageKey, firstSize));
-  const [fallbackSize, setFallbackSize] = useState(initialSize);
-  const saveFallback = (next: number) => {
+  const [size, setSize] = useState(() => readSize(storageKey, firstSize));
+  // Keep the primary panel mounted even when the auxiliary panel is absent.
+  const split = second != null;
+  const saveSize = (next: number) => {
     const bounded = Math.max(20, Math.min(80, next));
-    setFallbackSize(bounded);
+    setSize(bounded);
     try {
       localStorage.setItem(storageKey, String(bounded));
     } catch {
@@ -51,42 +52,44 @@ export function PersistentShellSplit({
   };
   if (typeof ResizeObserver === "undefined") {
     const firstStyle =
-      orientation === "horizontal" ? { width: fallbackSize + "%" } : { height: fallbackSize + "%" };
+      orientation === "horizontal" ? { width: size + "%" } : { height: size + "%" };
     const secondStyle =
-      orientation === "horizontal"
-        ? { width: 100 - fallbackSize + "%" }
-        : { height: 100 - fallbackSize + "%" };
+      orientation === "horizontal" ? { width: 100 - size + "%" } : { height: 100 - size + "%" };
     return (
       <div
         className={`persistent-shell-split persistent-shell-fallback ${orientation} ${className ?? ""}`}
       >
-        <div className="persistent-shell-pane" style={firstStyle}>
+        <div className="persistent-shell-pane" style={split ? firstStyle : undefined}>
           {first}
         </div>
-        <button
-          type="button"
-          role="separator"
-          aria-orientation={orientation}
-          aria-label={separatorLabel}
-          aria-valuemin={20}
-          aria-valuemax={80}
-          aria-valuenow={fallbackSize}
-          tabIndex={0}
-          className="persistent-shell-separator"
-          onKeyDown={(event) => {
-            if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-              event.preventDefault();
-              saveFallback(fallbackSize - 2);
-            }
-            if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-              event.preventDefault();
-              saveFallback(fallbackSize + 2);
-            }
-          }}
-        />
-        <div className="persistent-shell-pane" style={secondStyle}>
-          {second}
-        </div>
+        {split ? (
+          <>
+            <button
+              type="button"
+              role="separator"
+              aria-orientation={orientation}
+              aria-label={separatorLabel}
+              aria-valuemin={20}
+              aria-valuemax={80}
+              aria-valuenow={size}
+              tabIndex={0}
+              className="persistent-shell-separator"
+              onKeyDown={(event) => {
+                if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  saveSize(size - 2);
+                }
+                if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                  event.preventDefault();
+                  saveSize(size + 2);
+                }
+              }}
+            />
+            <div className="persistent-shell-pane" style={secondStyle}>
+              {second}
+            </div>
+          </>
+        ) : null}
       </div>
     );
   }
@@ -95,35 +98,39 @@ export function PersistentShellSplit({
     <ResizablePanelGroup
       className={`persistent-shell-split ${className ?? ""}`}
       orientation={orientation}
-      defaultLayout={{ [firstId]: initialSize, [secondId]: 100 - initialSize }}
+      defaultLayout={split ? { [firstId]: size, [secondId]: 100 - size } : { [firstId]: 100 }}
       onLayoutChanged={(layout) => {
+        if (!split || !(secondId in layout)) return;
         const next = layout[firstId];
         if (typeof next !== "number" || !Number.isFinite(next)) return;
-        try {
-          localStorage.setItem(storageKey, String(Math.max(20, Math.min(80, next))));
-        } catch {
-          // Layout remains usable if storage is unavailable.
-        }
+        saveSize(next);
       }}
       resizeTargetMinimumSize={{ coarse: 28, fine: 10 }}
     >
       <ResizablePanel
         id={firstId}
-        defaultSize={`${initialSize}%`}
+        defaultSize={split ? `${size}%` : "100%"}
         minSize={`${firstMin}%`}
-        maxSize="80%"
+        maxSize={split ? "80%" : "100%"}
       >
         <div className="persistent-shell-pane">{first}</div>
       </ResizablePanel>
-      <ResizablePanelSeparator aria-label={separatorLabel} className="persistent-shell-separator" />
-      <ResizablePanel
-        id={secondId}
-        defaultSize={`${100 - initialSize}%`}
-        minSize={`${secondMin}%`}
-        maxSize="80%"
-      >
-        <div className="persistent-shell-pane">{second}</div>
-      </ResizablePanel>
+      {split ? (
+        <>
+          <ResizablePanelSeparator
+            aria-label={separatorLabel}
+            className="persistent-shell-separator"
+          />
+          <ResizablePanel
+            id={secondId}
+            defaultSize={`${100 - size}%`}
+            minSize={`${secondMin}%`}
+            maxSize="80%"
+          >
+            <div className="persistent-shell-pane">{second}</div>
+          </ResizablePanel>
+        </>
+      ) : null}
     </ResizablePanelGroup>
   );
 }

@@ -63,6 +63,8 @@ fn usage_text() -> &'static str {
      \x20   [--policy <json>] [--db <path>]\n\
      \x20 def-show <agent_id> [--version <v>] [--db <path>]\n\
      \x20 run-show <run_id> [--db <path>]\n\
+     \x20 spend report --workspace <id>  (existing ledger, read-only)\n\
+     \x20 spend settle --workspace <id> --id <receipt> --input-tokens <n> --output-tokens <n>\n\
      \x20 run-steps <run_id> [--db <path>] [--out <path>]  (AgentRun 步骤轨迹, P7-7)\n\
      \x20 run-folds <run_id> [--db <path>] [--out <path>]  (折叠行回查, CB-1; 013 memory)\n\
      \x20 trace <id> [--db <path>] [--out <path>]  (按任一关联 ID 汇全链, P7-5)\n\
@@ -459,6 +461,60 @@ fn resolve_python_worker(
     ))
 }
 
+fn spend_command(args: &[String]) -> i32 {
+    use agent_engine::spend::{Meter, Usage};
+    let Some((action, flags)) = args.split_first() else {
+        return usage();
+    };
+    let required: &[&str] = match action.as_str() {
+        "report" => &["--workspace"],
+        "settle" => &["--workspace", "--id", "--input-tokens", "--output-tokens"],
+        _ => return usage(),
+    };
+    let mut fields = std::collections::HashMap::new();
+    for pair in flags.chunks(2) {
+        let [name, value] = pair else { return usage() };
+        if !required.contains(&name.as_str())
+            || value.trim().is_empty()
+            || value.starts_with("--")
+            || fields.insert(name.as_str(), value.as_str()).is_some()
+        {
+            return usage();
+        }
+    }
+    if fields.len() != required.len() {
+        return usage();
+    }
+    let workspace = fields["--workspace"];
+    let result = if action == "report" {
+        Meter::existing_from_env(true).and_then(|meter| {
+            serde_json::to_value(meter.statement(workspace)?).map_err(|e| e.to_string())
+        })
+    } else {
+        let id = fields["--id"];
+        let (Ok(input), Ok(output)) = (
+            fields["--input-tokens"].parse(),
+            fields["--output-tokens"].parse(),
+        ) else {
+            return usage();
+        };
+        Meter::existing_from_env(false).and_then(|meter| {
+            let cost = meter.settle(workspace, id, Usage { input, output })?;
+            Ok(serde_json::json!({"workspace": workspace, "id": id, "charged_micros": cost}))
+        })
+    };
+    match result {
+        Ok(value) => {
+            println!("{value}");
+            0
+        }
+        Err(error) => {
+            eprintln!("spend: {error}");
+            1
+        }
+    }
+}
+
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -468,6 +524,9 @@ fn run() -> i32 {
     let Some(sub) = args.first().cloned() else {
         return usage();
     };
+    if sub == "spend" {
+        return spend_command(&args[1..]);
+    }
     let flags = parse_flags(&args[1..]);
     match sub.as_str() {
         "def-add" => {

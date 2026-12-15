@@ -40,7 +40,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 装配逻辑版本（失效触发器之一，设计稿 §7.2）。
-pub const BROKER_VERSION: &str = "0.1.0";
+pub const BROKER_VERSION: &str = "0.1.1";
 
 /// AssembledContext 结构版本（设计稿 §9.1）。
 pub const CONTEXT_SCHEMA_VERSION: &str = "1";
@@ -394,9 +394,27 @@ impl<M: ContextManifestStore> Broker<M> {
             }
         }
 
-        // 知识桶：score 降序装入，同 content_hash 只装一次，不下降级
-        // ref-only，仍不够才驱逐（设计稿 §5.3 第 3/5/6 条）。
+        // Document excerpts and source contents have different identities. Keep each
+        // version addressable even when the excerpt was already included verbatim.
+        let mut documents = DocumentBudget::default();
         for s in &knowledge_bucket {
+            if s.candidate.kind == ContextItemKind::Doc && s.candidate.layer == ContextLayer::L2 {
+                let remaining = alloc.l2_knowledge.saturating_sub(used.l2_knowledge);
+                if let Some(item) = documents.try_include(s, installed.len() as u64 + 1, remaining)
+                {
+                    used.l2_knowledge += item.est;
+                    installed.push(item);
+                } else {
+                    evicted.push(EvictionRecord {
+                        item_id: s.candidate.item_id.clone(),
+                        source: s.candidate.reference.source.clone(),
+                        kind: s.candidate.kind.as_str().to_string(),
+                        score: s.score,
+                        reason: "budget:l2_knowledge exhausted".into(),
+                    });
+                }
+                continue;
+            }
             if let Some(hash) = &s.candidate.reference.content_hash {
                 if !seen_content_hash.insert(hash.clone()) {
                     warnings.push(format!("dedup:content_hash={}", &hash[..8.min(hash.len())]));
@@ -458,17 +476,7 @@ impl<M: ContextManifestStore> Broker<M> {
         }
 
         // ---- citations[]（§9.2 第 2 条：权威引用集，与摘要分离）----
-        let citations: Vec<Citation> = installed
-            .iter()
-            .map(|item| Citation {
-                item_id: item.item_id.clone(),
-                source: item.candidate.reference.source.clone(),
-                ref_id: item.candidate.reference.ref_id.clone(),
-                version: item.candidate.reference.ref_version.clone(),
-                content_hash: item.candidate.reference.content_hash.clone(),
-                uri: item.candidate.reference.uri.clone(),
-            })
-            .collect();
+        let citations: Vec<Citation> = installed.iter().map(InstalledItem::citation).collect();
 
         // ---- selection_hash（同输入一致；不含 id/时间戳）----
         let mut fingerprint: Vec<String> = installed
@@ -553,20 +561,7 @@ impl<M: ContextManifestStore> Broker<M> {
                                         | ContextItemKind::Plugin
                                 )
                         })
-                        .map(|i| KnowledgeSummary {
-                            item_id: i.item_id.clone(),
-                            ref_id: i.candidate.reference.ref_id.clone(),
-                            source: i.candidate.reference.source.clone(),
-                            title: i.candidate.title.clone(),
-                            grade: i.candidate.quality_grade.clone(),
-                            summary: if i.included == InclusionForm::Summary {
-                                i.summary.clone()
-                            } else {
-                                String::new()
-                            },
-                            content_hash: i.candidate.reference.content_hash.clone(),
-                            reason: i.reason(),
-                        })
+                        .map(InstalledItem::knowledge_summary)
                         .collect(),
                     tool_briefs: installed
                         .iter()
@@ -693,7 +688,8 @@ impl<M: ContextManifestStore> Broker<M> {
             if let Some(ev) = &self.evidence {
                 if item.layer == ContextLayer::L2
                     && item.included == InclusionForm::Summary
-                    && item.candidate.reference.content_hash.is_some()
+                    && (item.candidate.kind == ContextItemKind::Doc
+                        || item.candidate.reference.content_hash.is_some())
                 {
                     ev.insert_citation_evidence(&resource_engine::sqlite::CitationEvidenceRow {
                         manifest_id: manifest_row.manifest_id.clone(),
@@ -764,12 +760,6 @@ impl<M: ContextManifestStore> Broker<M> {
                 reason: format!("item {item_id:?} not found in {manifest_id:?}"),
             }
         })?;
-        let alloc = self.policy.allocate()?;
-        let used_l3 = self
-            .store
-            .expanded_tokens(workspace.as_str(), manifest_id)?;
-        let remaining = alloc.l3_reserved.saturating_sub(used_l3);
-
         let source = self
             .sources
             .iter()
@@ -826,30 +816,8 @@ impl<M: ContextManifestStore> Broker<M> {
             }
             None => source.load(&reference)?,
         };
-        let cost = content.est_tokens;
-        if cost > remaining {
-            // 设计稿 §5.3 第 4 条：拒绝时返回剩余额度与替代建议（读摘要）。
-            return Err(ContextBrokerError::InvalidInput {
-                field: "l3_reserved".to_string(),
-                reason: format!(
-                    "expand needs {cost} tokens, only {remaining} remaining in l3_reserved; fallback: read summary of item {item_id:?}"
-                ),
-            });
-        }
-        let granted = cost;
-        let remaining_after = remaining - granted;
-        self.store.append_ref_event(
-            workspace.as_str(),
-            manifest_id,
-            item_id,
-            RefEvent::Expanded,
-            &serde_json::json!({
-                "granted_tokens": granted,
-                "remaining_after": remaining_after,
-                "policy_version": row.policy_version,
-            })
-            .to_string(),
-        )?;
+        let granted = content.est_tokens;
+        let remaining_after = self.store.charge_expansion(&row, item_id, granted)?;
         // SK-1 Evidence 固化：L3 展开的正文片段（头部 4KiB 截断保存，整段
         // content_sha256 为全量哈希），压缩/重试后凭哈希复核。
         if let Some(ev) = &self.evidence {
@@ -969,6 +937,31 @@ struct InstalledItem {
 }
 
 impl InstalledItem {
+    fn citation(&self) -> Citation {
+        let reference = &self.candidate.reference;
+        Citation {
+            item_id: self.item_id.clone(),
+            source: reference.source.clone(),
+            ref_id: reference.ref_id.clone(),
+            version: reference.ref_version.clone(),
+            content_hash: reference.content_hash.clone(),
+            uri: reference.uri.clone(),
+        }
+    }
+
+    fn knowledge_summary(&self) -> KnowledgeSummary {
+        KnowledgeSummary {
+            item_id: self.item_id.clone(),
+            ref_id: self.candidate.reference.ref_id.clone(),
+            source: self.candidate.reference.source.clone(),
+            title: self.candidate.title.clone(),
+            grade: self.candidate.quality_grade.clone(),
+            summary: self.summary.clone(),
+            content_hash: self.candidate.reference.content_hash.clone(),
+            reason: self.reason(),
+        }
+    }
+
     fn summary(scored: &ScoredCandidate, est: u64) -> Self {
         Self::build(
             scored,
@@ -982,9 +975,7 @@ impl InstalledItem {
         Self::build(scored, InclusionForm::RefOnly, String::new(), est)
     }
 
-    /// 构造（selection_seq 置 0 占位：CB-1 D4 起 zero-signal 退化 reason 的
-    /// 序号源 = 本装配内 installed 选择序，在 L3 段收尾后统一回填——构造期
-    /// 无法得知最终位次，占位值不外泄，reason() 调用点全部在回填之后）。
+    /// 序号按最终装入顺序回填。普通文档试算时先使用即将占据的位置。
     fn build(scored: &ScoredCandidate, included: InclusionForm, summary: String, est: u64) -> Self {
         Self {
             item_id: scored.candidate.item_id.clone(),
@@ -1011,6 +1002,59 @@ impl InstalledItem {
             )
         } else {
             self.signals.join("; ")
+        }
+    }
+}
+
+/// Charge the JSON projection of the accepted documents, including both arrays.
+/// Charging the delta avoids rounding each row or counting the envelope twice.
+#[derive(Default)]
+struct DocumentBudget<'a> {
+    excerpts: std::collections::HashSet<&'a str>,
+    summaries: Vec<KnowledgeSummary>,
+    citations: Vec<Citation>,
+    tokens: u64,
+}
+
+impl<'a> DocumentBudget<'a> {
+    fn try_include(
+        &mut self,
+        scored: &'a ScoredCandidate,
+        seq: u64,
+        remaining: u64,
+    ) -> Option<InstalledItem> {
+        let text = scored.candidate.summary.as_str();
+        let unique = !text.is_empty() && !self.excerpts.contains(text);
+        let mut item = if unique {
+            InstalledItem::summary(scored, 0)
+        } else {
+            InstalledItem::ref_only(scored, 0)
+        };
+        item.selection_seq = seq;
+        self.citations.push(item.citation());
+        loop {
+            self.summaries.push(item.knowledge_summary());
+            let wire = serde_json::json!({
+                "knowledge_summaries": self.summaries,
+                "citations": self.citations,
+            });
+            let total = est_tokens(&wire.to_string());
+            let delta = total.saturating_sub(self.tokens);
+            if delta <= remaining {
+                if item.included == InclusionForm::Summary {
+                    self.excerpts.insert(text);
+                }
+                self.tokens += delta;
+                item.est = delta;
+                return Some(item);
+            }
+            self.summaries.pop();
+            if item.included == InclusionForm::RefOnly {
+                self.citations.pop();
+                return None;
+            }
+            item.included = InclusionForm::RefOnly;
+            item.summary.clear();
         }
     }
 }

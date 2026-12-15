@@ -16,6 +16,8 @@ serde_json = { workspace = true }
 # 实现不手写归档解析器；无压缩 .tar 口径与 P6-4 fixture 同款（免引 flate2），
 # 完整性由 manifest 逐成员 sha256 承担，压缩面（zstd）待 P10-5 收口批次按需评估。
 tar = "0.4"
+# 演练、备份和恢复只持有自己创建的随机暂存目录；默认 getrandom 已在离线依赖树内。
+tempfile = "3.27.0"
 # 逐成员 sha256 校验（manifest 完整性）：sha2 已在 vendor（0.10.9），hex 编码
 # 复用已 vendor 的 data-encoding（HEXLOWER），不手写哈希与编码轮子。
 sha2 = "0.10"

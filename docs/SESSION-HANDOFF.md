@@ -1,6 +1,20 @@
 # SESSION HANDOFF：跨会话交接文档（RIP 主线）
 
-更新：2026-12-02　用途：新会话接续执行的唯一状态源。配合自动加载的记忆索引（MEMORY.md）使用。
+更新：2026-12-15　用途：新会话接续执行的唯一状态源。
+
+## 2026-12-15 构建与文档交接
+
+本轮核对基线为本地 `e54b4072`。接手时用 `git status -sb` 和 `git rev-parse HEAD` 确认当前工作树，推送情况与 CI 结果另查远端对应提交。
+
+- Rust 默认原生执行。在仓库根目录先运行 `cargo metadata --offline --locked --format-version 1 > /dev/null`。本地 `python3 scripts/verify_gates.py` 在涉及 Cargo 的门禁前也会预检。
+- [根目录快速上手](../README.md)和 [Web 工作台](../web/README.md)记录构建、测试与视觉基线。用 `python3 scripts/tests/test_readme_consistency.py` 核对文档。
+
+## 2026-12-15 文档分页与模型费用
+
+- [文档分页与模型费用指南](guides/DOCUMENT-BUDGET.md)记录 `V0026` 部署顺序、选中文档装配、模型费用预留与补账，以及 10 万条合成数据的分页基准。
+- 本批代码在工作树待提交，使用隔离 PostgreSQL、临时 SQLite 和模拟供应商完成验证。提交内核源码后，按仓库现有流程重算 A3 源码快照并复查。F4 的 `rtis-search -> retrieval-fusion` 缺少同层契约登记，在本批基线 `e54b4072` 上已可复现。
+
+**以下为历史记录。旧的当前状态、待办、推送与 CI 结论均按当时快照保留，作为本轮接续依据已过期。**
 
 ## 2026-12-11 真 CI 首轮结果与 R3/D4/C1/D1 收口
 

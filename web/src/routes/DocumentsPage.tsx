@@ -1,12 +1,12 @@
 import { translateUi } from "../i18n";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { useApi } from "../lib/hooks";
 import { EmptyPanel, ErrorPanel, PageHeader, SkeletonPanel } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 import {
-  apiSend,
-  fetchDocumentDetail,
-  ApiError,
+  documentsPath,
+  importDocument,
   type DocumentDetail,
   type DocumentList,
   type DocumentSummary,
@@ -102,39 +102,29 @@ function RevisionsPanel({ detail }: { detail: DocumentDetail }) {
 
 export function DocumentsPage() {
   const [workspace, setWorkspace] = useState("default");
-  const listState = useApi<DocumentList>(
-    `/api/documents?workspace=${encodeURIComponent(workspace)}`,
-  );
-  const { retry: refetchList } = listState;
+  const [cursors, setCursors] = useState<string[]>([]);
+  const listPath = workspace.trim() ? documentsPath(workspace, cursors.at(-1)) : null;
+  const listState = useApi<DocumentList>(listPath, {
+    keepPreviousData: false,
+  });
 
   // 上传表单状态
   const [title, setTitle] = useState("");
   const [visibility, setVisibility] = useState("private");
   const [sourceUrl, setSourceUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadResult, setUploadResult] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   // 版本历史面板
   const [openDoc, setOpenDoc] = useState<string | null>(null);
-  const [detail, setDetail] = useState<DocumentDetail | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const detail = useApi<DocumentDetail>(
+    openDoc ? `/api/documents/${encodeURIComponent(openDoc)}` : null,
+    { scope: workspace, keepPreviousData: false },
+  );
 
-  async function refresh() {
-    await refetchList();
-  }
-
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    setUploadError(null);
-    setUploadResult(null);
-    if (!file) {
-      setUploadError(translateUi("请选择文件"));
-      return;
-    }
-    setUploading(true);
-    try {
+  const upload = useMutation({
+    mutationFn: async () => {
+      if (!file) throw new Error(translateUi("请选择文件"));
       const buffer = await file.arrayBuffer();
       // 分块编码避免大文件 call stack 爆栈（String.fromCharCode 摊平限制）。
       const bytes = new Uint8Array(buffer);
@@ -144,11 +134,7 @@ export function DocumentsPage() {
         binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
       }
       const contentBase64 = btoa(binary);
-      const outcome = await apiSend<{
-        document_id: string;
-        content_object_created: boolean;
-        content_hash: string;
-      }>("POST", "/api/documents/import", {
+      const outcome = await importDocument({
         title,
         filename: file.name,
         content_base64: contentBase64,
@@ -157,33 +143,38 @@ export function DocumentsPage() {
         source_type: "upload",
         source_url: sourceUrl,
       });
-      setUploadResult(
-        `${outcome.document_id} 已入库（对象${outcome.content_object_created ? "新建" : "复用，内容不重复存储"}；sha256 ${outcome.content_hash.slice(0, 16)}…）`,
-      );
-      setTitle("");
-      setSourceUrl("");
-      setFile(null);
-      await refresh();
-    } catch (error) {
-      setUploadError(error instanceof ApiError ? error.message : String(error));
-    } finally {
-      setUploading(false);
-    }
+      // 后续页回到首页时 useApi 会按新路径取数，无需重取即将离开的页。
+      if (cursors.length === 0) await listState.invalidate();
+      return `${outcome.document_id} 已入库（对象${outcome.content_object_created ? "新建" : "复用，内容不重复存储"}；sha256 ${outcome.content_hash.slice(0, 16)}…）`;
+    },
+  });
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (upload.isPending || !workspace.trim()) return;
+    upload.mutate(undefined, {
+      onSuccess: () => {
+        changePage([]);
+        setTitle("");
+        setSourceUrl("");
+        setFile(null);
+        if (fileInput.current) fileInput.current.value = "";
+      },
+    });
   }
 
-  async function openRevisions(id: string) {
-    setOpenDoc(id);
-    setDetail(null);
-    setDetailError(null);
-    try {
-      setDetail(await fetchDocumentDetail(id));
-    } catch (error) {
-      setDetailError(error instanceof ApiError ? error.message : String(error));
-    }
+  function openRevisions(id: string) {
+    if (id === openDoc) detail.retry();
+    else setOpenDoc(id);
+  }
+
+  function changePage(nextCursors: string[]) {
+    setOpenDoc(null);
+    setCursors(nextCursors);
   }
 
   const { data, error, loading } = listState;
   const items: DocumentSummary[] = data?.items ?? [];
+  const nextCursor = data?.has_more ? data.next_cursor : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -196,6 +187,8 @@ export function DocumentsPage() {
             <span className="label-text">{translateUi("文件")}</span>
             <input
               type="file"
+              ref={fileInput}
+              disabled={upload.isPending}
               className="file-input file-input-bordered file-input-sm w-full"
               data-testid="doc-file"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
@@ -206,6 +199,7 @@ export function DocumentsPage() {
             <input
               className="input input-bordered input-sm"
               data-testid="doc-title"
+              disabled={upload.isPending}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={translateUi("文档标题")}
@@ -230,7 +224,11 @@ export function DocumentsPage() {
               className="input input-bordered input-sm"
               data-testid="doc-workspace"
               value={workspace}
-              onChange={(e) => setWorkspace(e.target.value)}
+              onChange={(e) => {
+                changePage([]);
+                upload.reset();
+                setWorkspace(e.target.value);
+              }}
               placeholder="default"
             />
           </label>
@@ -239,6 +237,7 @@ export function DocumentsPage() {
             <input
               className="input input-bordered input-sm"
               data-testid="doc-source-url"
+              disabled={upload.isPending}
               value={sourceUrl}
               onChange={(e) => setSourceUrl(e.target.value)}
               placeholder="https://…"
@@ -249,25 +248,48 @@ export function DocumentsPage() {
               type="submit"
               className="btn btn-primary btn-sm"
               data-testid="doc-upload-submit"
-              disabled={uploading}
+              disabled={upload.isPending || !workspace.trim()}
             >
-              {uploading ? translateUi("导入中…") : translateUi("导入")}
+              {upload.isPending ? translateUi("导入中…") : translateUi("导入")}
             </button>
           </div>
         </div>
-        {uploadResult && (
+        {upload.data && (
           <p className="mt-2 text-xs text-success" data-testid="doc-upload-result">
-            {uploadResult}
+            {upload.data}
           </p>
         )}
-        {uploadError && (
+        {upload.error && (
           <p className="mt-2 text-xs text-error" data-testid="doc-upload-error">
-            {uploadError}
+            {upload.error.message}
           </p>
         )}
       </form>
 
-      {error && <ErrorPanel error={error} onRetry={refresh} />}
+      {(cursors.length > 0 || nextCursor) && (
+        <nav className="flex items-center justify-end gap-3" aria-label={translateUi("分页")}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={upload.isPending || cursors.length === 0}
+            onClick={() => changePage(cursors.slice(0, -1))}
+          >
+            {translateUi("上一页")}
+          </button>
+          <span aria-current="page" aria-live="polite" className="text-sm tabular-nums">
+            {cursors.length + 1}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={upload.isPending || loading || !!error || !nextCursor}
+            onClick={() => nextCursor && changePage([...cursors, nextCursor])}
+          >
+            {translateUi("下一页")}
+          </button>
+        </nav>
+      )}
+      {error && <ErrorPanel error={error} onRetry={listState.retry} />}
       {loading && <SkeletonPanel lines={4} />}
       {!loading && !error && items.length === 0 && (
         <EmptyPanel text={translateUi("暂无文档（上传后经 rp-doc 落 PostgreSQL 情报核）")} />
@@ -299,10 +321,10 @@ export function DocumentsPage() {
         </section>
       )}
 
-      {openDoc && detailError && (
-        <ErrorPanel error={new ApiError(0, detailError)} onRetry={() => openRevisions(openDoc)} />
+      {openDoc && detail.error && <ErrorPanel error={detail.error} onRetry={detail.retry} />}
+      {openDoc && !detail.error && detail.data?.document_id === openDoc && (
+        <RevisionsPanel detail={detail.data} />
       )}
-      {openDoc && detail && <RevisionsPanel detail={detail} />}
     </div>
   );
 }

@@ -2,6 +2,7 @@
 //! the only execution path and re-validates capability/workspace/approval rules.
 
 use crate::agent_loop::{Decision, KeywordSearchPlanner, PlanContext, PlanStep, Planner};
+use crate::spend::{Meter, Scope, Usage};
 use async_openai::{
     config::OpenAIConfig,
     types::chat::{
@@ -45,6 +46,25 @@ pub trait ChatProvider: Send + Sync {
         user: &str,
         max_output_tokens: u32,
     ) -> Result<ProviderReply, String>;
+
+    /// Report both token counts even if the provider later rejects the reply.
+    /// Adapters that validate responses internally should record usage first.
+    fn complete_with_usage(
+        &self,
+        model: &str,
+        system: &str,
+        user: &str,
+        max_output_tokens: u32,
+        usage: &mut Option<Usage>,
+    ) -> Result<ProviderReply, String> {
+        *usage = None;
+        let reply = self.complete(model, system, user, max_output_tokens)?;
+        *usage = reply
+            .prompt_tokens
+            .zip(reply.completion_tokens)
+            .map(|(input, output)| Usage { input, output });
+        Ok(reply)
+    }
 }
 
 /// OpenAI-compatible API adapter (DeepSeek, Moonshot/Kimi, OpenAI, Ollama-compatible endpoints).
@@ -70,6 +90,18 @@ impl ChatProvider for OpenAiCompatibleProvider {
         user: &str,
         max_output_tokens: u32,
     ) -> Result<ProviderReply, String> {
+        self.complete_with_usage(model, system, user, max_output_tokens, &mut None)
+    }
+
+    fn complete_with_usage(
+        &self,
+        model: &str,
+        system: &str,
+        user: &str,
+        max_output_tokens: u32,
+        usage: &mut Option<Usage>,
+    ) -> Result<ProviderReply, String> {
+        *usage = None;
         let model = model.to_string();
         let system = system.to_string();
         let user = user.to_string();
@@ -78,7 +110,7 @@ impl ChatProvider for OpenAiCompatibleProvider {
         // Planner is synchronous by contract. Run the async Provider client on a
         // dedicated thread so this bridge also works when the caller already owns
         // a Tokio runtime (nested Runtime::block_on on that thread would panic).
-        std::thread::spawn(move || {
+        let response = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -109,7 +141,7 @@ impl ChatProvider for OpenAiCompatibleProvider {
                     .build()
                     .map_err(|e| format!("build chat request: {e}"))?;
                 #[allow(deprecated)]
-                let response = tokio::time::timeout(request_timeout, client.chat().create(request))
+                tokio::time::timeout(request_timeout, client.chat().create(request))
                     .await
                     .map_err(|_| {
                         format!(
@@ -117,30 +149,31 @@ impl ChatProvider for OpenAiCompatibleProvider {
                             request_timeout.as_secs()
                         )
                     })?
-                    .map_err(|e| format!("provider request: {e}"))?;
-                let choice = response
-                    .choices
-                    .first()
-                    .ok_or_else(|| "provider returned no completion choices".to_string())?;
-                if choice.finish_reason == Some(FinishReason::Length) {
-                    return Err(
-                        "provider truncated planner JSON at the output token limit".to_string()
-                    );
-                }
-                let text = choice
-                    .message
-                    .content
-                    .clone()
-                    .ok_or_else(|| "provider returned no text content".to_string())?;
-                Ok(ProviderReply {
-                    text,
-                    prompt_tokens: response.usage.as_ref().map(|u| u.prompt_tokens as u64),
-                    completion_tokens: response.usage.as_ref().map(|u| u.completion_tokens as u64),
-                })
+                    .map_err(|e| format!("provider request: {e}"))
             })
         })
         .join()
-        .map_err(|_| "provider worker thread panicked".to_string())?
+        .map_err(|_| "provider worker thread panicked".to_string())??;
+        *usage = response.usage.map(|u| Usage {
+            input: u64::from(u.prompt_tokens),
+            output: u64::from(u.completion_tokens),
+        });
+        let choice = response
+            .choices
+            .into_iter()
+            .next()
+            .ok_or_else(|| "provider returned no completion choices".to_string())?;
+        if choice.finish_reason == Some(FinishReason::Length) {
+            return Err("provider truncated planner JSON at the output token limit".into());
+        }
+        Ok(ProviderReply {
+            text: choice
+                .message
+                .content
+                .ok_or_else(|| "provider returned no text content".to_string())?,
+            prompt_tokens: usage.map(|u| u.input),
+            completion_tokens: usage.map(|u| u.output),
+        })
     }
 }
 
@@ -188,6 +221,7 @@ pub struct LlmPlanner {
     /// Scoped to this model/provider instance; never persisted or shared across models.
     usage_calibration: Mutex<f64>,
     provider: Box<dyn ChatProvider>,
+    meter: Option<Meter>,
 }
 
 impl LlmPlanner {
@@ -242,6 +276,7 @@ impl LlmPlanner {
             tokenizer,
             tokenizer_source,
             usage_calibration: Mutex::new(1.0),
+            meter: Meter::from_env()?,
             provider: Box::new(OpenAiCompatibleProvider::new(
                 config,
                 Duration::from_secs(request_timeout_secs),
@@ -265,8 +300,15 @@ impl LlmPlanner {
             tokenizer,
             tokenizer_source,
             usage_calibration: Mutex::new(1.0),
+            meter: None,
             provider,
         }
+    }
+
+    /// Attach a persistent spending policy to an explicitly constructed planner.
+    pub fn with_meter(mut self, meter: Meter) -> Self {
+        self.meter = Some(meter);
+        self
     }
 
     fn decide(&self, ctx: &PlanContext<'_>) -> Result<Decision, String> {
@@ -291,24 +333,68 @@ impl LlmPlanner {
             ));
         }
 
-        let reply = self
-            .provider
-            .complete(&self.model, &system, &user, self.max_output_tokens)?;
-        if let Some(provider_tokens) = reply.prompt_tokens {
-            self.calibrate_prompt_estimate(token_estimate.tokens, provider_tokens);
+        let scope = Scope {
+            workspace: ctx.workspace_id,
+            task: &ctx.context.task_id,
+            run: ctx.run_id,
+        };
+        let reservation = self
+            .meter
+            .as_ref()
+            .map(|meter| {
+                meter
+                    .reserve(
+                        scope,
+                        &self.model,
+                        Usage {
+                            input: token_estimate.tokens,
+                            output: u64::from(self.max_output_tokens),
+                        },
+                    )
+                    .map(|id| (meter, id))
+            })
+            .transpose()?;
+        let mut usage = None;
+        let reply = self.provider.complete_with_usage(
+            &self.model,
+            &system,
+            &user,
+            self.max_output_tokens,
+            &mut usage,
+        );
+        // Defer propagating provider or format errors until known usage is settled.
+        // On timeout or missing counts the durable reservation remains outstanding.
+        if let Some(tokens) = usage
+            .map(|u| u.input)
+            .or_else(|| reply.as_ref().ok()?.prompt_tokens)
+        {
+            self.calibrate_prompt_estimate(token_estimate.base_tokens, tokens);
         }
+        let charge = match (&reservation, usage) {
+            (Some((meter, id)), Some(actual)) => {
+                Some(meter.settle(scope.workspace, id, actual).map_err(|e| {
+                    format!(
+                        "settling {id} failed (input={}, output={}): {e}",
+                        actual.input, actual.output
+                    )
+                })?)
+            }
+            _ => None,
+        };
         eprintln!(
             "{}",
             json!({
                 "event": "rip_llm_usage",
                 "model": self.model,
-                "provider_prompt_tokens": reply.prompt_tokens,
-                "provider_completion_tokens": reply.completion_tokens,
+                "reservation": reservation.as_ref().map(|(_, id)| id),
+                "charged_micros": charge,
+                "provider_prompt_tokens": usage.map(|u| u.input).or_else(|| reply.as_ref().ok()?.prompt_tokens),
+                "provider_completion_tokens": usage.map(|u| u.output).or_else(|| reply.as_ref().ok()?.completion_tokens),
                 "preflight_prompt_tokens": token_estimate.tokens,
                 "preflight_mode": token_estimate.mode
             })
         );
-        parse_plan(&reply.text, &allowed, ctx.explicit_input)
+        parse_plan(&reply?.text, &allowed, ctx.explicit_input)
     }
 
     fn count_prompt(&self, system: &str, user: &str) -> TokenEstimate {
@@ -336,18 +422,19 @@ impl LlmPlanner {
         };
         let calibration = self.usage_calibration.lock().map(|v| *v).unwrap_or(1.0);
         TokenEstimate {
+            base_tokens: base,
             tokens: ((base as f64) * calibration).ceil() as u64,
             mode,
         }
     }
 
-    fn calibrate_prompt_estimate(&self, estimated: u64, provider_reported: u64) {
-        if estimated == 0 || provider_reported == 0 {
+    fn calibrate_prompt_estimate(&self, base_tokens: u64, provider_reported: u64) {
+        if base_tokens == 0 || provider_reported == 0 {
             return;
         }
         // Only move upward: under-counting can exceed a provider context window;
-        // temporary over-counting merely makes preflight more conservative.
-        let observed = (provider_reported as f64 / estimated as f64) * 1.05;
+        // compare actual usage to the unscaled estimate on every response.
+        let observed = (provider_reported as f64 / base_tokens as f64) * 1.05;
         if let Ok(mut calibration) = self.usage_calibration.lock() {
             if observed.is_finite() && observed > *calibration {
                 *calibration = observed;
@@ -367,6 +454,7 @@ impl Planner for LlmPlanner {
 
 #[derive(Debug, Clone, Copy)]
 struct TokenEstimate {
+    base_tokens: u64,
     tokens: u64,
     mode: &'static str,
 }
@@ -686,6 +774,7 @@ mod tests {
         history: &'a [crate::agent_loop::StepRecord],
     ) -> PlanContext<'a> {
         PlanContext {
+            workspace_id: "library-workspace",
             goal: "Research CVE-2021-44228 and collect authoritative evidence",
             run_id: "run-llm-planner-test",
             context,
@@ -880,18 +969,156 @@ mod tests {
                 calls: std::sync::Arc::new(Mutex::new(0)),
             }),
         );
-        let before = planner.count_prompt("system", "context").tokens;
-        planner.calibrate_prompt_estimate(before, before * 2);
-        let calibrated = planner.count_prompt("system", "context").tokens;
-        assert!(calibrated >= before * 2);
-        planner.calibrate_prompt_estimate(calibrated, before);
-        assert_eq!(planner.count_prompt("system", "context").tokens, calibrated);
+        let before = planner.count_prompt("system", "context");
+        planner.calibrate_prompt_estimate(before.base_tokens, before.tokens * 2);
+        let calibrated = planner.count_prompt("system", "context");
+        assert!(calibrated.tokens >= before.tokens * 2);
+        let later_usage = calibrated.tokens + 10;
+        planner.calibrate_prompt_estimate(calibrated.base_tokens, later_usage);
+        let recalibrated = planner.count_prompt("system", "context");
+        assert!(
+            recalibrated.tokens >= later_usage,
+            "successive undercounts must raise the estimate"
+        );
+        planner.calibrate_prompt_estimate(recalibrated.base_tokens, before.tokens);
+        assert_eq!(
+            planner.count_prompt("system", "context").tokens,
+            recalibrated.tokens
+        );
     }
 
     #[test]
     fn conservative_estimate_handles_cjk_and_ascii() {
         assert!(conservative_estimate("中文研究") > conservative_estimate("test"));
         assert!(conservative_estimate("CVE-2021-44228") > 0);
+    }
+
+    fn sample_meter(path: &std::path::Path, limit: u64) -> crate::spend::Meter {
+        crate::spend::Meter::open(
+            path,
+            crate::spend::Budget {
+                project: "library".into(),
+                model: "test-model".into(),
+                price_version: "v1".into(),
+                task_micros: limit,
+                day_micros: limit,
+                month_micros: limit,
+                input_micros_per_million: 2_000_000,
+                output_micros_per_million: 8_000_000,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn billing_denies_before_dispatch_and_settles_before_parsing() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("book.sqlite");
+        let calls = std::sync::Arc::new(Mutex::new(0));
+        let mut context = assembled_context();
+        context.layers.l2.tool_briefs[0].tool_id = "library.catalog".into();
+        context.layers.l2.tool_briefs[0].summary = "Library notes".into();
+        let caps = [CapabilityRef::try_new("library.catalog", None).unwrap()];
+        let mut ctx = planner_context(&context, &caps, &[]);
+        ctx.goal = "Summarize the reading list";
+        for limit in [1, 50_000] {
+            let planner = LlmPlanner::with_provider(
+                "test-model",
+                12_000,
+                64,
+                None,
+                Box::new(FakeProvider {
+                    reply: "invalid json".into(),
+                    calls: calls.clone(),
+                }),
+            )
+            .with_meter(sample_meter(&path, limit));
+            let Decision::Abort { reason } = planner.plan(&ctx) else {
+                panic!("expected abort")
+            };
+            let report = sample_meter(&path, limit).report(ctx.workspace_id).unwrap();
+            assert_eq!(report.reserved_micros, 0);
+            if limit == 1 {
+                assert!(reason.contains("budget exceeded"), "{reason}");
+                assert_eq!(*calls.lock().unwrap(), 0);
+                assert_eq!(report.settled_micros, 0);
+            } else {
+                assert_eq!(*calls.lock().unwrap(), 1);
+                assert_eq!(report.settled_micros, 148);
+            }
+        }
+    }
+
+    #[test]
+    fn billing_records_truncated_usage_and_retains_uncertain_requests() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("book.sqlite");
+        let meter = sample_meter(&path, 100_000);
+        let mut context = assembled_context();
+        context.layers.l2.tool_briefs[0].tool_id = "library.catalog".into();
+        context.layers.l2.tool_briefs[0].summary = "Library notes".into();
+        let caps = [CapabilityRef::try_new("library.catalog", None).unwrap()];
+        let mut ctx = planner_context(&context, &caps, &[]);
+        ctx.goal = "Summarize the reading list";
+        for kind in ["length", "missing_usage", "timeout"] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = read_http_request(&stream);
+                if kind == "timeout" {
+                    std::thread::sleep(Duration::from_millis(250));
+                    return;
+                }
+                let mut body = json!({"id":"local", "object":"chat.completion", "created":123,
+                    "model":"test-model", "choices":[{"index":0, "message":{"role":"assistant",
+                    "content":r#"{"decision":"finish","reason":"done","steps":[]}"#},
+                    "finish_reason":if kind == "length" {"length"} else {"stop"}}]});
+                if kind == "length" {
+                    body["usage"] =
+                        json!({"prompt_tokens":100,"completion_tokens":10,"total_tokens":110});
+                }
+                let body = body.to_string();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            });
+            let timeout = if kind == "timeout" {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_secs(3)
+            };
+            let planner = LlmPlanner::with_provider(
+                "test-model",
+                12_000,
+                64,
+                None,
+                Box::new(OpenAiCompatibleProvider::new(
+                    mock_openai_config(addr),
+                    timeout,
+                )),
+            )
+            .with_meter(sample_meter(&path, 100_000));
+            let decision = planner.plan(&ctx);
+            server.join().unwrap();
+            match (kind, decision) {
+                ("length", Decision::Abort { reason }) => {
+                    assert!(reason.contains("truncated"), "{reason}")
+                }
+                ("timeout", Decision::Abort { reason }) => {
+                    assert!(reason.contains("timed out"), "{reason}")
+                }
+                ("missing_usage", Decision::Finish { .. }) => (),
+                _ => panic!("unexpected planner result for {kind}"),
+            }
+            assert_eq!(meter.report(ctx.workspace_id).unwrap().settled_micros, 280);
+        }
+        let pending = meter.pending(ctx.workspace_id).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert_ne!(pending[0].id, pending[1].id);
+        assert!(pending.iter().all(|p| p.run == ctx.run_id
+            && p.task == ctx.context.task_id
+            && p.reserved_micros > 64 * 8));
     }
 
     #[test]

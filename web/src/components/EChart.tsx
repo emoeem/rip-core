@@ -57,6 +57,15 @@ export function EChart({ option, style, className, notMerge, opts, onEvents }: E
     if (!container) return undefined;
     let disposed = false;
     let observer: ResizeObserver | null = null;
+    const resize = () => chartRef.current?.resize();
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      observer?.disconnect();
+      window.removeEventListener("resize", resize);
+      chartRef.current?.dispose();
+      chartRef.current = null;
+    };
     // dev 可观测点：init 链状态落 dataset，浏览器手核时可直接读。
     if (import.meta.env.DEV) container.dataset.echartStage = "effect-start";
 
@@ -85,10 +94,15 @@ export function EChart({ option, style, className, notMerge, opts, onEvents }: E
           ? { ...(base as Record<string, unknown>), animation: false }
           : base;
       chart.setOption(merged as Parameters<typeof chart.setOption>[0], notMerge ?? false);
+      if (typeof ResizeObserver === "function") {
+        observer = new ResizeObserver(resize);
+        observer.observe(container);
+      } else {
+        window.addEventListener("resize", resize);
+      }
       if (import.meta.env.DEV) container.dataset.echartStage = "ready";
-      observer = new ResizeObserver(() => chart.resize());
-      observer.observe(container);
     })().catch((error: unknown) => {
+      dispose();
       console.error("[EChart] init failed:", error);
       if (import.meta.env.DEV && container.isConnected) {
         container.dataset.echartStage = "failed";
@@ -96,12 +110,7 @@ export function EChart({ option, style, className, notMerge, opts, onEvents }: E
       }
     });
 
-    return () => {
-      disposed = true;
-      observer?.disconnect();
-      chartRef.current?.dispose();
-      chartRef.current = null;
-    };
+    return dispose;
     // init 一次；opts.renderer 变化属重建语义，交由调用方用 key 重挂。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

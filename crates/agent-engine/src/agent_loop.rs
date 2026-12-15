@@ -81,6 +81,8 @@ impl Default for LoopConfig {
 
 /// 计划上下文（每轮由已装配上下文 + 历史构成，Planner 只读）。
 pub struct PlanContext<'a> {
+    /// Workspace that owns this run, taken from the loop configuration.
+    pub workspace_id: &'a str,
     /// 原始目标文本。
     pub goal: &'a str,
     /// 当前 run id（P7-4：控制回路视图，规划器可据此经控制面发起协作式
@@ -991,6 +993,7 @@ impl AgentLoop {
                     None => &steps,
                 };
             let ctx = PlanContext {
+                workspace_id: &self.config.workspace_id,
                 goal: &p.goal,
                 run_id: p.run_id_str,
                 context: &context,

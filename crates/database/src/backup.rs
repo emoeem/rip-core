@@ -11,10 +11,8 @@
 //!    [`MANIFEST_MEMBER`]（JSON：逐成员 sha256 + 尺寸 + user_version）。
 //!    压缩面（zstd 等）本批不引入：归档完整性由 sha256 承担，体积优化留
 //!    P10-5 收口批次按需增量 vendor。
-//! 3. 恢复：解包到目标同目录暂存目录，逐成员校验 sha256 与尺寸，再对库
-//!    快照跑 `PRAGMA integrity_check` 与 user_version 对账，全部通过后才
-//!    原子 rename 替换目标库（并清掉旧 `-wal`/`-shm`/`-journal` 侧车）。
-//!    恢复是离线操作契约：目标库不应有活跃写入方。
+//! 3. 恢复：解包并校验哈希、尺寸及主库完整性；在各目标目录暂存替换文件
+//!    和回滚副本，再逐步提交。恢复须离线执行；多文件提交不是崩溃原子的。
 
 use crate::error::{DbError, DbResult};
 use data_encoding::HEXLOWER;
@@ -103,58 +101,9 @@ pub struct RestoreReport {
     pub extras_restored: usize,
 }
 
-/// 一次性暂存目录守卫：Drop 时递归删除；`defuse` 后保留（恢复成功路径）。
-struct TempDirGuard {
-    path: PathBuf,
-    armed: bool,
-}
-
-impl TempDirGuard {
-    fn new(path: PathBuf) -> DbResult<Self> {
-        std::fs::create_dir_all(&path)?;
-        Ok(Self { path, armed: true })
-    }
-
-    fn defuse(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
-/// 单文件守卫：Drop 时删除临时文件；`defuse` 后保留。
-struct TempFileGuard {
-    path: PathBuf,
-    armed: bool,
-}
-
-impl TempFileGuard {
-    fn new(path: PathBuf) -> Self {
-        Self { path, armed: true }
-    }
-
-    fn defuse(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
-}
-
 /// 解包校验后的暂存态（库快照 + extras 均已通过哈希与完整性校验）。
 struct StagedArchive {
-    guard: TempDirGuard,
+    _guard: tempfile::TempDir,
     manifest: BackupManifest,
     db_staged: PathBuf,
     extras: Vec<(ExtraEntry, PathBuf)>,
@@ -177,6 +126,41 @@ fn sha256_file(path: &Path) -> DbResult<(String, u64)> {
     Ok((HEXLOWER.encode(&hasher.finalize()), bytes))
 }
 
+fn parent_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+// SQLite 文件名不要求扩展名；短文件及只有 .db 后缀的普通附件也应原样归档。
+fn is_sqlite(path: &Path) -> DbResult<bool> {
+    let mut header = [0; 16];
+    match std::fs::File::open(path)?.read_exact(&mut header) {
+        Ok(()) => Ok(&header == b"SQLite format 3\0"),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// 每个库各自包含已提交的 WAL 页。跨库同一时点由调用方停写保证。
+fn snapshot_db(source: &Path, snapshot: &Path) -> DbResult<i64> {
+    let src = rusqlite::Connection::open_with_flags(
+        source,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    src.busy_timeout(Duration::from_secs(30))?;
+    let mut dst = rusqlite::Connection::open(snapshot)?;
+    dst.busy_timeout(Duration::from_secs(30))?;
+    rusqlite::backup::Backup::new(&src, &mut dst)?.run_to_completion(
+        64,
+        Duration::from_millis(5),
+        None,
+    )?;
+    let version = dst.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    dst.close().map_err(|(_, e)| e)?;
+    Ok(version)
+}
+
 /// 备份：在线快照 + tar 归档 + manifest。
 ///
 /// `extra_files` 逐个以 `extra/<文件名>` 成员加入（重名或非普通文件报错）；
@@ -193,38 +177,30 @@ pub fn backup_to_archive(
             source_db.display()
         )));
     }
-    if let Some(parent) = archive_path.parent() {
-        std::fs::create_dir_all(parent)?;
+    let parent = parent_dir(archive_path);
+    std::fs::create_dir_all(parent)?;
+    if archive_path.try_exists()? {
+        let output = archive_path.canonicalize()?;
+        for input in std::iter::once(source_db).chain(extra_files.iter().map(PathBuf::as_path)) {
+            if input.canonicalize()? == output {
+                return Err(DbError::Backup(format!(
+                    "archive would replace input: {}",
+                    input.display()
+                )));
+            }
+        }
     }
-
-    // 1) Online Backup API 快照：源只读打开（对源库零写入），目标临时文件。
-    let snapshot_tmp = archive_path.with_extension(format!("snapshot-{}.tmp", std::process::id()));
-    let mut snap_guard = TempFileGuard::new(snapshot_tmp.clone());
-    let src = rusqlite::Connection::open_with_flags(
-        source_db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    src.busy_timeout(Duration::from_secs(30))?;
-    {
-        let mut dst = rusqlite::Connection::open(&snapshot_tmp)?;
-        dst.busy_timeout(Duration::from_secs(30))?;
-        let b = rusqlite::backup::Backup::new(&src, &mut dst)?;
-        b.run_to_completion(64, Duration::from_millis(5), None)?;
-        drop(b);
-        drop(dst); // 显式落盘（关连接刷尾页）
-    }
+    // 临时名只在独占子目录内使用，失败时保留上一次归档。
+    let scratch = tempfile::Builder::new()
+        .prefix("rp-backup-")
+        .tempdir_in(parent)?;
+    let snapshot_tmp = scratch.path().join("main");
+    let user_version = snapshot_db(source_db, &snapshot_tmp)?;
     let (db_sha256, db_bytes) = sha256_file(&snapshot_tmp)?;
-    let user_version: i64 = {
-        let snap = rusqlite::Connection::open_with_flags(
-            &snapshot_tmp,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        snap.query_row("PRAGMA user_version", [], |r| r.get(0))?
-    };
 
-    // 2) 附加文件登记：basename 进 extra/ 前缀，重名即拒绝。
+    // 2) 哈希和打包读取同一份暂存内容，不再二次读取正在变化的源文件。
     let mut extras = Vec::new();
-    for p in extra_files {
+    for (index, p) in extra_files.iter().enumerate() {
         if !p.is_file() {
             return Err(DbError::Backup(format!(
                 "extra file not found or not a regular file: {}",
@@ -240,7 +216,13 @@ pub fn backup_to_archive(
                 "duplicate extra file name: {name}"
             )));
         }
-        let (sha, bytes) = sha256_file(p)?;
+        let copy = scratch.path().join(index.to_string());
+        if is_sqlite(p)? {
+            snapshot_db(p, &copy)?;
+        } else {
+            std::fs::copy(p, &copy)?;
+        }
+        let (sha, bytes) = sha256_file(&copy)?;
         extras.push(ExtraEntry {
             member,
             original_path: p.display().to_string(),
@@ -257,21 +239,20 @@ pub fn backup_to_archive(
         db_sha256: db_sha256.clone(),
         db_bytes,
         user_version,
-        extras: extras.clone(),
+        extras,
     };
     let manifest_json = serde_json::to_vec_pretty(&manifest)
         .map_err(|e| DbError::Backup(format!("manifest serialize: {e}")))?;
 
     // 3) tar 归档：库快照 + extras + manifest。
-    let file = std::fs::File::create(archive_path)?;
+    let file = tempfile::NamedTempFile::new_in(parent)?;
     let mut builder = tar::Builder::new(file);
     builder
         .append_path_with_name(&snapshot_tmp, DB_MEMBER)
         .map_err(|e| DbError::Backup(format!("tar append db: {e}")))?;
-    for e in &extras {
-        let original = Path::new(&e.original_path);
+    for (index, e) in manifest.extras.iter().enumerate() {
         builder
-            .append_path_with_name(original, &e.member)
+            .append_path_with_name(scratch.path().join(index.to_string()), &e.member)
             .map_err(|e| DbError::Backup(format!("tar append extra: {e}")))?;
     }
     let mut header = tar::Header::new_gnu();
@@ -288,9 +269,9 @@ pub fn backup_to_archive(
     let archive_file = builder
         .into_inner()
         .map_err(|e| DbError::Backup(format!("tar finish: {e}")))?;
-    let archive_bytes = archive_file.metadata()?.len();
-    snap_guard.defuse(); // 成功路径：快照已入档，临时文件清理失败不影响交付
-    let _ = std::fs::remove_file(&snapshot_tmp);
+    archive_file.as_file().sync_all()?;
+    let archive_bytes = archive_file.as_file().metadata()?.len();
+    archive_file.persist(archive_path).map_err(|e| e.error)?;
 
     Ok(BackupReport {
         archive_path: archive_path.to_path_buf(),
@@ -298,14 +279,14 @@ pub fn backup_to_archive(
         db_sha256,
         db_bytes,
         user_version,
-        extra_count: extras.len(),
+        extra_count: manifest.extras.len(),
     })
 }
 
 /// 解包归档到暂存目录并全量校验（成员名安全、逐成员 sha256/尺寸、清单
 /// 版本、库快照 integrity_check 与 user_version 对账）。
 ///
-/// 暂存守卫 Drop 即清暂存；调用方在成功路径 `defuse`。
+/// 暂存目录随返回对象释放。
 fn extract_and_verify(archive_path: &Path) -> DbResult<StagedArchive> {
     if !archive_path.is_file() {
         return Err(DbError::Restore(format!(
@@ -313,9 +294,8 @@ fn extract_and_verify(archive_path: &Path) -> DbResult<StagedArchive> {
             archive_path.display()
         )));
     }
-    let staging =
-        archive_path.with_extension(format!("restore-{}-{}.tmp", std::process::id(), unix_ms()));
-    let guard = TempDirGuard::new(staging.clone())?;
+    let guard = tempfile::Builder::new().prefix("rp-verify-").tempdir()?;
+    let staging = guard.path();
     let ar = std::fs::File::open(archive_path)?;
     let mut archive = tar::Archive::new(ar);
     let mut staged: Vec<String> = Vec::new();
@@ -425,7 +405,7 @@ fn extract_and_verify(archive_path: &Path) -> DbResult<StagedArchive> {
         verified_extras.push((e.clone(), p));
     }
     Ok(StagedArchive {
-        guard,
+        _guard: guard,
         manifest,
         db_staged,
         extras: verified_extras,
@@ -434,51 +414,59 @@ fn extract_and_verify(archive_path: &Path) -> DbResult<StagedArchive> {
 
 /// 校验归档（不做恢复替换）：清单逐成员哈希 + 库快照完整性全过即返回清单。
 pub fn verify_archive(archive_path: &Path) -> DbResult<BackupManifest> {
-    let mut staged = extract_and_verify(archive_path)?;
-    staged.guard.defuse(); // 校验完成，暂存留给 Drop 清理
+    let staged = extract_and_verify(archive_path)?;
     Ok(staged.manifest)
 }
 
-/// 恢复：校验通过后原子替换目标库。
+/// 恢复：校验并暂存所有目标后逐个替换；提交失败时尝试回滚。
 ///
 /// - `extras_out`：`Some(dir)` 时把已校验 extras 逐个复制进该目录（按
 ///   `extra/<文件名>` 的文件名落盘）；`None` 则只恢复库文件。
-/// - 目标库旧 `-wal`/`-shm`/`-journal` 侧车在替换成功后删除（恢复是离线
-///   操作契约：目标库不应有活跃写入方，见模块文档）。
+/// - SQLite 文件的旧侧车纳入同一恢复计划。目标数据库须关闭所有连接。
 pub fn restore_from_archive(
     archive_path: &Path,
     dest_db: &Path,
     extras_out: Option<&Path>,
 ) -> DbResult<RestoreReport> {
-    let mut staged = extract_and_verify(archive_path)?;
-    if let Some(parent) = dest_db.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    // 同目录同文件系统临时名 + rename 原子替换。
-    let dest_tmp = dest_db.with_extension(format!("restore-{}.tmp", std::process::id()));
-    std::fs::copy(&staged.db_staged, &dest_tmp)?;
-    std::fs::rename(&dest_tmp, dest_db)?;
-    // 旧侧车属于被替换的旧主文件，必须清掉防止新主文件被旧 WAL 污染。
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let mut sidecar = dest_db.as_os_str().to_os_string();
-        sidecar.push(suffix);
-        let sidecar = PathBuf::from(sidecar);
-        if sidecar.exists() {
-            std::fs::remove_file(&sidecar)?;
-        }
-    }
-
-    // extras 落盘（复制语义，逐文件 sha256 已在解包校验过）。
+    let staged = extract_and_verify(archive_path)?;
+    let archive = archive_path.canonicalize()?;
+    let mut changes = Vec::new();
+    let mut targets = std::collections::HashSet::new();
     let mut extras_restored = 0usize;
     if let Some(dir) = extras_out {
-        std::fs::create_dir_all(dir)?;
         for (e, staged_path) in &staged.extras {
-            let name = e.member.rsplit('/').next().unwrap_or(&e.member).to_string();
-            std::fs::copy(staged_path, dir.join(&name))?;
+            let name = e
+                .member
+                .strip_prefix("extra/")
+                .filter(|name| {
+                    matches!(
+                        Path::new(name).components().collect::<Vec<_>>().as_slice(),
+                        [std::path::Component::Normal(_)]
+                    ) && !name.contains(['/', '\\'])
+                })
+                .ok_or_else(|| DbError::Restore(format!("invalid extra member {}", e.member)))?;
+            plan_restore_file(
+                &mut changes,
+                &mut targets,
+                &archive,
+                &dir.join(name),
+                Some(staged_path),
+            )?;
+            if is_sqlite(staged_path)? {
+                plan_sidecars(&mut changes, &mut targets, &archive, &dir.join(name))?;
+            }
             extras_restored += 1;
         }
     }
-    staged.guard.defuse();
+    plan_sidecars(&mut changes, &mut targets, &archive, dest_db)?;
+    plan_restore_file(
+        &mut changes,
+        &mut targets,
+        &archive,
+        dest_db,
+        Some(&staged.db_staged),
+    )?;
+    commit_restore(changes)?;
     Ok(RestoreReport {
         dest_db: dest_db.to_path_buf(),
         db_sha256: staged.manifest.db_sha256,
@@ -486,6 +474,127 @@ pub fn restore_from_archive(
         integrity: "ok".to_string(),
         extras_restored,
     })
+}
+
+fn commit_restore(mut changes: Vec<RestoreFile>) -> DbResult<()> {
+    for i in 0..changes.len() {
+        if let Err(error) = changes[i].apply() {
+            let mut recovery = Vec::new();
+            for change in changes.drain(..i).rev() {
+                if let Err(error) = change.rollback() {
+                    recovery.push(error);
+                }
+            }
+            return Err(DbError::Restore(if recovery.is_empty() {
+                format!("commit failed; changes rolled back: {error}")
+            } else {
+                format!(
+                    "commit failed: {error}; rollback incomplete: {}",
+                    recovery.join("; ")
+                )
+            }));
+        }
+    }
+    Ok(())
+}
+
+struct RestoreFile {
+    target: PathBuf,
+    scratch: tempfile::TempDir,
+    install: bool,
+    existed: bool,
+}
+
+impl RestoreFile {
+    fn apply(&self) -> std::io::Result<()> {
+        if self.install {
+            std::fs::rename(self.scratch.path().join("new"), &self.target)
+        } else {
+            std::fs::remove_file(&self.target)
+        }
+    }
+
+    fn rollback(self) -> Result<(), String> {
+        let result = if self.existed {
+            std::fs::rename(self.scratch.path().join("old"), &self.target)
+        } else {
+            std::fs::remove_file(&self.target)
+        };
+        result.map_err(|e| {
+            format!(
+                "{}: {e}; recovery directory: {}",
+                self.target.display(),
+                self.scratch.keep().display()
+            )
+        })
+    }
+}
+
+fn plan_restore_file(
+    changes: &mut Vec<RestoreFile>,
+    targets: &mut std::collections::HashSet<PathBuf>,
+    archive: &Path,
+    target: &Path,
+    source: Option<&Path>,
+) -> DbResult<()> {
+    let parent = parent_dir(target);
+    std::fs::create_dir_all(parent)?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| DbError::Restore(format!("invalid destination {}", target.display())))?;
+    let target = parent.canonicalize()?.join(name);
+    if target == archive || !targets.insert(target.clone()) {
+        return Err(DbError::Restore(format!(
+            "conflicting restore destination: {}",
+            target.display()
+        )));
+    }
+    let existed = match target.symlink_metadata() {
+        Ok(meta) if meta.is_file() => true,
+        Ok(_) => {
+            return Err(DbError::Restore(format!(
+                "destination is not a regular file: {}",
+                target.display()
+            )))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e.into()),
+    };
+    if !existed && source.is_none() {
+        return Ok(());
+    }
+    let scratch = tempfile::Builder::new()
+        .prefix(".rp-restore-")
+        .tempdir_in(parent)?;
+    if existed {
+        std::fs::hard_link(&target, scratch.path().join("old"))?;
+    }
+    if let Some(source) = source {
+        let new = scratch.path().join("new");
+        std::fs::copy(source, &new)?;
+        std::fs::File::open(new)?.sync_all()?;
+    }
+    changes.push(RestoreFile {
+        target,
+        scratch,
+        install: source.is_some(),
+        existed,
+    });
+    Ok(())
+}
+
+fn plan_sidecars(
+    changes: &mut Vec<RestoreFile>,
+    targets: &mut std::collections::HashSet<PathBuf>,
+    archive: &Path,
+    db: &Path,
+) -> DbResult<()> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut name = db.as_os_str().to_os_string();
+        name.push(suffix);
+        plan_restore_file(changes, targets, archive, Path::new(&name), None)?;
+    }
+    Ok(())
 }
 
 /// tar 成员路径展平成暂存文件名（`/` -> `__`），已在上游做安全校验。
@@ -517,6 +626,33 @@ fn unix_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_failure_restores_replaced_and_removes_new_files() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = |name: &str| scratch.path().join(name);
+        std::fs::write(path("existing"), b"original").unwrap();
+        std::fs::write(path("source"), b"replacement").unwrap();
+        let mut changes = Vec::new();
+        let mut targets = std::collections::HashSet::new();
+        for name in ["existing", "fresh", "last"] {
+            plan_restore_file(
+                &mut changes,
+                &mut targets,
+                &path("archive"),
+                &path(name),
+                Some(&path("source")),
+            )
+            .unwrap();
+        }
+        // Simulate a destination becoming unavailable after preflight.
+        std::fs::create_dir(path("last")).unwrap();
+        let err = commit_restore(changes).unwrap_err();
+        assert!(err.to_string().contains("changes rolled back"), "{err}");
+        assert_eq!(std::fs::read(path("existing")).unwrap(), b"original");
+        assert!(!path("fresh").exists());
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 3);
+    }
 
     #[test]
     fn flatten_member_rejects_empty_and_normalizes() {

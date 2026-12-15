@@ -1,48 +1,125 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EChart } from "../src/components/EChart";
 
-/** P5-2 基础件包：EChart 懒加载链 + 按需注册冒烟。
- *  本组件未被任何页面 import（P5-5 起接入），这里显式渲染以实证：
- *  esm/core 入口在 rolldown 之外的 vitest（vite-node）下同样拿到组件类、
- *  具名 install 注册后 bar 图可用 svg renderer 在 DOM 里画出内容。 */
+// jsdom 不做布局，测试显式改变容器尺寸，再派发浏览器尺寸通知。
+class TestResizeObserver implements ResizeObserver {
+  static targets = new Map<Element, TestResizeObserver>();
+  readonly notify: ResizeObserverCallback;
+  constructor(notify: ResizeObserverCallback) {
+    this.notify = notify;
+  }
+  observe(target: Element) {
+    TestResizeObserver.targets.set(target, this);
+  }
+  unobserve(target: Element) {
+    TestResizeObserver.targets.delete(target);
+  }
+  disconnect() {
+    for (const [target, observer] of TestResizeObserver.targets) {
+      if (observer === this) this.unobserve(target);
+    }
+  }
+}
+
 describe("components/EChart 按需注册冒烟（P5-2）", () => {
-  afterEach(() => {
-    cleanup();
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+    vi.spyOn(console, "error");
+    // SVG 文本测量走 zrender 自带的无 Canvas 回退。
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   });
 
-  it("懒加载注册链完成后能渲染 svg 图表", async () => {
-    const { container } = render(
+  afterEach(() => {
+    try {
+      cleanup();
+      expect(console.error).not.toHaveBeenCalled();
+    } finally {
+      TestResizeObserver.targets.clear();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["ResizeObserver", "window"])("通过 %s 跟随尺寸并在卸载时释放实例", async (source) => {
+    if (source === "window") vi.stubGlobal("ResizeObserver", undefined);
+    const { container, unmount } = render(
       <EChart
         option={{
           xAxis: { type: "category", data: ["甲", "乙"] },
           yAxis: {},
           series: [{ type: "bar", data: [1, 2] }],
         }}
-        opts={{ renderer: "svg", width: 400, height: 300 }}
+        style={{ width: 400, height: 300 }}
       />,
     );
-    await waitFor(
-      () => {
-        const svg = container.querySelector("svg");
-        if (!svg) throw new Error("echarts svg 尚未渲染");
-        expect(svg.querySelector("path, rect, polygon")).toBeTruthy();
+    const host = container.firstElementChild as HTMLElement;
+    Object.defineProperties(host, {
+      clientWidth: { get: () => parseInt(host.style.width, 10) },
+      clientHeight: { get: () => parseInt(host.style.height, 10) },
+    });
+    await waitFor(() => expect(host.dataset.echartStage).toBe("ready"), { timeout: 5000 });
+    const { getInstanceByDom } = await import("echarts/core");
+    const chart = getInstanceByDom(host);
+    expect(chart?.getDom()).toBe(host);
+    const svg = host.querySelector("svg");
+    expect(svg?.querySelector("path, rect, polygon")).toBeTruthy();
+    expect(svg?.getAttribute("width")).toBe("400");
+    host.style.width = "640px";
+    host.style.height = "360px";
+    if (source === "window") {
+      window.dispatchEvent(new Event("resize"));
+    } else {
+      const observer = TestResizeObserver.targets.get(host);
+      if (!observer) throw new Error("图表容器未注册尺寸监听");
+      observer.notify([], observer);
+    }
+    expect(svg?.getAttribute("width")).toBe("640");
+    expect(svg?.getAttribute("height")).toBe("360");
+    unmount();
+    expect(TestResizeObserver.targets.has(host)).toBe(false);
+    expect(chart?.isDisposed()).toBe(true);
+    expect(getInstanceByDom(host)).toBeUndefined();
+  });
+
+  it("监听注册中途失败时立即断开监听并释放图表", async () => {
+    const failure = new Error("synthetic observe failure");
+    vi.mocked(console.error).mockImplementationOnce(() => undefined);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends TestResizeObserver {
+        override observe(target: Element) {
+          super.observe(target);
+          throw failure;
+        }
       },
-      { timeout: 5000 },
     );
+    const { container } = render(<EChart option={{}} opts={{ width: 400, height: 300 }} />);
+    const host = container.firstElementChild as HTMLElement;
+    await waitFor(() => expect(host.dataset.echartStage).toBe("failed"), { timeout: 5000 });
+    expect(console.error).toHaveBeenCalledExactlyOnceWith("[EChart] init failed:", failure);
+    vi.mocked(console.error).mockClear();
+    const { getInstanceByDom } = await import("echarts/core");
+    expect(TestResizeObserver.targets.has(host)).toBe(false);
+    expect(getInstanceByDom(host)).toBeUndefined();
   });
 
   it("reduced motion 下 option 被强制关闭动画", async () => {
-    // jsdom 的 matchMedia 恒为 false，这里只断言组件对 object option 的
-    // 归一化路径不抛错（真正的 reduced-motion 行为由 P5-9 视觉回归覆盖）。
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     const { container } = render(
       <EChart
-        option={{ series: [{ type: "pie", data: [{ value: 1, name: "甲" }] }] }}
+        option={{ animation: true, series: [{ type: "pie", data: [{ value: 1, name: "甲" }] }] }}
         opts={{ renderer: "svg", width: 300, height: 300 }}
       />,
     );
-    await waitFor(() => {
-      if (!container.querySelector("svg")) throw new Error("echarts svg 尚未渲染");
-    });
+    const host = container.firstElementChild as HTMLElement;
+    await waitFor(() => expect(host.dataset.echartStage).toBe("ready"), { timeout: 5000 });
+    expect(host.querySelector("svg")).toBeTruthy();
+    const { getInstanceByDom } = await import("echarts/core");
+    expect(getInstanceByDom(host)?.getOption().animation).toBe(false);
   });
 });

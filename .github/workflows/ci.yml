@@ -1,8 +1,8 @@
 name: CI
 
 # 推送与 PR 的最小质量门：Rust workspace（离线 vendored 构建）+ Python worker 测试
-# + Web 工作台（npm 构建 + vitest）。浏览器视觉门禁按 V-9 保持本地执行（需浏览器
-# 二进制与已验收基线）；容器端到端按 V-9 保持受控环境执行（镜像属运行时数据）。
+# + Web 工作台（npm 构建 + vitest）与 browser 视觉门禁。
+# 容器端到端按 V-9 保持受控环境执行（镜像属运行时数据）。
 # migrations/verify.py 不在 CI 内跑：它对账的源快照与 dryrun 库含生产衍生数据，不入库；
 # 该对账在本地执行并以 sources-snapshot manifest 为准。
 # P10-3/P10-4 门随 workspace 全量测试生效（rust job `cargo test --offline --locked --workspace`）：
@@ -156,6 +156,10 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ github.event.repository.name }}-${{ hashFiles('Cargo.lock') }}
 
+      # 必须先检查 checkout 原始锁，否则前置构建可能更新锁，掩盖提交遗漏。
+      - name: Cargo.lock 离线预检
+        run: cargo metadata --offline --locked --format-version 1 > /dev/null
+
       - name: 硬门禁（契约 + 依赖方向 + 单模块独立构建 + 命名规范 + 错误码表一致性）
         # REQ-2026-001-06 统一编排器：串接 F2 的 check_contracts（门禁①）、
         # F4 的 arch_dep_check.py（门禁②）、逐模块 cargo build+test（门禁③）、
@@ -197,14 +201,14 @@ jobs:
           # soak 是 #[ignore] 的，长期不进 CI 一定会腐坏（API 改名、断言失配）。
           # 这里只跑 20k 一档并断言 SOAK 行存在 + 零失败，容量结论见 CAPACITY-MODEL.md。
           export SOAK_ITERS=20000
-          out=$(cargo test --offline -q -p runtime-gateway --test multi_runner_failover \
+          out=$(cargo test --offline --locked -q -p runtime-gateway --test multi_runner_failover \
                 -- --ignored --nocapture soak_dispatch_latency 2>&1 || true)
           echo "$out" | grep -q '^SOAK dispatch ' || { echo "no SOAK line"; echo "$out"; exit 1; }
           echo "$out" | grep -q 'test result: ok' || { echo "soak failed"; echo "$out"; exit 1; }
 
       - name: key 使用报表判据（E10 R5：轮换后旧 key 的可见性）
         run: |
-          cargo build --offline -q -p database --bin rp-admin
+          cargo build --offline --locked -q -p database --bin rp-admin
           python3 scripts/tests/test_key_usage_report.py
 
       - name: key 到期判据（E10 R5：rp-mcp 也认 expires_at，与 rp_server 同口径）
@@ -212,19 +216,19 @@ jobs:
           # 042 的迁移注释要求「校验路径必须同时判 revoked 与 expires」。
           # rp_server（Python）早就判了，rp-mcp（Rust，协作派发入口）原来只判
           # revoked —— 同一把过期 key，两个入口两套结论。这条探针盯的就是它。
-          cargo build --offline -q -p mcp-server --bin rp-mcp
+          cargo build --offline --locked -q -p mcp-server --bin rp-mcp
           python3 scripts/tests/test_rp_mcp_key_expiry.py
 
       - name: 升级/回滚演练（E10 D1：v41 → v42 → 恢复 → 签名回溯）
         run: |
           set -e
-          cargo test --offline -p database --lib
+          cargo test --offline --locked -p database --lib
           bash scripts/upgrade_rollback_drill.sh
 
       - name: 灰度/回滚演练（E10 R11：决策表穷举 + 真实例五局面）
         run: |
           set -e
-          cargo test --offline -p rollout
+          cargo test --offline --locked -p rollout
           # 起两个真 rp_server、制造五个局面、断言四条退出码 + 记录形状。
           # 跑不通就是判据或探活坏了——这正是这条闸门要拦的东西。
           bash scripts/rollout_drill.sh 7894 7895
@@ -262,12 +266,12 @@ jobs:
 
       - name: 独立通用算法、状态机与 Runner contract package 检查
         run: |
-          cargo test --offline --manifest-path crates/retrieval-fusion/Cargo.toml
-          cargo clippy --offline --manifest-path crates/retrieval-fusion/Cargo.toml --all-targets -- -D warnings
-          cargo test --offline --manifest-path crates/tool-state-machine/Cargo.toml
-          cargo clippy --offline --manifest-path crates/tool-state-machine/Cargo.toml --all-targets -- -D warnings
+          cargo test --offline --locked --manifest-path crates/retrieval-fusion/Cargo.toml
+          cargo clippy --offline --locked --manifest-path crates/retrieval-fusion/Cargo.toml --all-targets -- -D warnings
+          cargo test --offline --locked --manifest-path crates/tool-state-machine/Cargo.toml
+          cargo clippy --offline --locked --manifest-path crates/tool-state-machine/Cargo.toml --all-targets -- -D warnings
           cargo test --offline --manifest-path crates/report-contract/Cargo.toml --locked
-          cargo clippy --offline --manifest-path crates/report-contract/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --offline --locked --manifest-path crates/report-contract/Cargo.toml --all-targets -- -D warnings
           cargo test --offline --manifest-path crates/runner-contracts/Cargo.toml --locked
           cargo clippy --offline --manifest-path crates/runner-contracts/Cargo.toml --locked --all-targets -- -D warnings
 
@@ -281,7 +285,7 @@ jobs:
         run: cargo test --offline --locked --workspace
 
       - name: clippy 零警告
-        run: cargo clippy --offline --workspace --all-targets -- -D warnings
+        run: cargo clippy --offline --locked --workspace --all-targets -- -D warnings
 
   # P9-4 协议一致性载具（ROADMAP §10.5 风险 1 常驻门禁，不是一次性验收）：
   # 五个业务操作对 REST（rp_server.py 真实 HTTP 进程）与 MCP（mcp-server 协议
@@ -323,6 +327,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: README 构建命令、Web 脚本与文档链接一致性
+        run: python3 scripts/tests/test_readme_consistency.py
 
       - name: 三分架构词汇检查器单元测试
         run: python3 scripts/tests/test_arch_three_way_check.py

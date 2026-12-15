@@ -37,7 +37,7 @@ workers/python/            worker 与契约/功能测试（parsing / embedding /
                            extension-audit 等安全工具 worker）
 apps/server/               Web 工作台（stdlib http.server + Bearer Token 鉴权 + systemd 用户服务）
                            + 各阶段 selftest 脚本
-web/                       React 19 工作台（Vite，五区壳层 + 十一工作区 + Workflow Studio 画布）
+web/                       React 19 工作台（Vite，多工作区导航与 Workflow Studio 画布）
 containerfiles/            工具镜像族（base / webresearch / coreutils / source，digest 台账）
 manifests/                 Tool Manifest 与插件 Manifest / 发布目录（catalog.json）
 schemas/                   Tool Contract / Plugin / Workflow / Research 契约 Schema
@@ -46,13 +46,18 @@ integrations/rtis/         生产 rtis.py 的接入层与备份（RTIS_RESOLVER_
 
 ## 快速上手
 
-```bash
-cargo test --offline --locked --workspace   # Rust 全量测试（--locked 与 CI 同口径：锁文件不同步即红）
-cargo clippy --offline --workspace --all-targets -- -D warnings
-python3 -m unittest discover -s workers/python/tests   # worker 测试（无模型环境自动 skip）
+在仓库根目录原生执行。先用 vendored 依赖校验 `Cargo.lock`，失败时检查清单、锁和 `vendor/` 是否同步。
 
-python3 migrations/verify.py              # 对账红线：一致率必须 100%（RP_TARGET_DB 可换目标库）
+```bash
+cargo metadata --offline --locked --format-version 1 > /dev/null
+python3 scripts/verify_gates.py
+cargo test --offline --locked --workspace   # Rust 全量测试（--locked 与 CI 同口径：锁文件不同步即红）
+cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+python3 scripts/tests/test_readme_consistency.py
+python3 -m unittest discover -s workers/python/tests   # worker 测试（无模型环境自动 skip）
 ```
+
+Web 安装、构建、单测和浏览器门禁见 [Web 工作台](web/README.md)。具备本地快照后可运行 `python3 migrations/verify.py` 对账，`RP_TARGET_DB` 指定目标库。
 
 CI：`.github/workflows/ci.yml` 覆盖 Rust 测试与 Clippy、PostgreSQL 集成、Python worker、
 REST/MCP parity、Web 构建与 Vitest、浏览器可访问性/视觉、依赖安全扫描和 SQLite 性能 smoke；
@@ -71,7 +76,7 @@ REST/MCP parity、Web 构建与 Vitest、浏览器可访问性/视觉、依赖�
 
 - 对账语义为**快照对快照**：源快照锁定在 `migrations/sources-snapshot/`，活源 drift 由
   registry 自愈豁免覆盖；一致率 100% 是切流与推送的硬前提。
-- 构建走 vendored 离线（rsproxy 拉取后 vendor），构建与测试在 podman 容器（用户指定）。
+- [Native-first，按需隔离](docs/phase0/NATIVE-FIRST-HYBRID-RUNTIME-STRATEGY.md)。Cargo 构建、测试、Clippy 和 GitHub CI 默认原生执行。可信 Python Worker 优先使用项目级 venv。依赖冲突、重型运行时或隔离需求成立时使用 rootless Podman，需更强边界时使用 VM 内容器。原生执行仅适用于经过审核的可信工具。
 - 文档纪律与授权口径见仓库外层 AGENTS.md 与 `docs/` 各报告。
 
 ## License

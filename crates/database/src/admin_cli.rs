@@ -113,6 +113,8 @@ pub fn usage() -> &'static str {
     "usage: rp-admin backup         --db PATH --out ARCHIVE.tar [--extra FILE]...
         rp-admin restore        --archive ARCHIVE.tar --db PATH [--extras-out DIR]
         rp-admin verify-archive --archive ARCHIVE.tar
+        rp-admin drill-backup   --db PATH [--work DIR] [--out JSON] [--keep]
+        rp-admin migrate        --db PATH [--dir DIR] [--check]
         rp-admin reten-archive  --db PATH --archive-out ARCHIVE.db [--policies-json FILE]
         rp-admin caller-add     --db PATH --name NAME --level T0|T1|T2 [--caller-id ID]
         rp-admin caller-list    --db PATH [--include-revoked]

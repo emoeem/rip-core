@@ -20,6 +20,7 @@ dependencies = [
  "resource-engine",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tool-engine",
  "tool-registry",
@@ -572,11 +573,13 @@ dependencies = [
  "audit-engine",
  "database",
  "domain",
+ "intel-db",
  "knowledge-contracts",
  "resource-engine",
  "search-engine",
  "serde",
  "serde_json",
+ "tempfile",
  "tokenizers",
  "toml 1.2.1+spec-1.1.0",
  "tool-registry",
@@ -748,6 +751,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tar",
+ "tempfile",
 ]
 
 [[package]]
@@ -1660,6 +1664,7 @@ dependencies = [
 name = "intel-db"
 version = "0.2.0"
 dependencies = [
+ "base64 0.22.1",
  "database",
  "domain",
  "pgvector",
@@ -3907,6 +3912,19 @@ dependencies = [
  "filetime",
  "libc",
  "xattr",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.3",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

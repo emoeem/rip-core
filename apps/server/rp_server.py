@@ -6507,14 +6507,34 @@ def research_plan_execute(plan_id: str, body: dict) -> dict:
 
 
 def handle_documents(_conn, params) -> dict:  # noqa: ARG001
-    """/api/documents：文档列表（workspace 过滤；all=1 含软删行）。
-    rp-doc list 子进程（PG 情报核，权限前置谓词在 SQL 内）。"""
+    """/api/documents：传入 limit 或 cursor 时按页读取，保留旧版列表响应。"""
     workspace = (params.get("workspace") or ["default"])[0]
     args = ["list", "--workspace", workspace]
     if (params.get("all") or ["0"])[0] in ("1", "true"):
         args.append("--all")
-    payload = _rp_doc_json(args)
-    return {"items": payload.get("items") or [], "workspace": workspace}
+    paged = "limit" in params or "cursor" in params
+    if paged:
+        limits = params.get("limit", ["50"])
+        if len(limits) != 1 or not re.fullmatch(r"[1-9][0-9]?|100", limits[0]):
+            raise ApiError(400, "bad_document_limit", "limit 取值为 1 至 100")
+        args.extend(["--limit", limits[0]])
+        if "cursor" in params:
+            cursors = params["cursor"]
+            if len(cursors) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,2048}", cursors[0]):
+                raise ApiError(400, "bad_document_cursor", "无效的文档游标")
+            args.extend(["--cursor", cursors[0]])
+    try:
+        payload = _rp_doc_json(args)
+    except ApiError as exc:
+        if paged and exc.code == "invalid":
+            raise ApiError(400, "bad_document_page", exc.message) from exc
+        raise
+    result = {"items": payload.get("items") or [], "workspace": workspace}
+    if paged:
+        if not isinstance(payload.get("has_more"), bool) or "next_cursor" not in payload:
+            raise ApiError(502, "doc_cmd_bad_output", "请同步更新支持分页的 rp-doc")
+        result.update(has_more=payload["has_more"], next_cursor=payload["next_cursor"])
+    return result
 
 
 def handle_document_detail(document_id: str) -> dict:

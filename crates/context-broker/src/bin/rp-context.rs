@@ -19,15 +19,18 @@
 //! 只追加写面与测试内存库同纪律。
 
 use context_broker::{
-    ArtifactSource, AssembleRequest, Broker, BrokerCache, BudgetPolicy, CuratedKnowledgeSource,
-    IntentConfig, ManifestIndex, ManifestStore, PluginSource, RegistrySource, RtisSource,
-    RulepackSource,
+    ArtifactSource, AssembleRequest, Broker, BrokerCache, BudgetPolicy, ContextSource,
+    CuratedKnowledgeSource, IntentConfig, ManifestIndex, ManifestStore, PluginSource,
+    RegistrySource, RtisSource, RulepackSource, WorkspaceId,
 };
 use database::{DbPath, Pool, PoolConfig};
 use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::sync::Arc;
 use std::time::Duration;
+
+#[path = "rp-context/documents.rs"]
+mod documents;
 
 fn main() {
     exit(run());
@@ -38,8 +41,10 @@ fn usage_text() -> &'static str {
      \n\
      subcommands:\n\
      \x20 assemble --task-id <id> [--text <text>] [--db <path>] [--plugin-db <path>] [--knowledge-db <path>] [--budget <n>] [--migrations-dir <dir>]\n\
+     \x20 assemble --documents --workspace <id> --db <path> --task-id <id> --document-id <id> [--document-id <id> ...] [--text <query>] [--budget <tokens>]\n\
      \x20 expand --manifest-id <id> --item-id <id> [--db <path>]\n\
      \x20 manifest-show --manifest-id <id> [--db <path>]\n\
+     \x20 For a document manifest, add --documents --workspace <id> --db <path> to expand or manifest-show.\n\
      \x20 cache-stats [--data-dir <dir>]\n\
      \x20 load --count <n> --concurrency <c> [--task-id <prefix>] [--text <text>] [--db <path>] [--profile]\n\
      \x20 cache-attrib [--data-dir <dir>] [--policy-version <v>]  (缓存失效静态归因 JSON, CB-1)\n\
@@ -56,6 +61,10 @@ fn usage() -> i32 {
 
 struct Flags {
     db: PathBuf,
+    explicit_db: bool,
+    documents: bool,
+    document_ids: Vec<String>,
+    workspace: Option<String>,
     plugin_db: PathBuf,
     knowledge_db: PathBuf,
     migrations_dir: PathBuf,
@@ -74,9 +83,13 @@ struct Flags {
     profile: bool,
 }
 
-fn parse_flags(args: &[String]) -> Flags {
+fn parse_flags(args: &[String]) -> Result<Flags, &'static str> {
     let mut flags = Flags {
         db: PathBuf::from("migrations/dev-p4.db"),
+        explicit_db: false,
+        documents: false,
+        document_ids: Vec::new(),
+        workspace: None,
         plugin_db: std::env::var_os("RIP_PLUGIN_DB")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("migrations/dev-p6.db")),
@@ -85,7 +98,7 @@ fn parse_flags(args: &[String]) -> Flags {
             .unwrap_or_else(|| PathBuf::from("migrations/platform.db")),
         migrations_dir: PathBuf::from("migrations"),
         task_id: None,
-        text: "kingdee HTTP 检查".to_string(),
+        text: String::new(),
         manifest_id: None,
         item_id: None,
         budget: 8000,
@@ -101,19 +114,32 @@ fn parse_flags(args: &[String]) -> Flags {
         load_concurrency: 4,
         profile: false,
     };
+    let mut text = None;
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         let value = |iter: &mut std::slice::Iter<String>| iter.next().cloned().unwrap_or_default();
         match flag.as_str() {
-            "--db" => flags.db = PathBuf::from(value(&mut iter)),
+            "--db" => {
+                flags.db = PathBuf::from(value(&mut iter));
+                flags.explicit_db = true;
+            }
+            "--documents" => flags.documents = true,
+            "--document-id" => flags.document_ids.push(value(&mut iter)),
+            "--workspace" => flags.workspace = Some(value(&mut iter)),
             "--plugin-db" => flags.plugin_db = PathBuf::from(value(&mut iter)),
             "--knowledge-db" => flags.knowledge_db = PathBuf::from(value(&mut iter)),
             "--migrations-dir" => flags.migrations_dir = PathBuf::from(value(&mut iter)),
             "--task-id" => flags.task_id = Some(value(&mut iter)),
-            "--text" => flags.text = value(&mut iter),
+            "--text" => text = Some(value(&mut iter)),
             "--manifest-id" => flags.manifest_id = Some(value(&mut iter)),
             "--item-id" => flags.item_id = Some(value(&mut iter)),
-            "--budget" => flags.budget = value(&mut iter).parse().unwrap_or(8000),
+            "--budget" => {
+                flags.budget = value(&mut iter)
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|limit| *limit > 0)
+                    .ok_or("--budget requires a positive integer")?;
+            }
             "--data-dir" => flags.data_dir = Some(PathBuf::from(value(&mut iter))),
             "--policy-version" => flags.policy_version = value(&mut iter),
             "--rulepack-dir" => flags.rulepack_dir = PathBuf::from(value(&mut iter)),
@@ -129,7 +155,14 @@ fn parse_flags(args: &[String]) -> Flags {
             _ => {}
         }
     }
-    flags
+    flags.text = text.unwrap_or_else(|| {
+        if flags.documents {
+            "Summarize the selected documents".to_owned()
+        } else {
+            "kingdee HTTP 检查".to_owned()
+        }
+    });
+    Ok(flags)
 }
 
 fn open_pool(path: &Path) -> Pool {
@@ -145,12 +178,17 @@ fn open_pool(path: &Path) -> Pool {
     })
 }
 
-fn build_broker(flags: &Flags) -> Broker {
+fn open_run_db(flags: &Flags) -> Pool {
     let pool = open_pool(&flags.db);
     if let Err(e) = database::migrate(&pool, &flags.migrations_dir) {
         eprintln!("migrate {}: {e}", flags.db.display());
         exit(1);
     }
+    pool
+}
+
+fn build_broker(flags: &Flags) -> Broker {
+    let pool = open_run_db(flags);
     let cache_dir = flags
         .data_dir
         .clone()
@@ -265,6 +303,43 @@ fn build_broker(flags: &Flags) -> Broker {
     ))
 }
 
+fn command_broker(flags: &Flags, workspace: &WorkspaceId, action: &str) -> Broker {
+    if !flags.documents {
+        return build_broker(flags);
+    }
+    let policy = BudgetPolicy::default_for(flags.budget).unwrap_or_else(|e| {
+        eprintln!("policy: {e}");
+        exit(1);
+    });
+    let sources: Vec<Box<dyn ContextSource>> = if action == "manifest-show" {
+        Vec::new()
+    } else {
+        let source = documents::DocumentSource::open(workspace, &flags.document_ids)
+            .unwrap_or_else(|e| {
+                eprintln!("{e}");
+                exit(1);
+            });
+        vec![Box::new(source)]
+    };
+    let pool = open_run_db(flags);
+    // Selected documents require neither the tool registry nor intent-family rules.
+    let intent = IntentConfig {
+        config_id: "document-context".into(),
+        config_version: "1".into(),
+        families: Vec::new(),
+        knowledge_intents: Vec::new(),
+        task_verbs: Vec::new(),
+    };
+    Broker::new(
+        sources,
+        policy,
+        intent,
+        ManifestStore::new(pool.clone()),
+        None,
+    )
+    .with_evidence_store(resource_engine::sqlite::SqliteResourceRepository::new(pool))
+}
+
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -274,21 +349,60 @@ fn run() -> i32 {
     let Some(sub) = args.first() else {
         return usage();
     };
-    let flags = parse_flags(&args[1..]);
+    let flags = match parse_flags(&args[1..]) {
+        Ok(flags) => flags,
+        Err(error) => {
+            eprintln!("{error}");
+            return usage();
+        }
+    };
+    let workspace = if flags.documents {
+        let valid_ids = match sub.as_str() {
+            "assemble" => (1..=documents::MAX_DOCUMENTS).contains(&flags.document_ids.len()),
+            "expand" | "manifest-show" => flags.document_ids.is_empty(),
+            _ => false,
+        };
+        let Some(id) = flags.workspace.as_deref() else {
+            eprintln!("--documents requires --workspace");
+            return usage();
+        };
+        if !valid_ids || !flags.explicit_db || flags.db.as_os_str().is_empty() {
+            eprintln!(
+                "document mode requires --db, and assemble requires 1..=64 --document-id flags"
+            );
+            return usage();
+        }
+        match WorkspaceId::new(id) {
+            Ok(workspace) => workspace,
+            Err(e) => {
+                eprintln!("{e}");
+                return 2;
+            }
+        }
+    } else {
+        if !flags.document_ids.is_empty() || flags.workspace.is_some() {
+            eprintln!("--document-id and --workspace require --documents");
+            return usage();
+        }
+        WorkspaceId::legacy_default()
+    };
     match sub.as_str() {
         "assemble" => {
             let Some(task_id) = flags.task_id.clone() else {
                 eprintln!("assemble requires --task-id");
                 return usage();
             };
-            let broker = build_broker(&flags);
-            let context = broker.assemble(&AssembleRequest {
-                task_id,
-                text: flags.text.clone(),
-                correlation_id: format!("cli-{}", flags.task_id.clone().unwrap_or_default()),
-                trace_id: None,
-                actor: "rp-context".to_string(),
-            });
+            let broker = command_broker(&flags, &workspace, sub);
+            let context = broker.assemble_in(
+                &workspace,
+                &AssembleRequest {
+                    task_id,
+                    text: flags.text.clone(),
+                    correlation_id: format!("cli-{}", flags.task_id.clone().unwrap_or_default()),
+                    trace_id: None,
+                    actor: "rp-context".to_string(),
+                },
+            );
             match context {
                 Ok(context) => println!(
                     "{}",
@@ -307,8 +421,8 @@ fn run() -> i32 {
                 eprintln!("expand requires --manifest-id and --item-id");
                 return usage();
             };
-            let broker = build_broker(&flags);
-            match broker.expand(&manifest_id, &item_id) {
+            let broker = command_broker(&flags, &workspace, sub);
+            match broker.expand_in(&workspace, &manifest_id, &item_id) {
                 Ok(expanded) => println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
@@ -331,8 +445,8 @@ fn run() -> i32 {
                 eprintln!("manifest-show requires --manifest-id");
                 return usage();
             };
-            let broker = build_broker(&flags);
-            match broker.manifest(&manifest_id) {
+            let broker = command_broker(&flags, &workspace, sub);
+            match broker.manifest_in(&workspace, &manifest_id) {
                 Ok(view) => println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
