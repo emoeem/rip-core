@@ -23,6 +23,7 @@
 | RIP 1.0 正式交付文档集 | [release/](release/) |
 | Knowledge Ingestion 与反馈架构 1.0 | [knowledge-governance/KNOWLEDGE-INGESTION-FEEDBACK-ARCHITECTURE-1.0.md](knowledge-governance/KNOWLEDGE-INGESTION-FEEDBACK-ARCHITECTURE-1.0.md) |
 | Knowledge Ingestion 专项验收状态（2026-11-28） | [knowledge-governance/INGESTION-ACCEPTANCE-2026-11-28.md](knowledge-governance/INGESTION-ACCEPTANCE-2026-11-28.md) |
+| 仓库许可证决策（Apache-2.0，ADR-005） | [adr/ADR-005-license-apache-2.0.md](adr/ADR-005-license-apache-2.0.md) |
 
 ## 目标与设计
 

@@ -15,11 +15,12 @@
    工具经 `cargo install cargo-deny --locked` 装入用户目录 `~/.cargo/bin`（0.20.2），不属于
    workspace 依赖（Cargo.toml/Cargo.lock/vendor 零增量，--offline 构建口径不变）；该命令读
    Cargo.lock + vendor 实装源，离线可复跑。
-3. fail-closed：第三方未声明许可（不匹配 allow 清单）即 deny；workspace 自有 crate 以
+3. fail-closed：第三方未声明许可（不匹配 allow 清单）即 deny；自有 crate 以
    `publish = false` + deny.toml `[licenses] private.ignore = true` 排除出第三方审计面
-   （私有工程线不发布 crates.io，属元数据标注，不影响构建产物）。
-4. 本仓自身许可状态：README.md 载明私有工程线，顶层无 LICENSE 文件（外部审阅现状项）。
-   是否附开源许可证属维护者决策，本批不代决；第三方合规不受影响。
+   （`publish = false` 表示不发布 crates.io，属元数据标注，不影响构建产物）。
+4. 本仓自身许可状态：RIP 自有代码采用 Apache-2.0（根 `LICENSE` + `NOTICE`；`Cargo.toml`
+   `[workspace.package] license = "Apache-2.0"`）。第三方依赖、素材和数据仍受各自条款约束；
+   `publish = false` 只表示不发布 crates.io，不影响开源许可。
 
 ## 二、workspace 直接外部依赖（7 个）
 
