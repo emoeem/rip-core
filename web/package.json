@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "license": "Apache-2.0",
   "description": "RIP（Research Intelligence Platform）Web Workbench 前端应用（Phase 5 车道 B）",
   "engines": {
     "node": ">=22.12"

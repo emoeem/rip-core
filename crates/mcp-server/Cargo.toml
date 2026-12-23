@@ -2,6 +2,7 @@
 publish = false  # 私有工程线（P10-4：cargo-deny [licenses] private.ignore 口径）
 name = "mcp-server"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true

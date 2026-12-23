@@ -7,7 +7,7 @@ A3 要求「公开 contract 有版本、错误语义、MSRV、feature 矩阵、�
 |---|---|---|
 | 版本 | 全仓 `0.2.0`（workspace 继承） | [`docs/api/api-inventory.json`](api-inventory.json)（`rp-api inventory --json` 生成）；根 `Cargo.toml` `[workspace.package]` |
 | MSRV | `1.99`（全仓一致） | 同上；CI `rust` job 用 1.99.1 实跑（`SUPPORT-AND-UNSUPPORTED.md` §1） |
-| 许可证 | `UNLICENSED`（内部专有，未授予任何许可） | 根 `Cargo.toml` `license` + `LICENSE` 正文；门禁 `rp-api inventory --require-license`（缺一个就红） |
+| 许可证 | RIP 自有代码 `Apache-2.0`；第三方材料保留原条款 | [根 Cargo.toml](../../Cargo.toml) 的 SPDX 声明、[LICENSE](../../LICENSE) 与 [NOTICE](../../NOTICE)；`rp-api inventory --require-license` 检查各包许可字段非空 |
 | 稳定性等级 | 声明在 `[package.metadata.rip] stability`；4 个契约 crate = `beta`，其余 38 个 = `experimental`；`rp-api stability --check` 判红 | [`STABILITY.md`](STABILITY.md)（生成物）与 [`API-COMPATIBILITY-POLICY.md`](API-COMPATIBILITY-POLICY.md) §1 承诺范围表 |
 | 公共面签名 | 4 个冻结包有基线，漂移即红 | [`public-api-baseline.txt`](public-api-baseline.txt) + `rp-api snapshot --check`（CI 步骤「公共 API 基线检查」） |
 | 逐 crate 清单 | 42 个 crate：版本/MSRV/许可/publish/stability/依赖数/pub 条目数/features | [`API-INVENTORY.md`](API-INVENTORY.md)（人读）与 `api-inventory.json`（机读） |

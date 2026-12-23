@@ -12,9 +12,8 @@ all-features = true
 
 [licenses]
 version = 2
-# workspace 自有 crate 已在 Cargo.toml 标 publish = false（私有工程线，不发布
-# crates.io），经 private.ignore = true 排除出许可证审计面：本清单只约束
-# 第三方依赖树（第三方未声明许可 = 不匹配 allow 清单 = deny，fail-closed）。
+# 自有 crate 的 publish = false 只表示不发布到 crates.io，不影响开源许可。
+# private.ignore = true 将这些包排除在本清单之外；第三方依赖未声明许可时仍会被拒绝。
 private = { ignore = true }
 allow = [
   "MIT",
