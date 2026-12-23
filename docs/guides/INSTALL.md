@@ -162,4 +162,5 @@ diff /tmp/host-tools-before.txt /tmp/host-tools-after.txt   # 期望：无新增
    （ROADMAP P10-4「模型在环与 VM 长演练除外」）。
 2. embedding 模型面（bge-small-zh ONNX）缺模型时自动回退 hash 后端并在响应标注
    backend（README 口径），fresh 环境首次使用显示回退态属预期。
-3. 本仓为私有工程线（无顶层 LICENSE，见 docs/phase10/DEPENDENCIES-RUST.md 第一节）。
+3. RIP 自有代码采用 Apache-2.0（根 `LICENSE` + `NOTICE`；第三方依赖与素材保留原条款，
+   见 docs/phase10/DEPENDENCIES-RUST.md 第一节）。
